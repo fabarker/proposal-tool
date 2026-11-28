@@ -38,6 +38,14 @@ def _unplaced():
     return next(p['productId'] for p in products.all() if p['productId'] not in held)
 
 
+
+def _pageSource():
+    import os
+    path = os.path.join(os.path.dirname(__file__), '..', '..', 'generator', 'js', 'repository.js')
+    with open(path, encoding='utf-8') as fh:
+        return fh.read()
+
+
 def _new(**over):
     fields = {'productId': 'probe-etf', 'name': 'Probe Global Equity ETF', 'sedol': 'BPRB001',
               'assetClass': 'Global Equity', 'style': 'Passive', 'vehicle': 'ETF',
@@ -211,6 +219,39 @@ def test_a_product_in_a_sleeve_cannot_be_withdrawn_and_one_that_is_not_comes_bac
     back = products.restore(pid, user='bob')
     assert not back['withdrawn'] and products.has(pid)
     assert [h['action'] for h in products.history(pid)][:2] == ['restored', 'withdrawn']
+
+
+
+def test_the_ticked_products_are_withdrawn_together_but_a_held_one_stays(store):
+    """The catalogue's ticked products go in one step (D234): those a sleeve
+    holds stay and are named, those withdrawn already or not in the catalogue
+    are passed over, the rest are withdrawn, each with its history line. Over
+    the route, as the admin; the page asks first and ticks every row shown."""
+    held = _placed()
+    free = [p['productId'] for p in products.all() if p['productId'] not in held][:3]
+    placed = sorted(held)[0]
+    gone = products.withdraw(free[2], user='alice')['productId']
+    before = products.describeSource()['revision']
+    out = dashboardRouter.withdrawRepositoryProducts(
+        {'productIds': [free[0], free[1], placed, gone, 'no-such-product', free[0]], 'note': 'Range closed'},
+        caller=_caller())
+    assert out['withdrawn'] == free[:2]
+    assert [h['productId'] for h in out['held']] == [placed] and out['held'][0]['sleeves'] >= 1
+    assert out['skipped'] == [gone, 'no-such-product']
+    assert out['catalogue']['revision'] == before + 1, 'one write'
+    assert not products.has(free[0]) and not products.has(free[1]) and products.has(placed)
+    top = products.history(free[0])[0]
+    assert (top['action'], top['note'], top['actor']) == ('withdrawn', 'Range closed', 'alice')
+    # nothing to withdraw is said, and nothing changes
+    out = products.withdrawMany([placed], user='alice')
+    assert out['withdrawn'] == [] and products.describeSource()['revision'] == before + 1
+    with pytest.raises(ValidationError, match='at least one'):
+        products.withdrawMany([], user='alice')
+    with pytest.raises(ValidationError, match='as a list'):
+        products.withdrawMany('probe', user='alice')
+    source = _pageSource()
+    assert 'data-catpinall' in source and 'data-catbulk' in source
+    assert "'/scenario/repository/products/withdraw-many'" in source
 
 
 def test_an_earlier_version_is_put_back_as_a_new_one(store):

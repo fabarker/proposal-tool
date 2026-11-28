@@ -2834,6 +2834,55 @@ def withdraw(productId, user='', note='', base=None) -> dict:
     return _writing(work)
 
 
+#: the most products one bulk withdrawal takes (D234)
+WITHDRAW_MANY_MAX = 2000
+
+
+def withdrawMany(productIds, user='', note='') -> dict:
+    """Take several products out of the catalogue at once (D234), as
+    *withdraw* does one: those a live sleeve holds, or names below another's
+    minimum, stay and are named; those not in the catalogue or withdrawn
+    already are passed over. The rest go together, in one write, each with
+    a history line - {withdrawn: [ids], held: [{productId, name, sleeves}],
+    skipped: [ids]}."""
+    note = _note(note)
+    if not isinstance(productIds, (list, tuple)):
+        raise ValidationError('productIds', 'Give the products to withdraw as a list of product IDs.')
+    ids = []
+    for pid in productIds:
+        pid = _text(pid)
+        if pid and pid not in ids:
+            ids.append(pid)
+    if not ids:
+        raise ValidationError('productIds', 'Choose at least one product to withdraw.')
+    if len(ids) > WITHDRAW_MANY_MAX:
+        raise ValidationError('productIds', 'Withdraw at most {} products at once.'.format(WITHDRAW_MANY_MAX))
+
+    def work(conn):
+        out = {'withdrawn': [], 'held': [], 'skipped': []}
+        stamp = _now()
+        for pid in ids:
+            row = _row(conn, pid)
+            if row is None or row['withdrawnAt']:
+                out['skipped'].append(pid)
+                continue
+            held = _holders(conn, pid)
+            if held:
+                out['held'].append({'productId': pid, 'name': row['name'], 'sleeves': len(held)})
+                continue
+            revision = row['revision'] + 1
+            conn.execute('UPDATE products SET withdrawnBy = ?, withdrawnAt = ?, revision = ?, '
+                         'updatedBy = ?, updatedAt = ? WHERE productId = ?',
+                         (user or '', stamp, revision, user or '', stamp, pid))
+            _history(conn, pid, revision, 'withdrawn', _record(row), user or '', stamp, note=note)
+            out['withdrawn'].append(pid)
+        if out['withdrawn']:
+            _bump(conn)
+        return out
+
+    return _writing(work)
+
+
 def restore(productId, user='', note='') -> dict:
     """Put a withdrawn product back, as it was. Refused when it could not be
     saved today - its fee group has left the fee card."""

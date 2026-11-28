@@ -11218,6 +11218,7 @@ var RULE_LABELS = { currency: 'Currency', riskLevel: 'Risk level', allocationTyp
    view, and every part of it encodes into the URL, so a view is a link. */
 var cat = {
   query: '', filters: {},            /* facet field -> [values] */
+  bulk: null,                        /* withdrawing the ticked products: { saving, error } (D234) */
   sort: { key: 'productCost', dir: 'asc' }, /* null = the delivery's own order */
   /* column keys taken away by the picker: the fields a fund's class and
      listing added (D218) start away */
@@ -18417,8 +18418,25 @@ function catFacetsHtml() {
 /* The table says what it can do (D99): the sorted column carries a class its
    whole height, a header shows it can sort before it has, and every row ends
    in a cell that says it opens. */
+/* the head's box (D234): tick every product shown, or untick them */
+function catPinAllHtml() {
+  var shown = catVisible().map(function (r) { return r.p.productId; });
+  var on = shown.filter(function (id) { return cat.pins.indexOf(id) !== -1; }).length;
+  var all = shown.length && on === shown.length;
+  return '<button type="button" class="pinbox' + (all ? ' on' : on ? ' some' : '') + '" data-catpinall'
+    + ' title="' + (all ? 'Untick the ' : 'Tick all ') + shown.length + ' shown"'
+    + ' aria-label="' + (all ? 'Untick all ' : 'Tick all ') + shown.length + ' products shown" aria-pressed="' + (all ? 'true' : on ? 'mixed' : 'false') + '"'
+    + (shown.length ? '' : ' disabled') + '></button>';
+}
+function catPinAll() {
+  var shown = catVisible().map(function (r) { return r.p.productId; });
+  var all = shown.length && shown.every(function (id) { return cat.pins.indexOf(id) !== -1; });
+  if (all) cat.pins = cat.pins.filter(function (id) { return shown.indexOf(id) === -1; });
+  else shown.forEach(function (id) { if (cat.pins.indexOf(id) === -1) cat.pins.push(id); });
+  if (!cat.pins.length) cat.compare = false;
+}
 function catHeadHtml() {
-  return '<tr><th class="pinc"></th>' + catColumns().map(function (c) {
+  return '<tr><th class="pinc">' + (cat.compare ? '' : catPinAllHtml()) + '</th>' + catColumns().map(function (c) {
     var sorted = cat.sort && cat.sort.key === c.key;
     var cls = (c.num ? 'num' : '') + (sorted ? ' srt' : '');
     return '<th' + (cls ? ' class="' + cls.trim() + '"' : '') + ' aria-sort="' + (sorted ? (cat.sort.dir === 'desc' ? 'descending' : 'ascending') : 'none') + '">'
@@ -19833,18 +19851,23 @@ function catOrphansHtml() {
     + '</div>';
 }
 
+var CAT_TRAY_CHIPS = 8;
 function catTrayHtml() {
   var n = cat.pins.length;
   return '<div class="cat-tray" id="catTray">'
     + '<span class="ttl">Pinned</span>'
-    + (n ? '<span class="pins">' + cat.pins.map(function (id) {
+    + (n ? '<span class="pins">' + cat.pins.slice(0, CAT_TRAY_CHIPS).map(function (id) {
         var row = catRow(id); if (!row) return '';
         return '<button type="button" class="pn" data-catunpin="' + esc(id) + '" title="Unpin ' + esc(row.p.name) + '">'
-          + esc(row.p.ticker !== '—' ? row.p.ticker : row.p.name.slice(0, 22)) + ' ×</button>';
-      }).join('') + '</span>' : '<span class="none">Pin rows with the box, or <kbd>space</kbd> on a row</span>')
+          /* products carry no ticker (D220): the name's start (D234) */
+          + esc(row.p.ticker && row.p.ticker !== '—' ? row.p.ticker : row.p.name.length > 22 ? row.p.name.slice(0, 21) + '…' : row.p.name) + ' ×</button>';
+      }).join('') + (n > CAT_TRAY_CHIPS ? '<span class="more">+' + (n - CAT_TRAY_CHIPS) + ' more</span>' : '') + '</span>'
+      : '<span class="none">Pin rows with the box, or <kbd>space</kbd> on a row; the box in the head ticks every row shown</span>')
     + '<span class="cnt">' + n + ' of ' + catVisible().length + '</span>'
     + '<span class="spacer"></span>'
     + (n ? '<button type="button" class="btn btn-ghost" data-catclearpins>Clear</button>' : '')
+    /* the ticked products withdrawn together (D234) */
+    + (n && !cat.withdrawn ? '<button type="button" class="btn btn-ghost prd-wd" data-catbulk>Withdraw ' + n + '…</button>' : '')
     + '<button type="button" class="btn' + (cat.compare ? '' : ' btn-primary') + '" data-catcompare' + (n || cat.compare ? '' : ' disabled') + '>'
     + (cat.compare ? '← Back to list' : 'Compare') + '</button>'
     + '</div>';
@@ -19870,7 +19893,57 @@ function catalogueViewHtml() {
     + '<div class="cat-b">' + catFacetsHtml()
     + (cat.compare ? catCompareHtml() : catTableHtml())
     + catDetailHtml()
+    + catBulkHtml()
     + '</div>';
+}
+/* ---- the ticked products withdrawn together (D234) ----------------------
+   Asked first: how many go, and which stay because a sleeve holds them - a
+   product a sleeve holds cannot be withdrawn, so those are named and left.
+   The server checks again and answers what it did. */
+function catBulkSplit() {
+  var live = cat.pins.map(prdEntry).filter(function (p) { return p && !p.withdrawn; });
+  var held = live.filter(function (p) { return usedIn(p.productId).length; });
+  return { go: live.filter(function (p) { return held.indexOf(p) === -1; }), held: held };
+}
+function catBulkHtml() {
+  if (!cat.bulk) return '';
+  var b = cat.bulk, split = catBulkSplit(), go = split.go.length, held = split.held;
+  var names = function (list) {
+    return list.slice(0, 6).map(function (p) { return esc(p.name); }).join(', ') + (list.length > 6 ? ' and ' + (list.length - 6) + ' more' : '');
+  };
+  return '<div class="cat-bulk-scrim" data-catbulkno></div>'
+    + '<div class="cat-bulk" role="alertdialog" aria-modal="true" aria-labelledby="catBulkT">'
+    + '<h3 id="catBulkT" tabindex="-1">Withdraw ' + go + ' product' + (go === 1 ? '' : 's') + '?</h3>'
+    + (go ? '<p>' + names(split.go) + '.</p><p class="sv-hint">They move under Withdrawn, keep their IDs and history, and can each be restored.</p>' : '')
+    + (held.length ? '<p class="cat-bulk-held"><b>' + held.length + ' stay' + (held.length === 1 ? 's' : '') + '</b>: a sleeve holds '
+        + (held.length === 1 ? 'it' : 'them') + ', and a product a sleeve holds cannot be withdrawn - ' + names(held) + '.</p>' : '')
+    + (go ? '<label class="prd-note-l" for="catBulkNote">Note <small>optional, on each one’s history</small></label>'
+        + '<input id="catBulkNote" class="prd-note" type="text" maxlength="' + PRD_MAX.note + '" autocomplete="off" placeholder="Why they are leaving"' + (b.saving ? ' disabled' : '') + '>' : '')
+    + (b.error ? '<p class="md-err" role="alert">' + esc(b.error) + '</p>' : '')
+    + '<div class="acts">'
+    + (go ? '<button type="button" class="btn btn-danger" data-catbulkgo' + (b.saving ? ' disabled' : '') + '>' + (b.saving ? 'Withdrawing…' : 'Withdraw ' + go) + '</button>' : '')
+    + '<button type="button" class="btn" data-catbulkno' + (b.saving ? ' disabled' : '') + '>' + (go ? 'Cancel' : 'Close') + '</button></div>'
+    + '</div>';
+}
+async function catBulkWithdraw() {
+  var split = catBulkSplit(); if (!cat.bulk || cat.bulk.saving || !split.go.length) return;
+  var box = document.getElementById('catBulkNote');
+  cat.bulk.saving = true; cat.bulk.error = ''; render();
+  try {
+    var r = await api('POST', '/scenario/repository/products/withdraw-many',
+                      { productIds: split.go.map(function (p) { return p.productId; }), note: box ? box.value : '' });
+    if (!r) { cat.bulk.saving = false; render(); return; }
+    if (!r.ok) { cat.bulk.saving = false; cat.bulk.error = r.body.error || ('Could not withdraw (' + r.status + ')'); render(); return; }
+    var out = r.body;
+    cat.pins = cat.pins.filter(function (id) { return out.withdrawn.indexOf(id) === -1; });
+    if (!cat.pins.length) cat.compare = false;
+    cat.bulk = null; cat.detail = null;
+    cat.importSaid = out.withdrawn.length + ' product' + (out.withdrawn.length === 1 ? '' : 's') + ' withdrawn: under Withdrawn, and can be restored.'
+      + (out.held.length ? ' ' + out.held.length + ' stayed, held by sleeves: ' + out.held.slice(0, 5).map(function (h) { return h.name; }).join(', ')
+          + (out.held.length > 5 ? ' and ' + (out.held.length - 5) + ' more' : '') + '.' : '');
+    await prdRefreshData();
+    render();
+  } catch (err) { if (cat.bulk) { cat.bulk.saving = false; cat.bulk.error = err.message; } render(); }
 }
 
 function catTogglePin(id) {
@@ -20236,6 +20309,8 @@ function updateCatalogue() {
   if (table) {
     [].slice.call(table.tBodies).forEach(function (b) { table.removeChild(b); });
     table.insertAdjacentHTML('beforeend', catBodyHtml());
+    /* the head's tick-all box counts the rows shown (D234) */
+    var all = table.querySelector('thead th.pinc'); if (all) all.innerHTML = catPinAllHtml();
   }
   var facets = document.getElementById('catFacets'); if (facets) facets.outerHTML = catFacetsHtml();
   var count = document.getElementById('catCount'); if (count) count.innerHTML = catCountText();
@@ -24578,6 +24653,11 @@ document.addEventListener('keydown', function (e) {
     e.preventDefault(); e.stopImmediatePropagation();
     prd.confirm = null; render(); return;
   }
+  if (repo.view === 'catalogue' && cat.bulk) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!cat.bulk.saving) { cat.bulk = null; render(); prdFocus('[data-catbulk]'); }
+    return;
+  }
   if (repo.view === 'catalogue' && prd.mode) {
     e.preventDefault(); e.stopImmediatePropagation();
     /* a form with changes in it is not thrown away by a key */
@@ -24765,7 +24845,7 @@ document.addEventListener('click', function (e) {
     + '[data-repodelete],[data-repocanceldelete],[data-repokeep],[data-repodiscard],'
     + '[data-repokeptrestore],[data-repokeptdrop],'
     + '[data-catcols],[data-catshowall],[data-catdensity],[data-catclearall],[data-catsort],[data-catcsv],'
-    + '[data-catpin],[data-catunpin],[data-catclearpins],[data-catcompare],[data-catdetailclose],'
+    + '[data-catpin],[data-catunpin],[data-catclearpins],[data-catcompare],[data-catdetailclose],[data-catpinall],[data-catbulk],[data-catbulkgo],[data-catbulkno],'
     + '[data-catrow],[data-catopen],[data-catorphans],[data-catgroup],[data-catfold],[data-catfoldall],[data-catlst],'
     + '[data-repocopy],[data-reporemove],[data-repoedition],[data-reporuleadd],[data-reporulerm],'
     + '[data-repohistory],[data-reporev],[data-reporevert],'
@@ -25138,6 +25218,10 @@ document.addEventListener('click', function (e) {
     render(); catScrollTo(0); return;
   }
   if (ds.catpin !== undefined) { catTogglePin(ds.catpin); render(); return; }
+  if (ds.catpinall !== undefined) { catPinAll(); render(); return; }
+  if (ds.catbulk !== undefined) { cat.bulk = { saving: false, error: '' }; cat.detail = null; render(); prdFocus('#catBulkNote'); return; }
+  if (ds.catbulkgo !== undefined) { catBulkWithdraw(); return; }
+  if (ds.catbulkno !== undefined) { if (cat.bulk && !cat.bulk.saving) { cat.bulk = null; render(); prdFocus('[data-catbulk]'); } return; }
   if (ds.catunpin !== undefined) {
     cat.pins = cat.pins.filter(function (id) { return id !== ds.catunpin; });
     if (!cat.pins.length) cat.compare = false;

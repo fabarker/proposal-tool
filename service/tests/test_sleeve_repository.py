@@ -519,6 +519,7 @@ def test_every_repository_route_requires_the_admin_role():
         ('/scenario/repository/products', ('PUT',)),
         ('/scenario/repository/products/order', ('POST',)),
         ('/scenario/repository/products/withdraw', ('POST',)),
+        ('/scenario/repository/products/withdraw-many', ('POST',)),
         ('/scenario/repository/products/restore', ('POST',)),
         ('/scenario/repository/products/revert', ('POST',)),
         ('/scenario/repository/products/history', ('GET',)),

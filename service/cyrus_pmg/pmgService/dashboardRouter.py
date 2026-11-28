@@ -715,6 +715,22 @@ def withdrawRepositoryProduct(payload: dict = Body(...), caller=Depends(requireA
         return _catalogueError(exc)
 
 
+@router.post('/scenario/repository/products/withdraw-many')
+def withdrawRepositoryProducts(payload: dict = Body(...), caller=Depends(requireAdmin)):
+    """Take several products out of the catalogue at once (D234):
+    {productIds: [...], note?}. Those a live sleeve holds stay and are named;
+    the rest are withdrawn together."""
+    try:
+        out = products.withdrawMany(payload.get('productIds'), user=caller.kerberos,
+                                    note=payload.get('note', ''))
+        out['catalogue'] = products.describeSource()
+        return out
+    except ValidationError as exc:
+        return _validationError(exc)
+    except products.BadCatalogue as exc:
+        return _catalogueError(exc)
+
+
 @router.post('/scenario/repository/products/restore')
 def restoreRepositoryProduct(payload: dict = Body(...), caller=Depends(requireAdmin)):
     """Put a withdrawn product back: {productId, note?}."""

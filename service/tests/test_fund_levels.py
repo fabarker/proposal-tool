@@ -1233,3 +1233,21 @@ def test_a_file_without_the_mandate_code_column_keeps_a_funds_codes(store, tmp_p
     with pytest.raises(ValidationError, match='nothing to import'):
         products.importFile(path, _upload(path), user='alice', base=preview['revision'])
     assert products.entry(pid)['listings'][0]['code'] == 'E77'
+
+
+def test_each_share_class_has_its_own_benchmark(store, tmp_path):
+    """A fund's hedged and unhedged classes are one product with a benchmark
+    each (D218): the unhedged class the index, the hedged one its hedged
+    version; a class's listings share it, so two rows of one ISIN may not
+    differ in it."""
+    for vehicle in ('ETF', 'Mutual Fund', 'Index Fund'):
+        pid = _fund('ETF')
+        rows = [dict(ETF[0], Vehicle=vehicle, Benchmark='Bloomberg US Treasury'),
+                dict(ETF[1], Vehicle=vehicle, Benchmark='Bloomberg US Treasury'),
+                dict(ETF[3], Vehicle=vehicle, Benchmark='Bloomberg US Treasury GBP Hedged')]
+        byId, _ = products.readFile(_file(tmp_path, _rowsFor(pid, rows), vehicle + '.csv'))
+        assert [l['benchmark'] for l in byId[pid]['listings']] == [
+            'Bloomberg US Treasury', 'Bloomberg US Treasury', 'Bloomberg US Treasury GBP Hedged'], vehicle
+    rows = [dict(ETF[0], Benchmark='Bloomberg US Treasury'), dict(ETF[1], Benchmark='Something else')]
+    with pytest.raises(products.BadCatalogue, match='[Bb]enchmark'):
+        products.readFile(_file(tmp_path, _rowsFor(pid, rows), 'clash.csv'))
