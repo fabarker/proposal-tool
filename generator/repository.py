@@ -1632,6 +1632,25 @@ body.rail-collapsed .rail-admin-btn{width:30px;height:30px}
 .nc-go .btn{width:100%;white-space:normal;text-align:center;padding:9px 12px}
 .nc-create{font-size:14px}
 .nc-create[aria-disabled="true"]{background:#9DB5DD;border-color:#9DB5DD}
+/* a sleeve's product, its card over the sleeve (D233) */
+.sv-plink{font:inherit;font-weight:700;color:var(--ink);background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:left;
+  text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
+.sv-plink:hover,.sv-plink:focus-visible{color:#1E4FA3;text-decoration-color:currentColor}
+.sv-plink.sm{font-weight:600}
+.sv-pt td small .sv-plink{font-size:inherit}
+.nc-dlg.sv-pdlg{height:auto;max-height:94%;width:min(980px,96%)}
+.sv-pdlg .nc-dlg-h .dlg-close{position:static;margin:0}
+.sv-pdb{padding:0 18px 16px;display:grid;gap:12px}
+.sv-pmeta{margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sv-pmeta .tk{font-family:var(--f-num);font-size:12px;color:var(--ink-2)}
+.sv-pheld{border-color:#B7E0C5;background:#F4FBF6}
+.sv-pht th,.sv-pht td{vertical-align:baseline}
+.sv-pht th[scope=row]{font-family:var(--f-num);font-weight:700;color:var(--ink);text-align:left;white-space:nowrap}
+.sv-pht td b{font-weight:600}
+.sv-pht td small{display:block;color:#8A5A00;font-size:11px}
+.sv-pht td.cd{font-family:var(--f-num)}
+.sv-pnote{margin:0;font-size:13px;color:var(--ink-2)}
+.sv-pfoot{margin:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 /* the Add a product dialog: over the whole view, a full sheet when narrow */
 .nc-dlg-scrim{position:absolute;inset:0;background:rgba(15,36,62,.32);z-index:20}
 .nc-dlg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(1040px,96%);height:min(640px,94%);z-index:21;

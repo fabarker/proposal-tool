@@ -1147,6 +1147,21 @@ def test_a_proposal_holds_an_smas_mandate_in_its_base_currency(store):
              + 'console.log(JSON.stringify(out));')
     got = json.loads(subprocess.run([node, '-e', probe], capture_output=True, text=True, check=True).stdout)
     assert got == ['CFI-EUR', 'CFI-USD', 'EUR Fixed Income', 'USD']
+    # a sleeve's product card says the same in each base currency (D233)
+    path = os.path.join(os.path.dirname(__file__), '..', '..', 'generator', 'js', 'repository.js')
+    with open(path, encoding='utf-8') as fh:
+        repo = fh.read()
+    assert 'data-svprod="' in repo and 'svProdDlgHtml()' in repo
+    start = repo.index('function prdHeldIn(')
+    held = repo[start:repo.index('\nfunction svProdDlgHtml(', start)]
+    probe = ("function prdText(v) { return v == null ? '' : String(v).trim(); }\n"
+             "function prdListingsOf(p) { return p.listings && p.listings.length ? p.listings : [p]; }\n"
+             "function prdIsSma(p) { return ['sma', 'separate account'].indexOf(prdText(p.vehicle).toLowerCase()) !== -1; }\n"
+             + held + '\nvar sma = ' + json.dumps(products.get(sma)) + ', fund = ' + json.dumps(products.get(pid)) + ';\n'
+             + "console.log(JSON.stringify([prdHeldIn(sma, 'EUR').code, prdHeldIn(sma, 'CHF').code, "
+             + "prdHeldIn(sma, 'USD').code, prdHeldIn(fund, 'EUR').issueCurrency]));")
+    got = json.loads(subprocess.run([node, '-e', probe], capture_output=True, text=True, check=True).stdout)
+    assert got == ['CFI-EUR', 'CFI-USD', 'CFI-USD', 'USD']
 
 
 def test_a_funds_share_class_may_be_hedged_by_isg(store, tmp_path):

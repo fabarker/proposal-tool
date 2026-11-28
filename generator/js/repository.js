@@ -2137,7 +2137,7 @@ function switchView(view) {
   /* and so are changes to the restrictions (D203) */
   if (repo.view === 'accountOpening' && view !== 'accountOpening') { aorForget(); aocForget(); pbmForget(); }
   if (repo.view === 'catalogue') { prdStop(); imp = null; }
-  repo.view = view; cat.openChip = null; cat.detail = null;
+  repo.view = view; cat.openChip = null; cat.detail = null; sv.product = null;
   repo.historyOpen = false; repo.history = null; repo.openRevision = null;
   render();
   if (view === 'activity' && !act.loaded) loadActivity(true);
@@ -2275,6 +2275,7 @@ function goTo(target) {
   applyTarget(target);
 }
 function applyTarget(t) {
+  sv.product = null; sv.returnProd = null;
   if (t.view) {
     /* a move to another view, held back by an unsaved draft and now released:
        the changes were discarded, so the draft goes back to what is stored
@@ -3287,7 +3288,8 @@ var sv = {
   editFocus: null,          /* the editor field last focused, for Keep editing */
   lastPlace: null,          /* where the last redraw left the view, for its scroll */
   lastTable: null,          /* the table as it was when you went to the cards (D156 QA 8) */
-  keptOffer: null           /* an unsaved draft kept from an earlier visit, offered back */
+  keptOffer: null,          /* an unsaved draft kept from an earlier visit, offered back */
+  product: null             /* the product of the open sleeve whose card is up (D233) */
 };
 var SV_COMPARE_MAX = 3;
 try { if (window.localStorage.getItem(SV_VIEW_KEY) === 'table') sv.mode = 'table'; } catch (e) { /* private window */ }
@@ -4304,8 +4306,10 @@ function svProductsHtml(entry, movable) {
     var alt = r.alternative ? (r.alternativeProduct ? r.alternativeProduct.name : r.alternative + ' (not in the catalogue)') : '';
     return '<tr' + (movable ? ' data-svrow="' + i + '"' : '') + '>'
       + (movable ? '<td class="nc-mvc">' + svMoveHtml(i, list.length, p ? p.name : r.productId) + '</td>' : '')
-      + '<td><b>' + esc(p ? p.name : r.productId) + '</b><small' + (p ? '' : ' class="warn"') + '>' + esc(facts) + '</small>'
-      + (alt ? '<small class="sv-alt' + (r.alternativeProduct ? '' : ' warn') + '">Below its minimum, holds ' + esc(alt) + '</small>' : '') + '</td>'
+      + '<td>' + (p ? '<button type="button" class="sv-plink" data-svprod="' + esc(r.productId) + '" title="Open its card: what a proposal holds of it">' + esc(p.name) + '</button>' : '<b>' + esc(r.productId) + '</b>')
+      + '<small' + (p ? '' : ' class="warn"') + '>' + esc(facts) + '</small>'
+      + (alt ? '<small class="sv-alt' + (r.alternativeProduct ? '' : ' warn') + '">Below its minimum, holds '
+          + (r.alternativeProduct ? '<button type="button" class="sv-plink sm" data-svprod="' + esc(r.alternative) + '">' + esc(alt) + '</button>' : esc(alt)) + '</small>' : '') + '</td>'
       + '<td class="num">' + (p ? svPct(p.productCost) : '—') + '</td>'
       + '<td class="num">' + (p ? esc(catMoney(p.minimumInvestment)) : '—')
       + (row && row.tooBig ? ' <span class="sv-chip warn" title="Above the mandate open in the tool">above mandate</span>' : '') + '</td>'
@@ -5816,15 +5820,101 @@ function svExport() {
   App.announce('polite', svPlural(rows.length, 'sleeve') + ' exported to Excel, a row per product.');
 }
 
+/* ---- a sleeve's product, its card (D233) -----------------------------------
+   Clicking a product on a sleeve's page opens its card over the sleeve: in
+   each base currency, the class or mandate a proposal holds of it - as the
+   server and the implementation table choose, a fund its first listing, an
+   SMA its first mandate in the base currency, else its first (D214, D230) -
+   then its classes or mandates as the catalogue shows them, read only. */
+function prdHeldIn(p, currency) {
+  var all = prdListingsOf(p);
+  if (currency && prdIsSma(p)) {
+    var own = all.filter(function (l) { return prdText(l.issueCurrency) === currency; })[0];
+    if (own) return own;
+  }
+  return all[0] || null;
+}
+function svProdDlgHtml() {
+  var id = sv.product; if (!id) return '';
+  var p = prdEntry(id);
+  var close = '<button type="button" class="dlg-close" data-svprodclose aria-label="Close">×</button>';
+  var shell = function (title, body) {
+    return '<div class="nc-dlg-scrim" data-svprodclose></div>'
+      + '<div class="nc-dlg sv-pdlg" role="dialog" aria-modal="true" aria-labelledby="svProdT">'
+      + '<div class="nc-dlg-h"><h3 id="svProdT" tabindex="-1">' + title + '</h3><span class="spacer"></span>' + close + '</div>'
+      + '<div class="nc-dlg-b sv-pdb">' + body + '</div></div>';
+  };
+  if (!p) return shell(esc(id), '<p class="sv-hint">' + esc(id) + ' is not in the catalogue, so a proposal cannot hold it.</p>');
+  var row = catRow(id) || { p: p, books: [], matched: false, tooBig: false };
+  var sma = prdIsSma(p), all = prdListingsOf(p), bench = prdSharedBenchmark(all);
+  var entry = svOpenEntry(), mine = entry ? entry.products.filter(function (x) { return x.productId === id; })[0] : null;
+  var kind = sma ? 'SMA' : (prdVehicle(p.vehicle) || 'Fund');
+  /* the held line per base currency: a fund's is one whatever the currency */
+  var heldRow = function (ccy, l, note) {
+    var at = all.indexOf(l);
+    return '<tr' + (at === 0 ? ' class="first"' : '') + '><th scope="row">' + esc(ccy) + '</th>'
+      + '<td><b>' + esc(prdText(l.className) || (sma ? p.name : prdListingLabel(l, all))) + '</b>'
+      + (note ? '<small>' + esc(note) + '</small>' : '') + '</td>'
+      + '<td class="cd">' + esc(sma ? prdText(l.code) || '—' : prdText(l.isin) || '—') + '</td>'
+      + (sma ? '' : '<td>' + esc([l.exchange, l.issueCurrency].filter(Boolean).join(' · ') || '—') + '</td>')
+      + '<td>' + esc(sma ? prdText(l.issueCurrency) || '—' : prdText(l.classCurrency) || '—') + '</td>'
+      + '<td>' + esc(catHedging(l) || '—') + '</td>'
+      + (sma ? '<td>' + esc(prdText(l.assetClass) || p.assetClass || '—') + '</td>' : '')
+      + '<td class="num">' + catFigure(l.productCost, 2) + '</td></tr>';
+  };
+  var rows;
+  if (sma && all.length > 1) {
+    rows = PRD_CURRENCIES.map(function (ccy) {
+      var l = prdHeldIn(p, ccy);
+      return heldRow(ccy, l, prdText(l.issueCurrency) === ccy ? '' : 'None run in ' + ccy + ': the first mandate');
+    }).join('');
+  } else {
+    rows = heldRow('Any', all[0], all.length > 1 ? 'The first listing of the first class, whatever the base currency' : '');
+  }
+  var head = '<tr><th scope="col">Base currency</th><th scope="col">' + (sma ? 'Mandate' : 'Class · listing') + '</th>'
+    + '<th scope="col">' + (sma ? 'Code' : 'ISIN') + '</th>' + (sma ? '' : '<th scope="col">Listed</th>')
+    + '<th scope="col">Ccy</th><th scope="col">Hedging</th>' + (sma ? '<th scope="col">Asset class</th>' : '')
+    + '<th scope="col" class="num">Cost %</th></tr>';
+  var alt = mine && mine.alternative
+    ? '<p class="sv-pnote">Below its minimum of ' + esc(catMoney(all[0].minimumInvestment)) + ', a proposal holds '
+      + (mine.alternativeProduct ? '<button type="button" class="sv-plink sm" data-svprod="' + esc(mine.alternative) + '">' + esc(mine.alternativeProduct.name) + '</button>'
+         : esc(mine.alternative) + ' (not in the catalogue)') + ' instead.</p>' : '';
+  var fact = function (label, html) { return '<div><small>' + label + '</small><b>' + html + '</b></div>'; };
+  /* the catalogue's tables, without their grips: the order is set on the card */
+  var still = Object.assign({}, p, { cardOnly: true });
+  return shell(esc(p.name),
+    '<p class="sv-pmeta"><span class="prd-kind ' + (sma ? 's' : 'f') + '">' + esc(kind) + '</span> <span class="tk">' + esc(p.productId) + '</span>'
+      + (p.withdrawn ? ' <span class="sv-chip warn">withdrawn</span>' : '')
+      + (mine ? ' <span class="sv-hint">· ' + money2(mine.weight * 100) + '% of this sleeve</span>' : '') + '</p>'
+    + '<div class="prd-lst-v sv-pheld"><div class="h">What a proposal holds <small>'
+      + (sma && all.length > 1 ? 'by the proposal’s base currency' : 'the same in every proposal') + '</small></div>'
+      + '<div class="prd-lst-tw"><table class="prd-lst-t sv-pht"><thead>' + head + '</thead><tbody>' + rows + '</tbody></table></div></div>'
+    + alt
+    + '<div class="prd-kf">'
+    + fact('Category', esc(p.category || '—')) + fact('Asset class', esc(p.assetClass || '—'))
+    + fact('Vehicle', esc(p.vehicle) + ' · ' + esc(p.style)) + fact('Fee group', esc(p.feeGroup || '—'))
+    + fact('Provider', esc(p.provider || '—')) + fact('Source', esc(p.source || '—'))
+    + fact('Liquidity', esc(p.liquidity || '—')) + fact('Minimum', esc(catMoney(all[0].minimumInvestment)))
+    + '</div>'
+    + (sma ? prdMandatesHtml(still, row, bench === null) : prdClassesHtml(still, row, bench === null) + prdPlacesHtml(still, row))
+    + '<p class="sv-pfoot"><span class="sv-hint">To change the order, and so what a proposal holds, open the card in the catalogue.</span> '
+    + '<button type="button" class="cat-link" data-svprodcat="' + esc(id) + '">Open in the catalogue →</button></p>');
+}
+
 function sleevesViewHtml() {
   var body = sv.mode === 'table'
     ? svTableViewHtml()
     : '<div class="sv-body sv-scroll" id="svBody">' + svCardsBodyHtml() + '</div>';
   return '<div class="sv is-' + sv.mode + '">' + '<div class="sv-top">' + svBarHtml() + svKeptOfferHtml() + '</div>'
-    + body + ncDialogHtml() + '</div>' + sleeveMenuHtml();
+    + body + ncDialogHtml() + svProdDlgHtml() + '</div>' + sleeveMenuHtml();
 }
 
 /* ---- moving about --------------------------------------------------------- */
+function svProdClose() {
+  var from = sv.returnProd; sv.product = null; sv.returnProd = null;
+  sv.focus = from && from.dataset ? '[data-svprod="' + from.dataset.svprod + '"]' : null;
+  render();
+}
 function svCardsKey() { return [repo.variant, sv.level, repo.category, repo.draft && repo.draft.id].join('|'); }
 function svSwitchMode(to) {
   if (to === sv.mode || (to !== 'cards' && to !== 'table')) return;
@@ -7752,7 +7842,7 @@ function prdSharedBenchmark(all) {
    they say */
 function prdCardMoveHtml(p, grip, act, data, at, count, name) {
   var busy = prd.saving ? ' disabled' : '';
-  if (p.withdrawn || count < 2) return '<td class="mv"><span class="prd-ord">' + (at + 1) + '</span></td>';
+  if (p.withdrawn || p.cardOnly || count < 2) return '<td class="mv"><span class="prd-ord">' + (at + 1) + '</span></td>';
   return '<td class="mv"><span class="repo-mv"><span class="repo-grip" draggable="' + (prd.saving ? 'false' : 'true') + '" ' + grip + ' title="Drag to move" aria-hidden="true">⋮⋮</span>'
     + '<button type="button" class="repo-mb" data-prd="' + act + '" ' + data + ' data-by="-1"' + (at ? busy : ' disabled') + ' aria-label="Move ' + esc(name) + ' up">↑</button>'
     + '<button type="button" class="repo-mb" data-prd="' + act + '" ' + data + ' data-by="1"' + (at < count - 1 ? busy : ' disabled') + ' aria-label="Move ' + esc(name) + ' down">↓</button></span></td>';
@@ -7880,10 +7970,12 @@ function prdMandatesHtml(p, row, benchCol) {
   ].filter(Boolean);
   var rows = all.map(function (l, i) {
     var name = prdListingLabel(l, all);
-    return '<tr data-prdkrow="' + i + '" class="' + (i === 0 ? 'held' : '') + (l === hit ? ' inview' : '') + '">'
+    /* on a sleeve's look at the card (D233) the held mandate is by base currency: no row is marked */
+    var first = i === 0 && !p.cardOnly;
+    return '<tr data-prdkrow="' + i + '" class="' + (first ? 'held' : '') + (l === hit ? ' inview' : '') + '">'
       + prdCardMoveHtml(p, 'data-prdkgrip="' + i + '"', 'clsmove', 'data-i="' + i + '"', i, all.length, name)
       + cols.map(function (c, k) {
-          return '<td' + (c[2] ? ' class="' + c[2] + '"' : '') + '>' + c[1](l, i) + (k === 0 && i === 0 ? '<span class="prd-main">held</span>' : '') + '</td>';
+          return '<td' + (c[2] ? ' class="' + c[2] + '"' : '') + '>' + c[1](l, i) + (k === 0 && first ? '<span class="prd-main">held</span>' : '') + '</td>';
         }).join('')
       + '</tr>';
   }).join('');
@@ -13527,7 +13619,7 @@ document.addEventListener('click', function (e) {
     '[data-repoclose],[data-reposcrim],[data-repoview],[data-repogo],[data-rnopen],[data-repovariant],'
     + '[data-ntcnew],[data-ntcedit],[data-ntctoggle],[data-ntcfilter],[data-ntcback],[data-ntcsave],[data-ntcremove],[data-ntcunask],'
     + '[data-ntcremoveyes],[data-ntcrestore],[data-ntcadd],[data-ntcrm],[data-pmm],[data-aor],[data-aormove],[data-aoc],[data-aosub],[data-pbm],'
-    + '[data-svmode],[data-svtile],[data-svcard],[data-svcrumb],[data-svedit],[data-svcancel],[data-svrow],[data-svclose],'
+    + '[data-svmode],[data-svtile],[data-svcard],[data-svcrumb],[data-svedit],[data-svcancel],[data-svrow],[data-svclose],[data-svprod],[data-svprodclose],[data-svprodcat],'
     + '[data-svsort],[data-svcompare],[data-svcmpclose],[data-svclearticks],[data-svexport],[data-svshare],[data-svsplit],[data-svunshare],[data-svopen],'
     + '[data-svkeptopen],[data-svkeptdrop],[data-svreload],[data-repomenukeep],[data-reporemoveyes],[data-svoffer],[data-svaccess],'
     + '[data-reponew],[data-repoadd],[data-reporm],[data-repomove],[data-svmove],[data-svorder],[data-repopick],[data-repochoose],[data-reposave],'
@@ -13607,6 +13699,10 @@ document.addEventListener('click', function (e) {
     goTo({ sv: { level: lvl } }); return;
   }
   if (ds.svedit !== undefined) { svEdit(); return; }
+  /* a product's card over the sleeve (D233) */
+  if (ds.svprod !== undefined) { sv.returnProd = sv.product ? sv.returnProd : el; sv.product = ds.svprod; sv.focus = '#svProdT'; render(); return; }
+  if (ds.svprodclose !== undefined) { svProdClose(); return; }
+  if (ds.svprodcat !== undefined) { var pid = ds.svprodcat; sv.product = null; sv.returnProd = null; actOpen('products', pid); return; }
   /* a row moved on a sleeve's page (D201) */
   if (ds.svmove !== undefined) {
     var me = svOpenEntry(), sm = ds.svmove.split('|'), sat = parseInt(sm[0], 10), sby = parseInt(sm[1], 10);
@@ -14119,6 +14215,8 @@ document.addEventListener('keydown', function (e) {
      Escape closes it before anything else hears the key */
   /* a save in flight: nothing closes or discards until it lands (D157 review) */
   if (repo.view === 'sleeves' && repo.saving && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return; }
+  /* a product's card over the sleeve (D233): Escape closes it first */
+  if (repo.view === 'sleeves' && sv.product && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); svProdClose(); return; }
   if (repo.view === 'sleeves' && nc.dlg && ncFormOpen()) {
     if (e.key === 'Escape') {
       e.preventDefault(); e.stopPropagation();
