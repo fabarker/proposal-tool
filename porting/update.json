@@ -1,11 +1,12 @@
 {
-  "from": "d3c4f12",
-  "to": "92ea1de",
+  "from": "92ea1de",
+  "to": "f62ebe7",
   "write": [
+    "package/products.py",
     "page/static/css/proposalTool.css",
     "page/static/js/proposalTool.js"
   ],
   "delete": [],
-  "routerBlock": false,
-  "bytes": 50566
+  "routerBlock": true,
+  "bytes": 84219
 }
