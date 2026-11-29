@@ -1,11 +1,14 @@
 {
-  "from": "694dd68",
-  "to": "4151e7b",
+  "from": "4151e7b",
+  "to": "26ec3f9",
   "write": [
-    "page/static/css/proposalTool.css",
+    "package/customPortfolio.py",
+    "package/pptWriter.py",
+    "package/products.py",
+    "package/workbook.py",
     "page/static/js/proposalTool.js"
   ],
   "delete": [],
-  "routerBlock": false,
-  "bytes": 49455
+  "routerBlock": true,
+  "bytes": 87292
 }
