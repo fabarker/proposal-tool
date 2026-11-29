@@ -1,12 +1,15 @@
 {
-  "from": "92ea1de",
-  "to": "f62ebe7",
+  "from": "f62ebe7",
+  "to": "694dd68",
   "write": [
-    "package/products.py",
-    "page/static/css/proposalTool.css",
-    "page/static/js/proposalTool.js"
+    "package/mandateCodes.py",
+    "package/proposalRegister.py",
+    "package/renames.py",
+    "package/rules.py",
+    "package/scenarioStore.py",
+    "package/sleeveRepo.py"
   ],
   "delete": [],
-  "routerBlock": true,
-  "bytes": 84219
+  "routerBlock": false,
+  "bytes": 48952
 }
