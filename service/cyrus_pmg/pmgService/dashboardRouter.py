@@ -28,8 +28,8 @@ from fastapi.responses import JSONResponse
 
 from cyrus_pmg.pmgService.core.accessControl import (
     isAdmin, requireAdmin, requireAuth)
-from cyrus_pmg.pmgService.scenario import (accountRequests, assetClassOrder, customAccess, customPortfolio,
-                                           customSleeves, entities, feeCard, fees, implementationTypes,
+from cyrus_pmg.pmgService.scenario import (accountRequests, customAccess, customPortfolio,
+                                           customSleeves, entities, feeCard, fees,
                                            fundingSplit, mandateCodes, notices, overlayRules,
                                            portfolioBenchmarks, privateMarkets,
                                            products, otherCharges as _otherCharges,
@@ -48,6 +48,7 @@ from cyrus_pmg.pmgService.scenario.types import (
     ScenarioNotFound,
     ValidationError,
 )
+from cyrus_pmg.pmgService.scenario import assetClassOrder, implementationTypes
 
 router = APIRouter(dependencies=[Depends(requireAuth)])
 
