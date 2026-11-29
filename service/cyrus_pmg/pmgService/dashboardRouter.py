@@ -28,8 +28,8 @@ from fastapi.responses import JSONResponse
 
 from cyrus_pmg.pmgService.core.accessControl import (
     isAdmin, requireAdmin, requireAuth)
-from cyrus_pmg.pmgService.scenario import (accountRequests, customAccess, customPortfolio,
-                                           customSleeves, entities, feeCard, fees,
+from cyrus_pmg.pmgService.scenario import (accountRequests, assetClassOrder, customAccess, customPortfolio,
+                                           customSleeves, entities, feeCard, fees, implementationTypes,
                                            fundingSplit, mandateCodes, notices, overlayRules,
                                            portfolioBenchmarks, privateMarkets,
                                            products, otherCharges as _otherCharges,
@@ -337,7 +337,9 @@ def listSleeves(category: str, variant: str = None, currency: str = 'USD',
         for sleeve in served:
             sleeve['products'] = [products.asHeld(p, currency, hedging, category)
                                   for p in sleeve.get('products') or []]
-        return {'category': category, 'variant': variant, 'sleeves': served}
+        # the order its lines are listed in, every category's, as it stands now (D240)
+        return {'category': category, 'variant': variant, 'sleeves': served,
+                'assetClassOrders': assetClassOrder.orders()}
     except ValidationError as exc:
         return _validationError(exc)
     except AnalyticsError as exc:
@@ -365,7 +367,10 @@ def getRepository(caller=Depends(requireAdmin)):
     came from."""
     try:
         return {
-            'variants': list(sleeveRepo.VARIANTS),
+            # every type not removed, and those PWAs are not offered yet (D241)
+            'variants': implementationTypes.names(),
+            'variantsNotOffered': [v for v in implementationTypes.names()
+                                   if v not in implementationTypes.offered()],
             'categories': sleeveRepo.categories(),
             'fixedCategories': sleeveRepo.fixedCategories(),
             # the values an edition's rules may name, per field, from the
@@ -1001,6 +1006,44 @@ def revertRepositorySleeve(sleeveId: int, payload: dict = Body(...),
 # split for every implementation type and, optionally, a type's own override.
 # Admin only, like every repository write; every change carries a note and
 # adds a revision (fundingSplit.py).
+
+@router.get('/scenario/repository/implementation-types')
+def getImplementationTypes(caller=Depends(requireAdmin)):
+    """Every implementation type, removed ones too, in order, with its
+    settings and how many sleeves it is offered under (D241)."""
+    return implementationTypes.describe()
+
+
+@router.put('/scenario/repository/implementation-types')
+def saveImplementationTypes(payload: dict = Body(...), caller=Depends(requireAdmin)):
+    """Put the types in force: {types: [{name, allocations,
+    excludesRealAssets, custodian, offered, removed}], base, note} - every
+    type, in order. A new one starts with no sleeves, not offered."""
+    try:
+        return {'types': implementationTypes.save(payload.get('types'), payload.get('base'),
+                                                  user=caller.kerberos, note=payload.get('note') or '')}
+    except ValidationError as exc:
+        return _validationError(exc)
+
+
+@router.get('/scenario/repository/asset-class-order')
+def getAssetClassOrder(caller=Depends(requireAdmin)):
+    """Each category's asset classes in the order a proposal's tables list
+    them, each marked placed or seeded, and the revision (D240)."""
+    return assetClassOrder.describe()
+
+
+@router.put('/scenario/repository/asset-class-order')
+def saveAssetClassOrder(payload: dict = Body(...), caller=Depends(requireAdmin)):
+    """Put an order in force: {categories: {category: [asset class, ...]},
+    base: the revision it started from, note}."""
+    try:
+        return {'order': assetClassOrder.save(payload.get('categories'), payload.get('base'),
+                                              user=caller.kerberos, note=payload.get('note') or ''),
+                'orders': assetClassOrder.orders()}
+    except ValidationError as exc:
+        return _validationError(exc)
+
 
 @router.get('/scenario/repository/funding')
 def getFundingSplit(caller=Depends(requireAdmin)):

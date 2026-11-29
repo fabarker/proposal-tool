@@ -773,6 +773,22 @@ function heldProduct(product, category) {
   out.listing = '';
   return out;
 }
+/* *items*, a category's lines, in its asset classes' order (D240); those of
+   one asset class, and any the order does not hold, as they came. Mirrors
+   assetClassOrder.sortLines. */
+function byAssetClassOrder(category, items) {
+  var order = (App.assetClassOrders() || {})[sleeveCategory(category)];
+  if (!order || !order.length) return items;
+  var rank = {};
+  order.forEach(function (a, i) { rank[String(a).trim().replace(/\s+/g, ' ').toLowerCase()] = i; });
+  var at = function (item) {
+    var r = rank[String(item.assetClass || '').trim().replace(/\s+/g, ' ').toLowerCase()];
+    return r === undefined ? order.length : r;
+  };
+  return items.map(function (item, i) { return { item: item, i: i }; })
+    .sort(function (a, b) { return (at(a.item) - at(b.item)) || (a.i - b.i); })
+    .map(function (x) { return x.item; });
+}
 /* one line of the table, as the library serves its product: at the
    listing it holds (heldProduct) */
 function implItem(product, level, category) {
@@ -888,8 +904,11 @@ function rows() {
         /* the product held instead below its minimum (D192) */
         item.alternative = product.alternative || null;
         items.push(item);
-        all.push(item);
       });
+      /* by the category's asset class order, the sleeve's own within an
+         asset class (D240) - before the rounding, which breaks ties by row */
+      items = byAssetClassOrder(category.name, items);
+      all = all.concat(items);
     }
     groups.push({
       category: category.name,

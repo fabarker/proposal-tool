@@ -3055,6 +3055,69 @@ body.rail-collapsed .rail-admin-btn{width:30px;height:30px}
 .ucap-side{border-left:1px solid var(--line);padding:18px 18px;overflow:auto;min-height:0;background:var(--surface-2)}
 .ucap-side h4{margin:0 0 10px;font-family:var(--f-num);font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
 .fund-hist{list-style:none;padding:0;margin:0}
+/* the asset class order (D240): the categories down the left, the chosen
+   one's asset classes as one list on the right (design 2) */
+.aco-b{overflow:auto;flex:1 1 auto;min-height:0;padding:14px 18px 20px}
+.aco-split{display:grid;grid-template-columns:260px minmax(0,1fr);flex:1 1 auto;min-height:0}
+.aco-rail{border-right:1px solid var(--line-strong);background:var(--surface-2);padding:8px 0;overflow:auto}
+.aco-it{appearance:none;display:flex;align-items:center;gap:6px;width:100%;text-align:left;font:inherit;font-size:13px;
+  color:var(--ink);background:none;border:0;border-left:3px solid transparent;padding:8px 12px;cursor:pointer;line-height:1.3}
+.aco-it:hover{background:var(--row-hover)}
+.aco-it.on{background:var(--surface);border-left-color:var(--accent);font-weight:700}
+.aco-it:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.aco-itn{min-width:0}
+.aco-it small{margin-left:auto;font-family:var(--f-num);color:var(--ink-3);font-weight:400}
+.aco-pane{overflow:auto;min-height:0;padding:14px 18px 20px}
+.aco-pane h3{margin:0 0 2px;font-size:16px}
+.aco-hint{margin:0 0 10px;color:var(--ink-3);font-size:12.5px;max-width:860px;line-height:1.45}
+.aco-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line);max-width:880px}
+.aco-row{display:flex;align-items:center;gap:10px;padding:5px 8px 5px 6px;font-size:13px;cursor:grab;border-bottom:1px solid var(--line);
+  background:var(--surface);box-shadow:inset 0 0 0 0 transparent}
+.aco-row:hover{background:var(--row-hover)}
+.aco-row:active{cursor:grabbing}
+.aco-row.dragging{opacity:.4}
+.aco-row.over-top{box-shadow:inset 0 2px 0 var(--accent)}
+.aco-row.over-bottom{box-shadow:inset 0 -2px 0 var(--accent)}
+.aco-row.landed{animation:acoLanded 1.2s ease-out}
+@keyframes acoLanded{from{background:#E3EBFA}to{background:var(--surface)}}
+@media (prefers-reduced-motion:reduce){.aco-row.landed{animation:none}}
+.aco-row b{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aco-grip{color:var(--ink-3);font-size:11px;letter-spacing:-2px;padding:0 2px}
+.aco-n{font-family:var(--f-num);color:var(--ink-3);font-size:11.5px;min-width:18px;text-align:right}
+.aco-ct{font-family:var(--f-num);color:var(--ink-3);font-size:11.5px;white-space:nowrap}
+.aco-tag{font-family:var(--f-num);font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:#92400E;background:#FEF3C7;
+  border-radius:8px;padding:1px 6px;white-space:nowrap}
+.aco-tag.ed{color:#1E4FA3;background:#E3EBFA}
+.aco-tag.dim{color:var(--ink-3);background:var(--surface-2)}
+@media (max-width:760px){.aco-split{grid-template-columns:1fr}.aco-rail{border-right:0;border-bottom:1px solid var(--line-strong)}}
+.aco-mv{appearance:none;border:1px solid var(--line-strong);background:var(--surface);border-radius:3px;width:24px;height:22px;
+  font-size:12px;line-height:1;cursor:pointer;color:var(--ink-2);padding:0}
+.aco-mv.first{margin-left:auto}
+/* the implementation types (D241) */
+.typ-wrap{margin-top:12px;overflow:auto;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--surface)}
+.typ-t{border-collapse:collapse;width:100%;font-size:13px}
+.typ-t th,.typ-t td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.typ-t thead th{font-family:var(--f-num);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);
+  background:var(--surface-2);font-weight:700}
+.typ-t .c{text-align:center}
+.typ-t .num{text-align:right;font-family:var(--f-num)}
+.typ-t tbody th b{font-weight:600}
+.typ-t tr.new{background:#FFFBEB}
+.typ-t td.typ-mv{width:62px}
+.typ-t td.typ-mv .aco-mv+.aco-mv{margin-left:4px}
+.typ-t input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
+.typ-t .btn{padding:4px 10px;font-size:11px;min-height:0}
+.typ-warn{display:block;font-size:10.5px;color:#B45309}
+.typ-add{display:flex;align-items:center;gap:8px;margin-top:12px}
+.typ-add label{font-family:var(--f-num);font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+.typ-add input{font:inherit;font-size:14px;padding:6px 8px;border:1px solid var(--line-strong);border-radius:3px;width:260px}
+.typ-problems{margin:10px 0 0;padding-left:18px;color:#B42318;font-size:13px}
+.typ-gone{margin-top:16px}
+.typ-gone h4{margin:0 0 6px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.typ-gone ul{list-style:none;margin:0;padding:0}
+.typ-gone li{display:flex;align-items:center;gap:10px;padding:4px 0;font-size:13px}
+.aco-mv:disabled{opacity:.35;cursor:default}
+.aco-mv:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
 .fund-hist li{padding:9px 0;border-top:1px solid var(--line)}
 .fund-hist li:first-child{border-top:0;padding-top:0}
 .fund-hist-h{display:flex;align-items:baseline;gap:8px}

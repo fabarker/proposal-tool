@@ -958,6 +958,7 @@ function ensureSleeveLib(category, onReady) {
       + (base ? '&key=' + encodeURIComponent(keyStr(base.key)) : '') + entityQuery())
     .then(function (body) {
       state.sleeveLib[category] = { status: 'ready', sleeves: body.sleeves || [], error: null };
+      if (body.assetClassOrders) state.assetClassOrders = body.assetClassOrders;
       if (onReady) onReady(state.sleeveLib[category]);
       refresh();
     })
@@ -1927,6 +1928,10 @@ function renderBase() {
 
   var variants = opt('options.implementationVariants', []);
   var variantOptions = (variant ? '' : '<option value="" selected>Select…</option>')
+    /* a type no longer offered (D241) still shows as the one this proposal is
+       on, until another is chosen */
+    + (variant && variants.indexOf(variant) === -1
+        ? '<option value="' + esc(variant) + '" selected disabled>' + esc(variant) + ' — no longer offered</option>' : '')
     + variants.map(function (v) {
         return '<option' + (v === variant ? ' selected' : '') + '>' + esc(v) + '</option>';
       }).join('');
@@ -5476,6 +5481,10 @@ return {
   /* sleeves */
   sleeves: function () { return state.sleeves; },
   sleeveLib: function () { return state.sleeveLib; },
+  /* each category's asset classes in the order its lines are listed (D240):
+     the schema's, then the latest a sleeve library or the repository gave */
+  assetClassOrders: function () { return state.assetClassOrders || opt('options.assetClassOrders', {}) || {}; },
+  setAssetClassOrders: function (orders) { state.assetClassOrders = orders || null; refresh(); },
   ensureSleeveLib: ensureSleeveLib,
   chooseSleeve: chooseSleeve,
   /* custom sleeves (D170) */

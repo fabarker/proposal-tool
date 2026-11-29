@@ -35,16 +35,17 @@ from __future__ import annotations
 
 import json
 
-from . import (customAccess, feeCard, fundingSplit, mandateCodes, overlayRules, portfolioBenchmarks,
+from . import (assetClassOrder, customAccess, feeCard, implementationTypes, fundingSplit, mandateCodes, overlayRules, portfolioBenchmarks,
                privateMarkets, products, restrictions, sleeveRepo, sleeveRules)
 
 AREAS = ['sleeves', 'products', 'fees', 'overlays', 'funding', 'availability', 'access', 'minimums',
-         'restrictions', 'mandateCodes', 'benchmarks']
+         'restrictions', 'mandateCodes', 'benchmarks', 'types', 'classOrder']
 AREA_LABELS = {'sleeves': 'Sleeves', 'products': 'Products', 'fees': 'Fee card',
                'overlays': 'Overlay rules', 'funding': 'Funding split',
                'availability': 'Sleeves offered', 'access': 'Custom workflows for PWAs',
                'minimums': 'Private markets minimums', 'restrictions': 'Investment restrictions',
-               'mandateCodes': 'Mandate codes', 'benchmarks': 'Portfolio benchmarks'}
+               'mandateCodes': 'Mandate codes', 'benchmarks': 'Portfolio benchmarks',
+               'types': 'Implementation types', 'classOrder': 'Asset class order'}
 _RANK = {a: i for i, a in enumerate(AREAS)}
 #: every action any area records, in the order the feed's chips offer them
 ACTIONS = ['created', 'updated', 'imported', 'reverted', 'deleted', 'withdrawn', 'removed',
@@ -239,6 +240,16 @@ def _accessEntries(conn) -> list:
             for r in rows]
 
 
+def _settingEntries(conn, kind, area) -> list:
+    """Every revision of a setting kept whole - the implementation types
+    (D241), the asset class order (D240) - with what moved, in words."""
+    rows = conn.execute('SELECT * FROM policyHistory WHERE kind = ? ORDER BY revision', (kind,)).fetchall()
+    return [{'area': area, 'feedId': r['id'], 'at': r['at'], 'action': r['action'],
+             'actor': r['actor'], 'name': AREA_LABELS[area], 'variant': '',
+             'revision': r['revision'], 'note': '', 'changes': [r['note']] if r['note'] else []}
+            for r in rows]
+
+
 def _minimumEntries(conn) -> list:
     """Every revision of the private markets minimums (D200), with each value that moved."""
     rows = privateMarkets.feedRows(conn)
@@ -286,6 +297,8 @@ def _benchmarkEntries(conn) -> list:
 def _others(conn) -> list:
     return (_productEntries(conn) + _feeEntries(conn) + _overlayEntries(conn)
             + _fundingEntries(conn) + _switchEntries(conn) + _accessEntries(conn)
+            + _settingEntries(conn, implementationTypes.KIND, 'types')
+            + _settingEntries(conn, assetClassOrder.KIND, 'classOrder')
             + _minimumEntries(conn) + _restrictionEntries(conn) + _mandateCodeEntries(conn)
             + _benchmarkEntries(conn))
 

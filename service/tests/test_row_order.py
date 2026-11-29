@@ -9,7 +9,7 @@ history.
 
 import pytest
 
-from cyrus_pmg.pmgService.scenario import products, rules, sleeveRepo
+from cyrus_pmg.pmgService.scenario import assetClassOrder, products, rules, sleeveRepo
 from cyrus_pmg.pmgService.scenario.sleeves import listSleeves
 from cyrus_pmg.pmgService.scenario.types import PortfolioKey
 from cyrus_pmg.pmgService.scenario.workbook import buildImplementationRows
@@ -42,13 +42,21 @@ def _rows(model, category):
     return [i['productId'] for g in model['groups'] if g['category'] == category for i in g['items']]
 
 
+def _expected(model, category, rows):
+    """*rows* - the sleeve's, in its order - as the table lists them: by the
+    category's asset class order, in the sleeve's order within one (D240)."""
+    classOf = {i['productId']: i['assetClass'] for g in model['groups'] for i in g['items']}
+    return [r['productId'] for r in assetClassOrder.sortLines(
+        category, [{'productId': p['productId'], 'assetClass': classOf[p['productId']]} for p in rows])]
+
+
 def test_a_sleeves_new_order_is_a_version_and_the_table_follows_it(store):
     model, chosen = _model()
     key = PortfolioKey.fromStr('USD|Moderate|Full|0')
     sleeve = next(s for s in listSleeves(EQ, VARIANT, key) if s['name'] == chosen[EQ])
     live = sleeveRepo.getSleeve(sleeve['id'])
     held = [{'productId': p['productId'], 'weight': p['weight']} for p in live['products']]
-    assert len(held) > 2 and _rows(model, EQ) == [p['productId'] for p in held]
+    assert len(held) > 2 and _rows(model, EQ) == _expected(model, EQ, held)
     moved = list(reversed(held))
     before = len(sleeveRepo.history(sleeve['id']))
     sleeveRepo.updateSleeve(sleeve['id'], live['name'], moved, user='alice')
@@ -57,7 +65,10 @@ def test_a_sleeves_new_order_is_a_version_and_the_table_follows_it(store):
     assert history[0]['changes'] == ['Order now: ' + ', '.join(
         products.get(p['productId'])['name'] for p in moved)]
     again, _ = _model()
-    assert _rows(again, EQ) == [p['productId'] for p in moved]
+    # each of these three is its own asset class, so the asset class order
+    # keeps them where they were; the sleeve's order decides within one
+    # (test_types_and_order)
+    assert _rows(again, EQ) == _expected(again, EQ, moved)
     # the weights went with their products
     weights = {i['productId']: i['exactPct'] for g in again['groups'] if g['category'] == EQ for i in g['items']}
     was = {i['productId']: i['exactPct'] for g in model['groups'] if g['category'] == EQ for i in g['items']}

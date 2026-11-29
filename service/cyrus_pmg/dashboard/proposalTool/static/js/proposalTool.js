@@ -1052,6 +1052,7 @@ function ensureSleeveLib(category, onReady) {
       + (base ? '&key=' + encodeURIComponent(keyStr(base.key)) : '') + entityQuery())
     .then(function (body) {
       state.sleeveLib[category] = { status: 'ready', sleeves: body.sleeves || [], error: null };
+      if (body.assetClassOrders) state.assetClassOrders = body.assetClassOrders;
       if (onReady) onReady(state.sleeveLib[category]);
       refresh();
     })
@@ -2021,6 +2022,10 @@ function renderBase() {
 
   var variants = opt('options.implementationVariants', []);
   var variantOptions = (variant ? '' : '<option value="" selected>Select…</option>')
+    /* a type no longer offered (D241) still shows as the one this proposal is
+       on, until another is chosen */
+    + (variant && variants.indexOf(variant) === -1
+        ? '<option value="' + esc(variant) + '" selected disabled>' + esc(variant) + ' — no longer offered</option>' : '')
     + variants.map(function (v) {
         return '<option' + (v === variant ? ' selected' : '') + '>' + esc(v) + '</option>';
       }).join('');
@@ -5570,6 +5575,10 @@ return {
   /* sleeves */
   sleeves: function () { return state.sleeves; },
   sleeveLib: function () { return state.sleeveLib; },
+  /* each category's asset classes in the order its lines are listed (D240):
+     the schema's, then the latest a sleeve library or the repository gave */
+  assetClassOrders: function () { return state.assetClassOrders || opt('options.assetClassOrders', {}) || {}; },
+  setAssetClassOrders: function (orders) { state.assetClassOrders = orders || null; refresh(); },
   ensureSleeveLib: ensureSleeveLib,
   chooseSleeve: chooseSleeve,
   /* custom sleeves (D170) */
@@ -6597,6 +6606,22 @@ function heldProduct(product, category) {
   out.listing = '';
   return out;
 }
+/* *items*, a category's lines, in its asset classes' order (D240); those of
+   one asset class, and any the order does not hold, as they came. Mirrors
+   assetClassOrder.sortLines. */
+function byAssetClassOrder(category, items) {
+  var order = (App.assetClassOrders() || {})[sleeveCategory(category)];
+  if (!order || !order.length) return items;
+  var rank = {};
+  order.forEach(function (a, i) { rank[String(a).trim().replace(/\s+/g, ' ').toLowerCase()] = i; });
+  var at = function (item) {
+    var r = rank[String(item.assetClass || '').trim().replace(/\s+/g, ' ').toLowerCase()];
+    return r === undefined ? order.length : r;
+  };
+  return items.map(function (item, i) { return { item: item, i: i }; })
+    .sort(function (a, b) { return (at(a.item) - at(b.item)) || (a.i - b.i); })
+    .map(function (x) { return x.item; });
+}
 /* one line of the table, as the library serves its product: at the
    listing it holds (heldProduct) */
 function implItem(product, level, category) {
@@ -6712,8 +6737,11 @@ function rows() {
         /* the product held instead below its minimum (D192) */
         item.alternative = product.alternative || null;
         items.push(item);
-        all.push(item);
       });
+      /* by the category's asset class order, the sleeve's own within an
+         asset class (D240) - before the rounding, which breaks ties by row */
+      items = byAssetClassOrder(category.name, items);
+      all = all.concat(items);
     }
     groups.push({
       category: category.name,
@@ -13224,6 +13252,8 @@ function hashFor(view) {
   if (view === 'notices') return '#notices';
   /* the private markets minimums (D200) */
   if (view === 'minimums') return '#minimums';
+  if (view === 'classOrder') return '#classOrder';
+  if (view === 'types') return '#types';
   /* the account opening lists (D203) */
   if (view === 'accountOpening') return ao.view === 'benchmarks' ? '#map-benchmarks' : '#account-opening';
   return '#repository';
@@ -13233,8 +13263,9 @@ function hashFor(view) {
    item is a view, or one of the Account Opening tab's lists. */
 function repoNavGroups(d) {
   return [
-    { label: 'Models', items: [{ view: 'sleeves', label: 'Models' }] },
-    { label: 'Products', items: [{ view: 'catalogue', label: 'Product Catalogue' }, { view: 'fees', label: 'Fees' }] },
+    { label: 'Models', items: [{ view: 'sleeves', label: 'Sleeves' }, { view: 'types', label: 'Implementation Types' }] },
+    { label: 'Products', items: [{ view: 'catalogue', label: 'Product Catalogue' }, { view: 'classOrder', label: 'Asset Class Order' },
+                                 { view: 'fees', label: 'Fees' }] },
     { label: 'Proposals', items: [{ view: 'minimums', label: 'Private Market Minimums' },
                                   { view: 'uncalled', label: 'Uncalled Capital Allocation' },
                                   { view: 'overlays', label: 'Overlay Funding' }, { view: 'notices', label: 'Notices' }] },
@@ -13247,7 +13278,7 @@ function repoNavGroups(d) {
   ];
 }
 function repoNavOn(item) {
-  var view = ['catalogue', 'fees', 'notices', 'minimums', 'accountOpening', 'archive', 'activity', 'proposals', 'uncalled', 'overlays']
+  var view = ['catalogue', 'classOrder', 'types', 'fees', 'notices', 'minimums', 'accountOpening', 'archive', 'activity', 'proposals', 'uncalled', 'overlays']
     .indexOf(repo.view) !== -1 ? repo.view : 'sleeves';
   return item.view === view && (!item.sub || ao.view === item.sub);
 }
@@ -13333,7 +13364,7 @@ function openRepository(trigger, view, at) {
   if (!canAdmin()) return;
   repo.open = true; repo.error = null; repo.trigger = trigger || document.activeElement;
   repo.view = view === 'marketing' ? 'notices' : view;
-  repo.view = ['catalogue', 'fees', 'notices', 'minimums', 'accountOpening', 'archive', 'activity', 'proposals', 'uncalled', 'overlays'].indexOf(repo.view) !== -1 ? repo.view : 'sleeves';
+  repo.view = ['catalogue', 'classOrder', 'types', 'fees', 'notices', 'minimums', 'accountOpening', 'archive', 'activity', 'proposals', 'uncalled', 'overlays'].indexOf(repo.view) !== -1 ? repo.view : 'sleeves';
   /* where to land, when the caller knows: the sleeve tier's shortcut opens on
      the implementation type the proposal is already using (D62) */
   repo.pending = at || null;
@@ -13370,6 +13401,8 @@ function switchView(view) {
     if (reg.detail && !(reg.record && reg.record.proposalId === reg.detail)) loadProposal(reg.detail);
   }
   if (view === 'uncalled' && !fund.loaded) loadFunding();
+  if (view === 'classOrder' && !aco.loaded) loadClassOrder();
+  if (view === 'types' && !typ.loaded) loadTypes();
   if (view === 'overlays' && !ovl.loaded) loadOverlays();
   if (view === 'fees' && !fct.loaded) loadFeeCard();
   if (view === 'notices' && !ntc.history) loadNoticesHistory();
@@ -13408,6 +13441,8 @@ async function loadRepository() {
       if (reg.detail) loadProposal(reg.detail);
     }
     if (repo.view === 'uncalled') loadFunding();
+    if (repo.view === 'classOrder') loadClassOrder();
+    if (repo.view === 'types' && !typ.loaded) loadTypes();
     if (repo.view === 'overlays') loadOverlays();
     if (repo.view === 'fees') loadFeeCard();
   } catch (err) { repo.error = err.message; }
@@ -17704,10 +17739,12 @@ function actFeedHtml() {
 var ACT_AREAS = [['sleeves', 'Sleeves'], ['products', 'Products'], ['fees', 'Fee card'],
                  ['overlays', 'Overlay rules'], ['funding', 'Funding split'], ['availability', 'Sleeves offered'],
                  ['access', 'Custom workflows for PWAs'], ['minimums', 'Private markets minimums'],
-                 ['restrictions', 'Investment restrictions']];
+                 ['restrictions', 'Investment restrictions'], ['types', 'Implementation types'],
+                 ['classOrder', 'Asset class order']];
 var ACT_AREA_WORDS = { products: 'Products', fees: 'Fee card', overlays: 'Overlay rules', funding: 'Funding split',
                        availability: 'Sleeves offered', access: 'Custom workflows for PWAs',
-                       minimums: 'Private markets minimums', restrictions: 'Investment restrictions' };
+                       minimums: 'Private markets minimums', restrictions: 'Investment restrictions',
+                       types: 'Implementation types', classOrder: 'Asset class order' };
 function actOtherHtml(e) {
   var label = ACTION_LABELS[e.action] || e.action;
   var who = e.actor === 'seed' || e.actor === 'system' ? '' : e.actor;
@@ -17736,6 +17773,10 @@ function actOtherHtml(e) {
     button = '<button type="button" class="btn act-btn" data-actopen="overlays">Open Overlay Funding</button>';
   } else if (e.area === 'access') {
     button = '<button type="button" class="btn act-btn" data-actopen="sleeves">Open Models</button>';
+  } else if (e.area === 'types') {
+    button = '<button type="button" class="btn act-btn" data-actopen="types">Open Implementation Types</button>';
+  } else if (e.area === 'classOrder') {
+    button = '<button type="button" class="btn act-btn" data-actopen="classOrder">Open Asset Class Order</button>';
   } else if (e.area === 'minimums') {
     /* the private markets minimums (D200) */
     button = '<button type="button" class="btn act-btn" data-actopen="minimums">Open Private Market Minimums</button>';
@@ -17769,6 +17810,7 @@ function actOpen(area, id) {
     render(); return;
   }
   switchView(area === 'fees' ? 'fees' : area === 'overlays' ? 'overlays' : area === 'sleeves' ? 'sleeves'
+             : area === 'types' ? 'types' : area === 'classOrder' ? 'classOrder'
              : area === 'minimums' ? 'minimums' : area === 'accountOpening' || area === 'mapBenchmarks' ? 'accountOpening'
              : 'uncalled');
 }
@@ -20355,8 +20397,8 @@ function render() {
   var onRegister = repo.view === 'proposals', onUncalled = repo.view === 'uncalled';
   var onOverlays = repo.view === 'overlays', onFees = repo.view === 'fees';
   var onNotices = repo.view === 'notices', onMinimums = repo.view === 'minimums';
-  var onAccount = repo.view === 'accountOpening';
-  var onSleeves = !onCatalogue && !onArchive && !onActivity && !onRegister && !onUncalled && !onOverlays && !onFees && !onNotices && !onMinimums && !onAccount;
+  var onAccount = repo.view === 'accountOpening', onClassOrder = repo.view === 'classOrder', onTypes = repo.view === 'types';
+  var onSleeves = !onCatalogue && !onArchive && !onActivity && !onRegister && !onUncalled && !onOverlays && !onFees && !onNotices && !onMinimums && !onAccount && !onClassOrder && !onTypes;
 
   /* The header's navigation (D212): five places, the plain ones a button
      and the rest a menu that opens on hover (or on focus, for the keyboard
@@ -20395,6 +20437,10 @@ function render() {
     body = minimumsViewHtml();
   } else if (onAccount) {
     body = accountOpeningViewHtml();
+  } else if (onClassOrder) {
+    body = classOrderViewHtml();
+  } else if (onTypes) {
+    body = typesViewHtml();
   } else {
     body = sleevesViewHtml();
   }
@@ -20418,6 +20464,10 @@ function render() {
     footer = regFooterHtml();
   } else if (onUncalled) {
     footer = uncalledFooterHtml();
+  } else if (onClassOrder) {
+    footer = classOrderFooterHtml();
+  } else if (onTypes) {
+    footer = typesFooterHtml();
   } else if (onOverlays) {
     footer = overlaysFooterHtml();
   } else if (onFees) {
@@ -20448,7 +20498,7 @@ function render() {
 
   host.innerHTML = '<div class="scrim" data-reposcrim></div>'
     + '<div class="dialog repo' + (onCatalogue ? ' catalogue' : '') + (onArchive ? ' archive' : '') + (onActivity ? ' activity' : '') + (onRegister ? ' register' : '')
-    + (onUncalled ? ' uncalled' : '') + (onOverlays ? ' uncalled overlays' : '') + (onFees ? ' uncalled fees' : '') + (onSleeves ? ' sleeves' : '') + '" role="dialog" aria-modal="true" aria-labelledby="repoTitle">'
+    + (onUncalled ? ' uncalled' : '') + (onClassOrder ? ' uncalled classorder' : '') + (onTypes ? ' uncalled types' : '') + (onOverlays ? ' uncalled overlays' : '') + (onFees ? ' uncalled fees' : '') + (onSleeves ? ' sleeves' : '') + '" role="dialog" aria-modal="true" aria-labelledby="repoTitle">'
     + header + leaving + body + footer
     + '<div class="repo-grip" data-repogrip title="Drag to resize. Double-click for the usual size." aria-hidden="true"></div></div>';
   applyRepoSize();
@@ -20610,6 +20660,8 @@ function renderEntryLinks() {
     if (show && window.location.hash.indexOf('#fees') === 0) openRepository(null, 'fees');
     if (show && (window.location.hash.indexOf('#notices') === 0 || window.location.hash.indexOf('#marketing') === 0)) openRepository(null, 'notices');
     if (show && window.location.hash.indexOf('#minimums') === 0) openRepository(null, 'minimums');
+    if (show && window.location.hash.indexOf('#classOrder') === 0) openRepository(null, 'classOrder');
+    if (show && window.location.hash.indexOf('#types') === 0) openRepository(null, 'types');
     if (show && window.location.hash.indexOf('#account-opening') === 0) openRepository(null, 'accountOpening');
     /* straight onto the MAP benchmarks (D211) */
     if (show && window.location.hash.indexOf('#map-benchmarks') === 0) { ao.view = 'benchmarks'; openRepository(null, 'accountOpening'); }
@@ -23167,6 +23219,386 @@ async function fundPost(method, path, body) {
   }
 }
 
+/* ---- Asset Class Order (D240) ---------------------------------------------
+   Each category's asset classes in the order a proposal's tables list its
+   lines - one order for every implementation type; within an asset class,
+   the sleeve's own row order (D201). Seeded until first saved; an asset
+   class that turns up later goes at the end until it is placed. Moved by
+   drag or by the arrows; saved whole, with a note, as a new revision. */
+var aco = { data: null, loaded: false, busy: false, error: null, draft: null, note: '', saving: false,
+            flash: '', drag: null, cat: null };
+
+async function loadClassOrder() {
+  aco.busy = true; aco.error = null; render();
+  try {
+    var r = await api('GET', '/scenario/repository/asset-class-order');
+    if (!r) return;
+    if (!r.ok) throw new Error(r.body.error || ('Could not load the asset class order (' + r.status + ')'));
+    aco.data = r.body; aco.loaded = true;
+  } catch (err) { aco.error = err.message; }
+  aco.busy = false;
+  render();
+}
+/* the order as it stands on the page: the draft, else the one in force */
+function acoLists() {
+  if (aco.draft) return aco.draft;
+  var out = {};
+  ((aco.data && aco.data.categories) || []).forEach(function (c) {
+    out[c.category] = c.assetClasses.map(function (a) { return a.name; });
+  });
+  return out;
+}
+function acoDirty() { return !!aco.draft; }
+function acoStartDraft() { if (!aco.draft) aco.draft = acoLists(); }
+function acoFacts(category, name) {
+  var c = ((aco.data && aco.data.categories) || []).filter(function (x) { return x.category === category; })[0];
+  return c ? c.assetClasses.filter(function (a) { return a.name === name; })[0] || null : null;
+}
+function acoMove(category, from, to) {
+  acoStartDraft();
+  var list = aco.draft[category];
+  if (!list || to < 0 || to >= list.length || from === to) return false;
+  list.splice(to, 0, list.splice(from, 1)[0]);
+  aco.flash = '';
+  return true;
+}
+/* the category on the page: the one chosen, else the first */
+function acoCategory() {
+  var cats = (aco.data && aco.data.categories) || [];
+  if (!cats.some(function (c) { return c.category === aco.cat; })) aco.cat = cats.length ? cats[0].category : null;
+  return aco.cat;
+}
+/* whether *category*'s list on the page differs from the one in force */
+function acoMoved(category) {
+  if (!aco.draft) return false;
+  var was = ((aco.data.categories || []).filter(function (c) { return c.category === category; })[0] || { assetClasses: [] })
+    .assetClasses.map(function (a) { return a.name; });
+  return (aco.draft[category] || []).join('\u0001') !== was.join('\u0001');
+}
+/* the categories down the left, the chosen one's asset classes as one
+   list on the right, each row dragged into place or moved with its arrows */
+function classOrderViewHtml() {
+  if (!aco.data) {
+    return '<div class="aco-b"><p class="repo-loading">' + (aco.error ? esc(aco.error) : 'Loading the asset class order…') + '</p></div>';
+  }
+  var lists = acoLists(), on = acoCategory();
+  if (!on) return '<div class="aco-b"><p class="repo-loading">No product carries an asset class yet.</p></div>';
+  var rail = aco.data.categories.map(function (c, ci) {
+    var n = (lists[c.category] || []).length, moved = acoMoved(c.category);
+    var fresh = !aco.data.seeded && c.assetClasses.some(function (a) { return !a.placed; });
+    return '<button type="button" class="aco-it' + (c.category === on ? ' on' : '') + '" data-acocat="' + esc(c.category) + '"'
+      + ' id="acoCat' + ci + '"' + (c.category === on ? ' aria-current="true"' : '') + '>'
+      + '<span class="aco-itn">' + esc(c.category) + '</span>'
+      + (moved ? '<span class="aco-tag ed" title="Moved here, not saved yet">moved</span>' : '')
+      + (fresh && !moved ? '<span class="aco-tag" title="An asset class new since the order was saved">new</span>' : '')
+      + '<small>' + n + '</small></button>';
+  }).join('');
+  var list = lists[on] || [];
+  var rows = list.map(function (name, i) {
+    var f = acoFacts(on, name) || { placed: true, carried: true, products: 0 };
+    var n = f.products || 0;
+    return '<li class="aco-row" draggable="true" data-acorow="' + esc(on) + '|' + i + '">'
+      + '<span class="aco-grip" aria-hidden="true" title="Drag to move">⋮⋮</span>'
+      + '<span class="aco-n">' + (i + 1) + '</span>'
+      + '<b>' + esc(name) + '</b>'
+      + '<span class="aco-ct">' + (f.carried ? n + ' product' + (n === 1 ? '' : 's') : 'no product now') + '</span>'
+      + (!aco.draft && !aco.data.seeded && !f.placed ? '<span class="aco-tag" title="New since the order was saved: at the end until you place it">not placed yet</span>' : '')
+      + '<button type="button" class="aco-mv first" data-acomove="' + esc(on) + '|' + i + '|-1"' + (i === 0 ? ' disabled' : '')
+      + ' aria-label="Move ' + esc(name) + ' up">↑</button>'
+      + '<button type="button" class="aco-mv" data-acomove="' + esc(on) + '|' + i + '|1"' + (i === list.length - 1 ? ' disabled' : '')
+      + ' aria-label="Move ' + esc(name) + ' down">↓</button></li>';
+  }).join('');
+  var who = aco.data.seeded ? 'Seeded: nobody has saved an order yet.'
+    : 'Last saved by ' + esc(aco.data.updatedBy || '—') + ' on ' + esc(shortDate(aco.data.updatedAt)) + ' · version ' + aco.data.revision + '.';
+  return '<div class="aco-split"><nav class="aco-rail" aria-label="Categories">' + rail + '</nav>'
+    + '<div class="aco-pane"><h3 id="acoTitle">' + esc(on) + '</h3>'
+    + '<p class="aco-hint">Drag a row, or use its arrows. A proposal’s tables list this category’s lines in this order, and those of one '
+    + 'asset class in the sleeve’s own order. One order for every implementation type. ' + who
+    + (aco.flash ? ' <b>' + esc(aco.flash) + '</b>' : '') + '</p>'
+    + '<ol class="aco-list" data-acolist="' + esc(on) + '" aria-labelledby="acoTitle">' + rows + '</ol></div></div>';
+}
+function classOrderFooterHtml() {
+  var ok = acoDirty() && !aco.saving;
+  return '<div class="repo-f">'
+    + '<label class="fund-note" for="acoNote">Note</label>'
+    + '<input id="acoNote" class="fund-note-in" type="text" autocomplete="off" value="' + esc(aco.note) + '"'
+    + ' placeholder="Why the order is changing (optional)">'
+    + '<span class="spacer"></span>'
+    + (aco.error && aco.data ? '<span class="md-err" role="alert">' + esc(aco.error) + '</span>' : '')
+    + (aco.draft ? '<button type="button" class="btn" data-acodiscard>Discard</button>' : '')
+    + '<button type="button" class="btn btn-primary" id="acoSave" data-acosave' + (ok ? '' : ' disabled') + '>'
+    + (aco.saving ? 'Saving…' : 'Save order') + '</button></div>';
+}
+async function acoSave() {
+  if (!aco.draft) return;
+  aco.saving = true; aco.error = null; render();
+  try {
+    var r = await api('PUT', '/scenario/repository/asset-class-order',
+                      { categories: aco.draft, base: aco.data.revision, note: aco.note });
+    if (!r) return;
+    if (!r.ok) { aco.error = r.body.error || ('Could not save (' + r.status + ')'); return; }
+    aco.data = r.body.order; aco.draft = null; aco.note = '';
+    aco.flash = 'Saved · version ' + aco.data.revision + '.';
+    if (App.setAssetClassOrders) App.setAssetClassOrders(r.body.orders);
+  } catch (err) { aco.error = err.message; }
+  finally { aco.saving = false; render(); }
+}
+function acoClick(ds) {
+  if (ds.acomove !== undefined) {
+    var m = ds.acomove.split('|'), at = parseInt(m[m.length - 2], 10), by = parseInt(m[m.length - 1], 10);
+    var category = m.slice(0, m.length - 2).join('|');
+    if (acoMove(category, at, at + by)) {
+      var again = at + by;
+      render();
+      var btn = document.querySelector('[data-acomove="' + (category + '|' + again + '|' + by).replace(/"/g, '\\"') + '"]:not([disabled])')
+        || document.querySelector('[data-acomove="' + (category + '|' + again + '|' + (-by)).replace(/"/g, '\\"') + '"]');
+      if (btn) btn.focus();
+    }
+    return true;
+  }
+  if (ds.acocat !== undefined) { aco.cat = ds.acocat; aco.flash = ''; render(); var t = document.getElementById('acoTitle'); if (t) t.setAttribute('tabindex', '-1'); return true; }
+  if (ds.acodiscard !== undefined) { aco.draft = null; aco.note = ''; aco.error = null; render(); return true; }
+  if (ds.acosave !== undefined) { acoSave(); return true; }
+  return false;
+}
+document.addEventListener('input', function (e) {
+  if (!repo.open || repo.view !== 'classOrder') return;
+  if (e.target.id === 'acoNote') {
+    aco.note = e.target.value;
+  }
+});
+/* a row dragged within its category: dropped above or below the row under
+   the pointer, a line showing where */
+function acoRowOf(el) { return el && el.closest ? el.closest('[data-acorow]') : null; }
+function acoSplit(v) { var m = v.split('|'); return { category: m.slice(0, -1).join('|'), at: parseInt(m[m.length - 1], 10) }; }
+function acoClearMarks() {
+  document.querySelectorAll('.aco-row.over-top, .aco-row.over-bottom').forEach(function (r) { r.classList.remove('over-top', 'over-bottom'); });
+}
+function acoBelow(row, e) { var box = row.getBoundingClientRect(); return e.clientY > box.top + box.height / 2; }
+document.addEventListener('dragstart', function (e) {
+  var row = acoRowOf(e.target); if (!row || repo.view !== 'classOrder') return;
+  aco.drag = acoSplit(row.getAttribute('data-acorow'));
+  row.classList.add('dragging');
+  try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', row.getAttribute('data-acorow')); } catch (err) { /* old browsers */ }
+});
+document.addEventListener('dragover', function (e) {
+  if (!aco.drag || repo.view !== 'classOrder') return;
+  var row = acoRowOf(e.target);
+  if (!row || acoSplit(row.getAttribute('data-acorow')).category !== aco.drag.category) return;
+  e.preventDefault();
+  try { e.dataTransfer.dropEffect = 'move'; } catch (err) { /* old browsers */ }
+  var below = acoBelow(row, e);
+  acoClearMarks();
+  row.classList.add(below ? 'over-bottom' : 'over-top');
+});
+document.addEventListener('drop', function (e) {
+  if (!aco.drag || repo.view !== 'classOrder') return;
+  var row = acoRowOf(e.target);
+  if (!row) return;
+  var over = acoSplit(row.getAttribute('data-acorow'));
+  if (over.category !== aco.drag.category) return;
+  e.preventDefault();
+  var from = aco.drag.at, to = over.at + (acoBelow(row, e) ? 1 : 0);
+  if (to > from) to -= 1;
+  var category = aco.drag.category;
+  aco.drag = null; acoClearMarks();
+  if (acoMove(category, from, to)) {
+    render();
+    var moved = document.querySelector('[data-acorow="' + (category + '|' + to).replace(/"/g, '\\"') + '"]');
+    if (moved) { moved.classList.add('landed'); }
+  }
+});
+document.addEventListener('dragend', function () {
+  if (!aco.drag && !document.querySelector('.aco-row.dragging')) return;
+  aco.drag = null; acoClearMarks();
+  document.querySelectorAll('.aco-row.dragging').forEach(function (r) { r.classList.remove('dragging'); });
+});
+
+/* ---- Implementation Types (D241) ------------------------------------------
+   Every type in the selector's order, with the allocations it offers,
+   whether it leaves real assets out, whether it asks for a custodian and
+   whether PWAs are offered it. A new type starts with no sleeves and is not
+   offered until its sleeves are built; a removed one is kept to put back.
+   Saved whole, as a new revision. */
+var typ = { data: null, loaded: false, busy: false, error: null, draft: null, note: '', saving: false,
+            flash: '', newName: '' };
+
+async function loadTypes() {
+  typ.busy = true; typ.error = null; render();
+  try {
+    var r = await api('GET', '/scenario/repository/implementation-types');
+    if (!r) return;
+    if (!r.ok) throw new Error(r.body.error || ('Could not load the implementation types (' + r.status + ')'));
+    typ.data = r.body; typ.loaded = true;
+  } catch (err) { typ.error = err.message; }
+  typ.busy = false;
+  render();
+}
+function typRows() { return typ.draft || (typ.data ? typ.data.types : []); }
+function typStart() {
+  if (!typ.draft) typ.draft = typ.data.types.map(function (t) { return Object.assign({}, t, { allocations: t.allocations.slice() }); });
+  typ.flash = '';
+}
+function typSaved(name) { return ((typ.data && typ.data.types) || []).some(function (t) { return t.name === name; }); }
+/* what stops a save, in words */
+function typProblems(rows) {
+  var out = [], seen = {};
+  rows.forEach(function (t) {
+    var key = t.name.trim().toLowerCase();
+    if (seen[key]) out.push('Two types are called ' + t.name + '.');
+    seen[key] = true;
+    if (!t.removed && !t.allocations.length) out.push(t.name + ' offers no allocation: tick at least one.');
+  });
+  if (!rows.some(function (t) { return t.offered && !t.removed && typSaved(t.name); })) out.push('At least one type must be offered to PWAs.');
+  return out;
+}
+function typesViewHtml() {
+  if (!typ.data) {
+    return '<div class="aco-b"><p class="repo-loading">' + (typ.error ? esc(typ.error) : 'Loading the implementation types…') + '</p></div>';
+  }
+  var rows = typRows(), allocs = typ.data.allocations;
+  var live = rows.map(function (t, i) { return { t: t, i: i }; }).filter(function (x) { return !x.t.removed; });
+  var gone = rows.map(function (t, i) { return { t: t, i: i }; }).filter(function (x) { return x.t.removed; });
+  var box = function (attr, on, label, disabled, title) {
+    return '<input type="checkbox" ' + attr + (on ? ' checked' : '') + (disabled ? ' disabled' : '')
+      + ' aria-label="' + esc(label) + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>';
+  };
+  var body = live.map(function (x, k) {
+    var t = x.t, i = x.i, isNew = !typSaved(t.name);
+    var sleeves = isNew ? 0 : (t.sleeves || 0);
+    return '<tr' + (isNew ? ' class="new"' : '') + '>'
+      + '<td class="typ-mv"><button type="button" class="aco-mv" data-typmove="' + i + '|-1"' + (k === 0 ? ' disabled' : '')
+      + ' aria-label="Move ' + esc(t.name) + ' up">↑</button><button type="button" class="aco-mv" data-typmove="' + i + '|1"'
+      + (k === live.length - 1 ? ' disabled' : '') + ' aria-label="Move ' + esc(t.name) + ' down">↓</button></td>'
+      + '<th scope="row"><b>' + esc(t.name) + '</b>' + (isNew ? ' <span class="aco-tag">new · not saved</span>' : '') + '</th>'
+      + '<td class="c">' + box('data-typoffer="' + i + '"', t.offered && !isNew, 'Offer ' + t.name + ' to PWAs', isNew,
+          isNew ? 'A new type is offered once it is saved and its sleeves are built' : '')
+      + (t.offered && !isNew && !sleeves ? '<small class="typ-warn">no sleeves</small>' : '') + '</td>'
+      + allocs.map(function (a) {
+          return '<td class="c">' + box('data-typalloc="' + i + '|' + esc(a) + '"', t.allocations.indexOf(a) !== -1, t.name + ' offers ' + a) + '</td>';
+        }).join('')
+      + '<td class="c">' + box('data-typra="' + i + '"', t.excludesRealAssets, t.name + ' leaves real assets out') + '</td>'
+      + '<td class="c">' + box('data-typcust="' + i + '"', t.custodian, t.name + ' asks for a custodian') + '</td>'
+      + '<td class="num">' + (isNew ? '—' : sleeves) + '</td>'
+      + '<td><button type="button" class="btn btn-danger sm" data-typrm="' + i + '">' + (isNew ? 'Drop' : 'Remove') + '</button></td></tr>';
+  }).join('');
+  var head = '<tr><th></th><th scope="col">Type</th><th scope="col" class="c">Offered to PWAs</th>'
+    + allocs.map(function (a) { return '<th scope="col" class="c">' + esc(a) + '</th>'; }).join('')
+    + '<th scope="col" class="c">Leaves real assets out</th><th scope="col" class="c">Asks for a custodian</th>'
+    + '<th scope="col" class="num">Sleeves</th><th></th></tr>';
+  var removed = gone.length ? '<div class="typ-gone"><h4>Removed · ' + gone.length + '</h4><ul>'
+    + gone.map(function (x) {
+        return '<li><b>' + esc(x.t.name) + '</b> <span class="sv-hint">' + (x.t.sleeves || 0) + ' sleeve' + ((x.t.sleeves || 0) === 1 ? '' : 's')
+          + ' kept</span> <button type="button" class="btn sm" data-typback="' + x.i + '">Put back</button></li>';
+      }).join('') + '</ul></div>' : '';
+  var problems = typ.draft ? typProblems(rows) : [];
+  var who = typ.data.seeded ? 'The four types the tool came with: nobody has changed them here yet.'
+    : 'Last saved by ' + esc(typ.data.updatedBy || '—') + ' on ' + esc(shortDate(typ.data.updatedAt)) + ' · version ' + typ.data.revision + '.';
+  return '<div class="aco-b"><div class="aco-head"><h3>Implementation types</h3>'
+    + '<p>The types a PWA chooses from, in this order. A new type starts with no sleeves and is not offered to PWAs: '
+    + 'build or share its sleeves under Models · Sleeves, then tick Offered. A removed type leaves the selector and the '
+    + 'repository; its sleeves are kept and come back with it. A proposal already delivered keeps its type. '
+    + 'PWAs see a change when they next open or reload a proposal.</p>'
+    + '<p class="aco-who">' + who + (typ.flash ? ' <b>' + esc(typ.flash) + '</b>' : '') + '</p></div>'
+    + '<div class="typ-wrap"><table class="typ-t"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>'
+    + '<div class="typ-add"><label for="typNew">New type</label><input id="typNew" type="text" autocomplete="off" maxlength="60" value="'
+    + esc(typ.newName) + '" placeholder="Its name"><button type="button" class="btn" data-typadd>Add type</button></div>'
+    + (problems.length ? '<ul class="typ-problems">' + problems.map(function (m) { return '<li>' + esc(m) + '</li>'; }).join('') + '</ul>' : '')
+    + removed + '</div>';
+}
+function typesFooterHtml() {
+  var ok = !!typ.draft && !typ.saving && !typProblems(typRows()).length;
+  return '<div class="repo-f">'
+    + '<label class="fund-note" for="typNote">Note</label>'
+    + '<input id="typNote" class="fund-note-in" type="text" autocomplete="off" value="' + esc(typ.note) + '"'
+    + ' placeholder="Why the types are changing (optional)">'
+    + '<span class="spacer"></span>'
+    + (typ.error && typ.data ? '<span class="md-err" role="alert">' + esc(typ.error) + '</span>' : '')
+    + (typ.draft ? '<button type="button" class="btn" data-typdiscard>Discard</button>' : '')
+    + '<button type="button" class="btn btn-primary" id="typSave" data-typsave' + (ok ? '' : ' disabled') + '>'
+    + (typ.saving ? 'Saving…' : 'Save types') + '</button></div>';
+}
+async function typSave() {
+  if (!typ.draft) return;
+  typ.saving = true; typ.error = null; render();
+  try {
+    var r = await api('PUT', '/scenario/repository/implementation-types', {
+      types: typ.draft.map(function (t) {
+        return { name: t.name, allocations: t.allocations, excludesRealAssets: !!t.excludesRealAssets,
+                 custodian: !!t.custodian, offered: !!t.offered, removed: !!t.removed };
+      }), base: typ.data.revision, note: typ.note });
+    if (!r) return;
+    if (!r.ok) { typ.error = r.body.error || ('Could not save (' + r.status + ')'); return; }
+    typ.data = r.body.types; typ.draft = null; typ.note = '';
+    typ.flash = 'Saved · version ' + typ.data.revision + '.';
+    loadRepository();           /* the types every other page lists */
+  } catch (err) { typ.error = err.message; }
+  finally { typ.saving = false; render(); }
+}
+function typAdd() {
+  var name = typ.newName.trim().replace(/\s+/g, ' ');
+  if (!name) { typ.error = 'Give the new type a name.'; render(); return; }
+  if (/\|/.test(name) || name.toLowerCase() === 'all') { typ.error = 'A type cannot be called ' + name + '.'; render(); return; }
+  if (typRows().some(function (t) { return t.name.toLowerCase() === name.toLowerCase(); })) {
+    typ.error = 'There is a type called ' + name + ' already' + (typRows().some(function (t) { return t.removed && t.name.toLowerCase() === name.toLowerCase(); }) ? ': put it back instead.' : '.');
+    render(); return;
+  }
+  typStart();
+  typ.draft.push({ name: name, allocations: typ.data.allocations.slice(), excludesRealAssets: false, custodian: false,
+                   offered: false, removed: false, sleeves: 0 });
+  typ.newName = ''; typ.error = null; render();
+}
+function typClick(ds) {
+  if (ds.typmove !== undefined) {
+    typStart();
+    var m = ds.typmove.split('|'), at = parseInt(m[0], 10), by = parseInt(m[1], 10);
+    var live = typ.draft.map(function (t, i) { return t.removed ? -1 : i; }).filter(function (i) { return i !== -1; });
+    var k = live.indexOf(at), other = live[k + by];
+    if (other === undefined) return true;
+    var tmp = typ.draft[at]; typ.draft[at] = typ.draft[other]; typ.draft[other] = tmp;
+    render();
+    var btn = document.querySelector('[data-typmove="' + other + '|' + by + '"]:not([disabled])') || document.querySelector('[data-typmove="' + other + '|' + (-by) + '"]');
+    if (btn) btn.focus();
+    return true;
+  }
+  if (ds.typrm !== undefined) {
+    typStart();
+    var i = parseInt(ds.typrm, 10);
+    if (!typSaved(typ.draft[i].name)) typ.draft.splice(i, 1);
+    else { typ.draft[i].removed = true; typ.draft[i].offered = false; }
+    render(); return true;
+  }
+  if (ds.typback !== undefined) { typStart(); typ.draft[parseInt(ds.typback, 10)].removed = false; render(); return true; }
+  if (ds.typadd !== undefined) { typAdd(); return true; }
+  if (ds.typdiscard !== undefined) { typ.draft = null; typ.note = ''; typ.error = null; render(); return true; }
+  if (ds.typsave !== undefined) { typSave(); return true; }
+  return false;
+}
+document.addEventListener('change', function (e) {
+  if (!repo.open || repo.view !== 'types') return;
+  var d = e.target.dataset || {};
+  var at = function (v) { return parseInt(String(v).split('|')[0], 10); };
+  if (d.typoffer !== undefined) { typStart(); typ.draft[at(d.typoffer)].offered = e.target.checked; render(); return; }
+  if (d.typra !== undefined) { typStart(); typ.draft[at(d.typra)].excludesRealAssets = e.target.checked; render(); return; }
+  if (d.typcust !== undefined) { typStart(); typ.draft[at(d.typcust)].custodian = e.target.checked; render(); return; }
+  if (d.typalloc !== undefined) {
+    typStart();
+    var t = typ.draft[at(d.typalloc)], a = d.typalloc.split('|').slice(1).join('|');
+    var on = t.allocations.indexOf(a) !== -1;
+    if (e.target.checked && !on) t.allocations = typ.data.allocations.filter(function (x) { return x === a || t.allocations.indexOf(x) !== -1; });
+    if (!e.target.checked && on) t.allocations = t.allocations.filter(function (x) { return x !== a; });
+    render();
+  }
+});
+document.addEventListener('input', function (e) {
+  if (!repo.open || repo.view !== 'types') return;
+  if (e.target.id === 'typNote') typ.note = e.target.value;
+  if (e.target.id === 'typNew') { typ.newName = e.target.value; typ.error = null; }
+});
+document.addEventListener('keydown', function (e) {
+  if (repo.open && repo.view === 'types' && e.key === 'Enter' && e.target.id === 'typNew') { e.preventDefault(); typAdd(); }
+});
+
 function fundClick(ds) {
   if (ds.fundadd !== undefined) {
     fundStartDraft();
@@ -25036,6 +25468,7 @@ document.addEventListener('click', function (e) {
     + '[data-repokeptrestore],[data-repokeptdrop],'
     + '[data-catcols],[data-catshowall],[data-catdensity],[data-catclearall],[data-catsort],[data-catcsv],'
     + '[data-catpin],[data-catunpin],[data-catclearpins],[data-catcompare],[data-catdetailclose],[data-catpinall],[data-catbulk],[data-catbulkgo],[data-catbulkno],'
+    + '[data-acomove],[data-acocat],[data-acodiscard],[data-acosave],[data-typmove],[data-typrm],[data-typback],[data-typadd],[data-typdiscard],[data-typsave],'
     + '[data-catrow],[data-catopen],[data-catorphans],[data-catgroup],[data-catfold],[data-catfoldall],[data-catlst],'
     + '[data-repocopy],[data-reporemove],[data-repoedition],[data-reporuleadd],[data-reporulerm],'
     + '[data-repohistory],[data-reporev],[data-reporevert],'
@@ -25078,6 +25511,8 @@ document.addEventListener('click', function (e) {
     return;
   }
   if (fundClick(ds)) return;
+  if (acoClick(ds)) return;
+  if (typClick(ds)) return;
   if (ntcClick(ds)) return;
   /* the PM Minimums tab (D200) */
   if (pmmClick(ds)) return;

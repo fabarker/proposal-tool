@@ -520,6 +520,11 @@ def test_every_repository_route_requires_the_admin_role():
         ('/scenario/repository/products/order', ('POST',)),
         ('/scenario/repository/products/withdraw', ('POST',)),
         ('/scenario/repository/products/withdraw-many', ('POST',)),
+        # the asset class order (D240) and the implementation types (D241)
+        ('/scenario/repository/asset-class-order', ('GET',)),
+        ('/scenario/repository/asset-class-order', ('PUT',)),
+        ('/scenario/repository/implementation-types', ('GET',)),
+        ('/scenario/repository/implementation-types', ('PUT',)),
         ('/scenario/repository/products/restore', ('POST',)),
         ('/scenario/repository/products/revert', ('POST',)),
         ('/scenario/repository/products/history', ('GET',)),

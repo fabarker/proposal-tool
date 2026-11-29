@@ -58,11 +58,15 @@ def resolve(text):
 
 def custodyTypes() -> list:
     """The implementation types that ask for a custodian."""
+    from . import implementationTypes
+    implementationTypes.sync()
     return list(CUSTODY_TYPES)
 
 
 def needed(variant) -> bool:
     """Whether a scenario under *variant* asks for a custodian."""
+    from . import implementationTypes
+    implementationTypes.sync()
     return bool(variant) and variant in CUSTODY_TYPES
 
 

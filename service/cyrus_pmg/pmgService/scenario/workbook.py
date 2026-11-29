@@ -49,6 +49,7 @@ from openpyxl.drawing.text import (CharacterProperties, Font as DrawingFont,
                                    Paragraph, ParagraphProperties)
 from openpyxl.formatting.rule import CellIsRule
 
+from . import assetClassOrder as _assetClassOrder
 from . import customSleeves as _custom
 from . import products as _products
 from . import fees, fundingSplit, overlayRules, rules
@@ -284,6 +285,7 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
     # the sleeves are resolved for the portfolio being implemented: a name
     # may hold several editions and only the one for this book is built (D89)
     baseKey = PortfolioKey.fromStr(baseResult['keyStr']) if baseResult.get('keyStr') else None
+    classOrder = _assetClassOrder.orders()
     for category in categories:
         name = category['name']
         catWeight = float(category['weightPct'])
@@ -320,7 +322,10 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
                                         hedging, name)
                 item['exactPct'] = catWeight * float(product['weight'])
                 items.append(item)
-                lineItems.append(item)
+            # by the category's asset class order, the sleeve's own order
+            # within an asset class (D240)
+            items = _assetClassOrder.sortLines(name, items, table=classOrder)
+            lineItems.extend(items)
         group = {
             'category': name,
             'weightPct': catWeight,

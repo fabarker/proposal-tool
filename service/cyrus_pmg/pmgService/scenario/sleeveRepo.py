@@ -119,8 +119,10 @@ class StaleError(ValidationError):
     someone else saved it since the editor opened it -> HTTP 409 (D156)."""
 
 # The order the UI offers implementation types in. First is not a default -
-# nothing is selected until a PWA selects it (spec 8.1). Configuration, not
-# data: a fifth type is a line here, and sleeves for it are rows in the store.
+# nothing is selected until a PWA selects it (spec 8.1). The types are data
+# now (implementationTypes, D241): this list is filled in place from what an
+# admin saved - every type not removed - and these four are only what it
+# holds before the file is first read.
 VARIANTS = [
     'PMG Standard',           # was PMG Multi-Asset Portfolio (D235)
     'PMG ESG',
@@ -368,6 +370,9 @@ def _now() -> str:
 # ------------------------------------------------------------ vocabulary ---
 
 def variantExists(variant) -> bool:
+    """Whether *variant* is a type, not removed (D241)."""
+    from . import implementationTypes
+    implementationTypes.sync()
     return variant in VARIANTS
 
 
@@ -378,8 +383,10 @@ def currentVariant(variant):
 
 
 def typesOf(text) -> list:
-    """The types a stored variant names, in its own order (D179)."""
-    return [t for t in str(text or '').split(TYPE_SEP) if t]
+    """The types a stored variant names, in its own order (D179) - a type
+    since removed left out (D241)."""
+    from . import implementationTypes
+    return [t for t in str(text or '').split(TYPE_SEP) if t and not implementationTypes.isRemoved(t)]
 
 
 def parseTypes(value) -> list:
@@ -543,6 +550,9 @@ def _connect() -> sqlite3.Connection:
         from .overlayRules import seed as _seedOverlays
         _seedOverlays(conn)
     conn.execute('PRAGMA foreign_keys = ON')
+    # the types as saved, in the lists the code reads (D241)
+    from . import implementationTypes
+    implementationTypes.sync()
     return conn
 
 
@@ -1241,7 +1251,9 @@ def _sleeveRows(conn, variant=None, category=None, deleted=False):
         clauses.append('category = ?'); args.append(category)
     sql += ' WHERE ' + ' AND '.join(clauses)
     sql += ' ORDER BY {}variant, category, id'.format('deletedAt DESC, ' if deleted else '')
-    return conn.execute(sql, args).fetchall()
+    rows = conn.execute(sql, args).fetchall()
+    # a live sleeve only a removed type held is hidden until it is put back (D241)
+    return rows if deleted else [r for r in rows if typesOf(r['variant'])]
 
 
 def _productRows(conn, sleeveId):

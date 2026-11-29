@@ -14,6 +14,8 @@ from __future__ import annotations
 from functools import lru_cache
 from numbers import Real
 
+from . import assetClassOrder as _assetClassOrder
+from . import implementationTypes as _implementationTypes
 from . import entities as _entities
 from . import notices as _notices
 from . import privateMarkets as _privateMarkets
@@ -180,6 +182,7 @@ def allocationsForVariant(variant) -> list:
     (the same reasoning as the mandate filter below).
     """
     allocations = _derived()['ALLOCATIONS']
+    _implementationTypes.sync()
     offered = VARIANT_ALLOCATIONS.get(variant)
     if not offered:
         return list(allocations)
@@ -188,6 +191,7 @@ def allocationsForVariant(variant) -> list:
 
 def variantForcesExcludeRE(variant) -> bool:
     """Whether *variant* mandates the real-estate exclusion."""
+    _implementationTypes.sync()
     return variant in VARIANTS_EXCLUDING_RE
 
 # Private assets mean Private Equity and Other Private Assets; hedge funds are
@@ -757,6 +761,10 @@ def validateVariant(variant) -> None:
     if not variant:
         raise ValidationError('variant', 'Choose an implementation type.')
     if not variantExists(variant):
+        from . import implementationTypes
+        if implementationTypes.isRemoved(variant):
+            raise ValidationError('variant', '{} is no longer offered: choose another implementation '
+                                             'type.'.format(variant))
         raise ValidationError(
             'variant', 'Unknown implementation type {!r}.'.format(variant))
 
@@ -976,9 +984,12 @@ def schemaPayload(basis: BasisInput, mandateSize, capabilities: dict,
             'custodyTypes': _entities.custodyTypes(),
             # the notices a sleeve or a product attached may raise (D199)
             'notices': _notices.served(),
-            'implementationVariants': IMPLEMENTATION_VARIANTS,
+            # the types a PWA is offered (D241): one not offered yet, or removed, is not
+            'implementationVariants': _implementationTypes.offered(),
             'variantAllocations': VARIANT_ALLOCATIONS,
             'variantsExcludingRealEstate': VARIANTS_EXCLUDING_RE,
+            # each category's asset classes in the order its lines are listed (D240)
+            'assetClassOrders': _assetClassOrder.orders(),
         },
         'availability': availability(basis, mandateSize, variant, availableKeyStrs),
         'categories': categoriesInUniverseOrder(),
