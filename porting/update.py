@@ -859,9 +859,9 @@ def main(argv=None):
 
 #: every file of the package and the page this update was built against, by
 #: content (line ends aside), and every file it writes, as it writes it
-BASE = json.loads(r'''{"package/__init__.py": "d13f9cc8dde33a81a4df3f863ab9680bcae7d21a86d02a4e87c2b7490a666e1f", "package/accountRequests.py": "7a0cb7785def0989263d72347012f53c5db3adc213b664541d9be4465ca8dd50", "package/advisors.py": "9b3b950a5b3d345c6dcddeb17e666a9834cb7543b7147d308331202064835180", "package/advisors.xlsx": "95db123b1ff9a8055a26705af4044c8dd40a84635a1ce2f5af5da19343469fb1", "package/assetEstimates.json": "8eeea1f1c14cf0b1369881df2b745e0820a7cada16645ae36030a6810bb1a5f9", "package/assetEstimates.py": "3f4738bdc9583e3d27761a513b05391554088a277100f5e9a0e991089c8e72a8", "package/bake.py": "392629c8ca7636f1fb45b71d9d60b33742146041d920623224cac53571840bfa", "package/bakedAdapter.py": "dbe73f522b121de5e5b5450ef8615c918a7577805a95e83769732a0e45252755", "package/csvText.py": "e08f8d719a838cc91246e687608b86e07e08b888ea58d323b68ef4de83c7ca3d", "package/customAccess.py": "44dab81cf3574c2f9875f77de3c85f14cdd05e9ac1809e407f29fd61c120d3d1", "package/customPortfolio.py": "f5031bf9e3af86bc0ac55e6d9cbb3a557ad4b0f3086c0446c5a7fbbe1f083c71", "package/customSleeves.py": "c3bf83add0c582558bf348ba3081a1df62c375e9dd866007ffa6ae527bd7c8eb", "package/entities.py": "32fdfcbfe042664eb04a790dd35387b3aeb799702ec794a5eb2a63b70e1bfa7c", "package/feeCard.py": "343c6363c39679810fca4f1498ec3dbf8cbd76361ceccafb5d04723616a634d9", "package/feeRates.csv": "22ceeccb67e0f2cde08a10e7d9989e1ee6076dc811a70381676db9c9c952076d", "package/feeTools.py": "75654c95ec9ef8770517393df78a4c0a5e806dc23378ccae2a1c74ed421edd95", "package/fees.json": "370d27a15d69661d89c6041e005f91200ac73f0a12b73a43e709a3c3da28caad", "package/fees.py": "75e173df01b41481358257ab4e7f05f25f1b177006658ee1cdfaae61db974144", "package/fixturesAdapter.py": "ec7501805601226357435c297d2001d7c9216c45b2610f98e108c058fd070a94", "package/fontMetrics.py": "bd984b1c56f77eec18ad5cb9d2ef9371dd047806cb1f0179814320577c09b744", "package/fonts/GSSans-Bold.ttf": "f30f53070ae396c2a22fbe70f236946a13a6aeeb1ce3c2889e68812ee17d7693", "package/fonts/GSSans-Light.ttf": "6b270df7012edb2ef15c37c5c2be4a486038a45f201cf142ed0949b893e9690e", "package/fonts/GSSans-Regular.ttf": "40ad741ede6a44df7b26e28384f13e23f51548639d58787e9ddf2cc49f2f13e4", "package/fonts/GSSansCondensed-Bold.ttf": "06c8d9e929c4b68a23410fb05d62b88ed140d11d7d0fbd1a204375f706c9fc89", "package/fonts/GSSansCondensed-Regular.ttf": "df158dc273631a04cfeeac7e8d4fa9762b7ee4290572a8a444ce516218ab5c26", "package/fundingSplit.py": "7e0d39c670eb6683d75dd9e27e2927246b629a2d97725f9bbed4a6d0ce8f798e", "package/houseFonts.py": "afe5e3c00a5601cc3088f996932a4a9226ec0def557a889078ab4e2cc1a602be", "package/houseTemplate.py": "52ea6c0c0d680bef6aa40a8fb99ba298a7925f43d9510e612ea016c69e043a0e", "package/mandateCodes.py": "146976726d8ea2efe37ad748f0abf3b795badbb2885709b5b332b44963039eb9", "package/marketing.py": "6731d20f22b044de32892585cdf50a72b205f445251c327525d32a3bb9c525fe", "package/notices.py": "240dbbad53a5a3ed174ab6e8b6afad411d686f5d4f36db35ec0cb4ac43d05d90", "package/otherCharges.py": "2559db2093b8240638998f250e9c805461719319b9a2bcf4104878d6b7e81914", "package/overlayRules.py": "28f7f58859f55ab8a4032b6ef4ef05bf1eb4f48b263697298694bc10bd4abd69", "package/payloads.py": "3e62f31e9dc76a7095595013bb4026a155b939c0e8806b220f43869b8bfe39cd", "package/portfolioBenchmarks.py": "ebe9397b17e439914f706fad1e0a59fb7481f429f39c09e1584993eb24d295cb", "package/portfolio_weights.py": "4804d1fe11a7ebec8c15bfd9c51c788f2e9bc5688e40ac80d2cb051e785aecb9", "package/pptWriter.py": "06060d774220c29cc65b2c6917b7ac3cbb37c303fbe50142473a26753fe44d0c", "package/privateMarkets.py": "640e1397105e083812943eae67124e50915f6b74e5f5b95999690b9b75db2c01", "package/products.py": "bdda5d43cd884dcd54ff875f629638974b5f5cabc2842c04ae817736c4eec59b", "package/proposalRegister.py": "234258512b83b96ac40cf7e5c7fafa11bcb246f04d7a21d817ac49fdc01e7acc", "package/registry.py": "8714a3b1041b5c0d87fd94c5e540c62324b288c5e5d3a7d452320a10adae58b5", "package/repositoryFeed.py": "d4241dc9136c98d6216be6d0c4ace45062ed97a1937080ea63d9b03a159bd558", "package/restrictions.py": "0d73b8ea7866bbf84416a65b10e915d3a4a0aed88bc14f8209d1d224a066533f", "package/rules.py": "d058a6fc87c23734be22e38a9b9f71207a7347499bb795d5a42828cad391d1ef", "package/saaKeys.py": "50038eff679f5834812930b0e142a26f039313d116718fe256215e1d52e16863", "package/scenarioPort.py": "92b3918327dd9c93b8e8d8d95583d4e059dacaa19990f2683c14271492ee6b13", "package/scenarioStore.py": "225f02e3be6d554c4e5069c9fb287b53c4b5da9e08036124b8855a79719d706b", "package/sheetDoc.py": "b959cad0c87cbb5bcd9cd56a070ffbfc377782fc74f5cba9fc988d5e8418c88b", "package/sleeveRepo.py": "6794682dd3f9bd81c1dad0cbbbc3916c7af4a9dad7fb56be9c49f66003b31a90", "package/sleeveRules.py": "087f7ad77fba37a0a1d0955a9078e50b92d97f4b3d3227dd0d5a4558b8425f2f", "package/sleeveTools.py": "f34beced7034b22a736f34dce335e8db74054499cf1aa4ee244ef0add8277ad3", "package/sleeves.py": "3489d09570a664f51fa6d472219d4eedff2c1e918f90c3661bf42bbc77ce371c", "package/types.py": "4a00b650ec251bc37f8dd75870e7bda94a1c6cb726027cf12c0f3b1a305f34e5", "package/universe.py": "7c379bfca46e9837d8849117059a6a502ecf501ba561ef0d9602c88bc25d4611", "package/workbook.py": "a59abd88c54755267f0daa59188756a4687a48a9cb29c9256a55c90fac4445c6", "page/proposalTool.html": "07834491e82f22aa6394f3265772782ebebdda08a8858ca28625af4420f4a397", "page/static/css/proposalTool.css": "281a2b3291716a752be2ee29fffbcd0e1b634019937a0864637e70923cfde500", "page/static/fonts/goldman-sans-regular.woff2": "b179269bb1ad16de0f55b5ee817786bd8caf97f2acd1c845508daebc5b3b3a4d", "page/static/fonts/gs-sans-condensed-variable.woff2": "908d9f6f0b1a54696e8c5248e552a211a5eec1f0274ba4f03bd4c8e1a8f4c498", "page/static/fonts/gs-sans-variable.woff2": "874e4006d1d1f33326e3eaeb4139111655edf46a9fd94aa6de712b85fafba739", "page/static/fonts/roboto-medium.woff2": "3a0fd062d0e8a03061c589536ac7d11f51635d0ca7c626bd48e315bfb4a104c7", "page/static/fonts/roboto-regular.woff2": "77bfc801d1366174a49f7ec56426950a0b6ad749dadfa23f901a5e786500ef59", "page/static/js/proposalTool.js": "e8d531affcc7a98f1c497c7a967d816a6e2fc16d8eea98be6a5591600f0d5a3e"}''')
-TARGET = json.loads(r'''{"package/mandateCodes.py": "928a4a5cf6596f23bf15ec6df3de3c9ecb5cea2922f805836a20055441a609d1", "package/proposalRegister.py": "39ea41432bd3d83e41e48e6a6a084f8e2c9eb7fc352f74291e225d8a691374ea", "package/renames.py": "219714438e2c93ed6cdc493b09d0dc074ec30e467929d7a16ce54e694fbe4da9", "package/rules.py": "f6b86dfbf693d3048f77c17ccc398b36689b1ceb52e81930b2d51380f70c366b", "package/scenarioStore.py": "a22b3d4b6d082403445ed415f900ab61582eedb16a73a7d6643968dc4ead855e", "package/sleeveRepo.py": "9f9e1fa5112220ba3c8cd368f1f210e5b85f1506ddfb145f40dbab2baf0c570c"}''')
-WRITE = json.loads(r'''["package/mandateCodes.py", "package/proposalRegister.py", "package/renames.py", "package/rules.py", "package/scenarioStore.py", "package/sleeveRepo.py"]''')
+BASE = json.loads(r'''{"package/__init__.py": "d13f9cc8dde33a81a4df3f863ab9680bcae7d21a86d02a4e87c2b7490a666e1f", "package/accountRequests.py": "7a0cb7785def0989263d72347012f53c5db3adc213b664541d9be4465ca8dd50", "package/advisors.py": "9b3b950a5b3d345c6dcddeb17e666a9834cb7543b7147d308331202064835180", "package/advisors.xlsx": "95db123b1ff9a8055a26705af4044c8dd40a84635a1ce2f5af5da19343469fb1", "package/assetEstimates.json": "8eeea1f1c14cf0b1369881df2b745e0820a7cada16645ae36030a6810bb1a5f9", "package/assetEstimates.py": "3f4738bdc9583e3d27761a513b05391554088a277100f5e9a0e991089c8e72a8", "package/bake.py": "392629c8ca7636f1fb45b71d9d60b33742146041d920623224cac53571840bfa", "package/bakedAdapter.py": "dbe73f522b121de5e5b5450ef8615c918a7577805a95e83769732a0e45252755", "package/csvText.py": "e08f8d719a838cc91246e687608b86e07e08b888ea58d323b68ef4de83c7ca3d", "package/customAccess.py": "44dab81cf3574c2f9875f77de3c85f14cdd05e9ac1809e407f29fd61c120d3d1", "package/customPortfolio.py": "f5031bf9e3af86bc0ac55e6d9cbb3a557ad4b0f3086c0446c5a7fbbe1f083c71", "package/customSleeves.py": "c3bf83add0c582558bf348ba3081a1df62c375e9dd866007ffa6ae527bd7c8eb", "package/entities.py": "32fdfcbfe042664eb04a790dd35387b3aeb799702ec794a5eb2a63b70e1bfa7c", "package/feeCard.py": "343c6363c39679810fca4f1498ec3dbf8cbd76361ceccafb5d04723616a634d9", "package/feeRates.csv": "22ceeccb67e0f2cde08a10e7d9989e1ee6076dc811a70381676db9c9c952076d", "package/feeTools.py": "75654c95ec9ef8770517393df78a4c0a5e806dc23378ccae2a1c74ed421edd95", "package/fees.json": "370d27a15d69661d89c6041e005f91200ac73f0a12b73a43e709a3c3da28caad", "package/fees.py": "75e173df01b41481358257ab4e7f05f25f1b177006658ee1cdfaae61db974144", "package/fixturesAdapter.py": "ec7501805601226357435c297d2001d7c9216c45b2610f98e108c058fd070a94", "package/fontMetrics.py": "bd984b1c56f77eec18ad5cb9d2ef9371dd047806cb1f0179814320577c09b744", "package/fonts/GSSans-Bold.ttf": "f30f53070ae396c2a22fbe70f236946a13a6aeeb1ce3c2889e68812ee17d7693", "package/fonts/GSSans-Light.ttf": "6b270df7012edb2ef15c37c5c2be4a486038a45f201cf142ed0949b893e9690e", "package/fonts/GSSans-Regular.ttf": "40ad741ede6a44df7b26e28384f13e23f51548639d58787e9ddf2cc49f2f13e4", "package/fonts/GSSansCondensed-Bold.ttf": "06c8d9e929c4b68a23410fb05d62b88ed140d11d7d0fbd1a204375f706c9fc89", "package/fonts/GSSansCondensed-Regular.ttf": "df158dc273631a04cfeeac7e8d4fa9762b7ee4290572a8a444ce516218ab5c26", "package/fundingSplit.py": "7e0d39c670eb6683d75dd9e27e2927246b629a2d97725f9bbed4a6d0ce8f798e", "package/houseFonts.py": "afe5e3c00a5601cc3088f996932a4a9226ec0def557a889078ab4e2cc1a602be", "package/houseTemplate.py": "52ea6c0c0d680bef6aa40a8fb99ba298a7925f43d9510e612ea016c69e043a0e", "package/mandateCodes.py": "928a4a5cf6596f23bf15ec6df3de3c9ecb5cea2922f805836a20055441a609d1", "package/marketing.py": "6731d20f22b044de32892585cdf50a72b205f445251c327525d32a3bb9c525fe", "package/notices.py": "240dbbad53a5a3ed174ab6e8b6afad411d686f5d4f36db35ec0cb4ac43d05d90", "package/otherCharges.py": "2559db2093b8240638998f250e9c805461719319b9a2bcf4104878d6b7e81914", "package/overlayRules.py": "28f7f58859f55ab8a4032b6ef4ef05bf1eb4f48b263697298694bc10bd4abd69", "package/payloads.py": "3e62f31e9dc76a7095595013bb4026a155b939c0e8806b220f43869b8bfe39cd", "package/portfolioBenchmarks.py": "ebe9397b17e439914f706fad1e0a59fb7481f429f39c09e1584993eb24d295cb", "package/portfolio_weights.py": "4804d1fe11a7ebec8c15bfd9c51c788f2e9bc5688e40ac80d2cb051e785aecb9", "package/pptWriter.py": "06060d774220c29cc65b2c6917b7ac3cbb37c303fbe50142473a26753fe44d0c", "package/privateMarkets.py": "640e1397105e083812943eae67124e50915f6b74e5f5b95999690b9b75db2c01", "package/products.py": "bdda5d43cd884dcd54ff875f629638974b5f5cabc2842c04ae817736c4eec59b", "package/proposalRegister.py": "39ea41432bd3d83e41e48e6a6a084f8e2c9eb7fc352f74291e225d8a691374ea", "package/registry.py": "8714a3b1041b5c0d87fd94c5e540c62324b288c5e5d3a7d452320a10adae58b5", "package/renames.py": "219714438e2c93ed6cdc493b09d0dc074ec30e467929d7a16ce54e694fbe4da9", "package/repositoryFeed.py": "d4241dc9136c98d6216be6d0c4ace45062ed97a1937080ea63d9b03a159bd558", "package/restrictions.py": "0d73b8ea7866bbf84416a65b10e915d3a4a0aed88bc14f8209d1d224a066533f", "package/rules.py": "f6b86dfbf693d3048f77c17ccc398b36689b1ceb52e81930b2d51380f70c366b", "package/saaKeys.py": "50038eff679f5834812930b0e142a26f039313d116718fe256215e1d52e16863", "package/scenarioPort.py": "92b3918327dd9c93b8e8d8d95583d4e059dacaa19990f2683c14271492ee6b13", "package/scenarioStore.py": "a22b3d4b6d082403445ed415f900ab61582eedb16a73a7d6643968dc4ead855e", "package/sheetDoc.py": "b959cad0c87cbb5bcd9cd56a070ffbfc377782fc74f5cba9fc988d5e8418c88b", "package/sleeveRepo.py": "9f9e1fa5112220ba3c8cd368f1f210e5b85f1506ddfb145f40dbab2baf0c570c", "package/sleeveRules.py": "087f7ad77fba37a0a1d0955a9078e50b92d97f4b3d3227dd0d5a4558b8425f2f", "package/sleeveTools.py": "f34beced7034b22a736f34dce335e8db74054499cf1aa4ee244ef0add8277ad3", "package/sleeves.py": "3489d09570a664f51fa6d472219d4eedff2c1e918f90c3661bf42bbc77ce371c", "package/types.py": "4a00b650ec251bc37f8dd75870e7bda94a1c6cb726027cf12c0f3b1a305f34e5", "package/universe.py": "7c379bfca46e9837d8849117059a6a502ecf501ba561ef0d9602c88bc25d4611", "package/workbook.py": "a59abd88c54755267f0daa59188756a4687a48a9cb29c9256a55c90fac4445c6", "page/proposalTool.html": "07834491e82f22aa6394f3265772782ebebdda08a8858ca28625af4420f4a397", "page/static/css/proposalTool.css": "281a2b3291716a752be2ee29fffbcd0e1b634019937a0864637e70923cfde500", "page/static/fonts/goldman-sans-regular.woff2": "b179269bb1ad16de0f55b5ee817786bd8caf97f2acd1c845508daebc5b3b3a4d", "page/static/fonts/gs-sans-condensed-variable.woff2": "908d9f6f0b1a54696e8c5248e552a211a5eec1f0274ba4f03bd4c8e1a8f4c498", "page/static/fonts/gs-sans-variable.woff2": "874e4006d1d1f33326e3eaeb4139111655edf46a9fd94aa6de712b85fafba739", "page/static/fonts/roboto-medium.woff2": "3a0fd062d0e8a03061c589536ac7d11f51635d0ca7c626bd48e315bfb4a104c7", "page/static/fonts/roboto-regular.woff2": "77bfc801d1366174a49f7ec56426950a0b6ad749dadfa23f901a5e786500ef59", "page/static/js/proposalTool.js": "e8d531affcc7a98f1c497c7a967d816a6e2fc16d8eea98be6a5591600f0d5a3e"}''')
+TARGET = json.loads(r'''{"page/static/css/proposalTool.css": "6cea410d7d04e902220ca7e905df87b38979b1a5d57efb917f5d88eaaa4fa194", "page/static/js/proposalTool.js": "c1368d3cecda5c0a40afb43c9a59f4f00958d7b80c72013a8c0ee2f728f13565"}''')
+WRITE = json.loads(r'''["page/static/css/proposalTool.css", "page/static/js/proposalTool.js"]''')
 DELETE = json.loads(r'''[]''')
 HOST_OWNED = json.loads(r'''["advisors.xlsx"]''')
 BAKE = json.loads(r'''{"from": "os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'var', 'baked')", "to": "os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'var', 'baked')"}''')
@@ -874,48 +874,58 @@ NOTES = json.loads(r'''[]''')
 ROUTES = int('97')
 #: what this update carries, and a short id from the files it writes, so each
 #: run says which update it is
-TITLE = json.loads(r'''"the implementation type is PMG Standard"''')
+TITLE = json.loads(r'''"ISIN columns show the ISIN alone, catalogue columns size"''')
 UPDATE_ID = hashlib.sha256(json.dumps(TARGET, sort_keys=True).encode('ascii')).hexdigest()[:8]
 PAYLOAD = """
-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
-AO0HAAAAAA==
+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
 """
 
 if __name__ == '__main__':
