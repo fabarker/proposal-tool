@@ -616,9 +616,6 @@ body.has-rail.step-impl .shell{max-width:none}
 .bdg.b-slack.sm{font-size:9.5px;letter-spacing:.07em;padding:0 5px;line-height:15px;
   margin-left:6px;vertical-align:1px}
 .stands-in{display:block;font-size:11px;color:var(--ink-3);line-height:1.3;margin-top:1px}
-/* the listing a line holds, under its ISIN: its SEDOL, currency and hedging (D208, D220) */
-.tbl.impl .lst-sub{display:block;font-family:var(--f-body);font-size:10.5px;color:var(--ink-3);
-  letter-spacing:.02em;line-height:1.25;white-space:nowrap}
 /* and the minimum it breaches, under its own notional */
 .vs-min{display:block;font-family:var(--f-num);font-size:10.5px;font-weight:400;
   letter-spacing:.02em;color:#9B1C1C;line-height:1.2;margin-top:-1px}
@@ -829,8 +826,10 @@ tr.asset.cp-ac th .cw{padding-left:14px;color:var(--ink-2)}
 .cp-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
 .cp-tools .btn{font-size:12.5px;padding:7px 12px}
 .cp-refused{margin:0 0 10px}
-.tbl.impl input.cp-w{width:78px;text-align:right;font-family:var(--f-num);font-size:14px;font-variant-numeric:tabular-nums;
-  border:1px solid var(--line-strong);border-radius:3px;padding:3px 6px;background:#fff;color:var(--ink)}
+/* as tall as a line of text, so a product row is no taller for it (D237) */
+.tbl.impl input.cp-w{width:78px;text-align:right;font-family:var(--f-num);font-size:13px;font-variant-numeric:tabular-nums;
+  border:1px solid var(--line-strong);border-radius:3px;padding:0 6px;height:20px;line-height:18px;box-sizing:border-box;
+  background:#fff;color:var(--ink);vertical-align:middle}
 .tbl.impl input.cp-w:focus{outline:2px solid var(--accent);outline-offset:0;border-color:var(--accent)}
 .tbl.impl input.cp-w[aria-invalid="true"]{border-color:#B42318;background:#FDE8E8}
 .tbl.impl input.cp-w.zero{border-style:dashed;background:#FFFBEB}

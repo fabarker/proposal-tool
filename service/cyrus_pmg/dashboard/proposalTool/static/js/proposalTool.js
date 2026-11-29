@@ -6222,7 +6222,8 @@ function effectiveFee() {
    The screen's list is not the sheet's and is not meant to be: the sheet
    spells three headers out (D74) and drops Ticker and Minimum Investment
    (D78). Each states its own. */
-var IMPL_TEXT_COLUMNS = ['ISIN', 'Style', 'Vehicle', 'Income', 'Share class', 'UK rep.',
+/* no Share class or UK rep. on the screen (D237): the sheet keeps both */
+var IMPL_TEXT_COLUMNS = ['ISIN', 'Style', 'Vehicle', 'Income',
                          'Source', 'Liquidity', 'Exp ccy'];
 
 /* Every column of the screen's table, in order - the thing both spans below
@@ -6594,16 +6595,10 @@ function standsInText(item) {
 
 /* what a line holds, under its ISIN: the listing's SEDOL, the currency it
    is dealt in and the proportion hedged (D208, D218, D220, D224) */
-function listingSub(item) {
-  var place = item.sedol || item.cusip || '';
-  var hedged = item.hedging ? String(item.hedging).replace(/%/, '% hedged') : '';
-  var bits = [item.isin ? place : '', item.issueCurrency, hedged].filter(function (b) { return !!b; });
-  return bits.length ? '<small class="lst-sub">' + App.esc(bits.join(' \u00b7 ')) + '</small>' : '';
-}
-/* the ISIN column: the class's ISIN, else the listing's SEDOL or CUSIP
-   (D220) */
+/* the ISIN column: the class's ISIN alone, or a dash - no SEDOL, CUSIP,
+   currency or hedging under it (D237) */
 function heldIdent(item) {
-  return item.isin || item.sedol || item.cusip || '\u2014';
+  return item.isin || '\u2014';
 }
 function textOrDash(value) {
   return value ? App.esc(value) : '<span class="mut">&mdash;</span>';
@@ -9512,12 +9507,10 @@ function renderView() {
               + money(item.initialNotional) + '</span>'
               + (item.initialBelowMinimum
                   ? '<small class="vs-min">min ' + App.esc(money(item.minimumInvestment)) + '</small>' : '')) : '')
-        + '<td class="txt tick">' + App.esc(heldIdent(item)) + listingSub(item) + '</td>'
+        + '<td class="txt tick">' + App.esc(heldIdent(item)) + '</td>'
         + '<td class="txt">' + pillFor(item.style) + '</td>'
         + '<td class="txt">' + pillFor(item.vehicle) + '</td>'
         + '<td class="txt">' + textOrDash(item.income) + '</td>'
-        + '<td class="txt">' + textOrDash(item.shareClass) + '</td>'
-        + '<td class="txt">' + textOrDash(item.ukReporting) + '</td>'
         + '<td class="txt">' + pillFor(item.source) + '</td>'
         + '<td class="txt">' + App.esc(item.liquidity) + '</td>'
         + '<td class="txt tick">' + App.esc(item.exposureCurrency) + '</td>'
@@ -11340,8 +11333,7 @@ var CAT_FACETS = [
 var CAT_COLUMNS = [
   /* a product is named by its strategy (D220) */
   { key: 'name', label: 'Strategy', fixed: true },
-  /* the held class's ISIN, else its listing's SEDOL or CUSIP, or an SMA's
-     mandate code (D218, D220) */
+  /* the held class's ISIN, or a dash (D236) */
   { key: 'ident', label: 'ISIN' },
   /* the class's name, or an SMA mandate's (D225) */
   { key: 'className', label: 'Name' },
@@ -11477,11 +11469,11 @@ function catHedging(l) {
   return bits.join(' \u00b7 ');
 }
 function catIsSma(p) { return ['sma', 'separate account'].indexOf(String(p.vehicle || '').toLowerCase()) !== -1; }
-/* what a line names a listing by (D218, D220, D225): its class's ISIN,
-   else its SEDOL, else its CUSIP, else its RIC, else its mandate code - an
-   SMA's mandate's only name */
+/* the ISIN column's value: the class's ISIN, or a dash - never a SEDOL,
+   CUSIP, RIC or mandate code standing in (D236); those have their own
+   columns */
 function catIdent(l) {
-  return l.isin || l.sedol || l.cusip || l.ric || l.code || '—';
+  return l.isin || '—';
 }
 /* a product's listings by share class (D218), in the order the classes
    first come: [{ first, listings }]. A class is an ISIN, or for one with
@@ -18443,7 +18435,10 @@ function catHeadHtml() {
       + '<button type="button" class="cat-sort' + (sorted ? ' on' : '') + (c.derived ? ' drv' : '') + '" data-catsort="' + c.key + '"'
       + (c.derived ? ' title="Derived: distribution yield less product cost"' : '') + '><span class="lb">' + esc(c.label)
       + '</span>'
-      + (sorted ? (cat.sort.dir === 'desc' ? ' ▼' : ' ▲') : '') + '</button></th>';
+      + (sorted ? (cat.sort.dir === 'desc' ? ' ▼' : ' ▲') : '') + '</button>'
+      /* drag to size the column, double-click for its own width (D238) */
+      + '<span class="cat-grip" data-catgrip="' + c.key + '" title="Drag to size ' + esc(c.label) + '; double-click to reset"'
+      + ' aria-hidden="true"></span></th>';
   }).join('') + '<th class="go"></th></tr>';
 }
 
@@ -18507,7 +18502,7 @@ function catSubRowsHtml(row, cols, band) {
       + cols.map(function (c) {
           var k = c.key, txt = function (y) { return '<td class="mute">' + esc(y || '—') + '</td>'; };
           if (k === 'name') return '<td class="nm sub' + (at === 0 ? ' r1' : '') + '"' + (named ? ' title="' + esc(named + ' \u00b7 ' + where) + '"' : '') + '>' + esc(tag) + '</td>';
-          if (k === 'ident') return '<td class="tk">' + (sma && l.code ? '<b>' + esc(l.code) + '</b>' : esc(catIdent(l))) + '</td>';
+          if (k === 'ident') return '<td class="tk">' + esc(catIdent(l)) + '</td>';
           if (k === 'cusip' || k === 'sedol' || k === 'ric' || k === 'code') return '<td class="tk">' + esc(l[k] || '—') + '</td>';
           if (k === 'income') return txt(PRD_INCOME_SHORT[l.income] || l.income);
           if (k === 'productCost' || k === 'distributionYield') return '<td class="num">' + catFigure(l[k], 2) + '</td>';
@@ -18574,8 +18569,85 @@ function catBodyHtml() {
   }).join('');
 }
 
+/* ---- column widths (D238) ---------------------------------------------
+   A column dragged to a width keeps it - in this browser, by its key, so a
+   column hidden and shown again comes back at it. A sized column's cells
+   clip with an ellipsis, so it may be narrower than its widest value; one
+   never sized is as wide as its values make it. */
+var CAT_WIDTHS_KEY = 'pmg.repository.catalogueWidths';
+var CAT_WIDTH_MIN = 40, CAT_WIDTH_MAX = 800;
+var catWidths = (function () {
+  try {
+    var held = JSON.parse(window.localStorage.getItem(CAT_WIDTHS_KEY) || 'null');
+    var out = {};
+    if (held && typeof held === 'object') {
+      Object.keys(held).forEach(function (k) { if (typeof held[k] === 'number' && held[k] > 0) out[k] = held[k]; });
+    }
+    return out;
+  } catch (e) { return {}; }
+})();
+/* the strategy keeps enough to be read by */
+function catWidthClamp(w, key) {
+  return Math.round(Math.max(key === 'name' ? 120 : CAT_WIDTH_MIN, Math.min(CAT_WIDTH_MAX, w)));
+}
+/* the rules that hold each sized column: its head cell and its cells on
+   every product and listing line - not a band's, which spans them all. A
+   column's place is its index after the tick column. */
+function catWidthCss() {
+  /* once any column is sized the table is as wide as its columns, not the
+     page: the room one gives up is not handed to the rest */
+  var rules = catColumns().map(function (c, i) {
+    var w = catWidths[c.key]; if (!w) return '';
+    var n = i + 2;
+    return '#catTbl>thead>tr>:nth-child(' + n + '),#catTbl tr[data-catrow]>:nth-child(' + n + ')'
+      + '{width:' + w + 'px;min-width:' + w + 'px;max-width:' + w + 'px;overflow:hidden;text-overflow:ellipsis}';
+  }).join('');
+  return rules ? '#catTbl{width:auto}' + rules : '';
+}
+function catWidthsApply() {
+  var el = document.getElementById('catWidths');
+  if (el) el.textContent = catWidthCss();
+}
+function catWidthsKeep() {
+  try {
+    if (Object.keys(catWidths).length) window.localStorage.setItem(CAT_WIDTHS_KEY, JSON.stringify(catWidths));
+    else window.localStorage.removeItem(CAT_WIDTHS_KEY);
+  } catch (e) { /* the widths are kept for this page only */ }
+}
+document.addEventListener('pointerdown', function (e) {
+  var grip = e.target.closest ? e.target.closest('[data-catgrip]') : null;
+  if (!grip || e.button !== 0) return;
+  var th = grip.closest('th'); if (!th) return;
+  e.preventDefault(); e.stopPropagation();
+  var key = grip.getAttribute('data-catgrip'), w0 = th.getBoundingClientRect().width, x0 = e.clientX;
+  var table = th.closest('table');
+  if (table) table.classList.add('sizing');
+  try { grip.setPointerCapture(e.pointerId); } catch (err) { /* moves still arrive on the document */ }
+  function move(ev) { catWidths[key] = catWidthClamp(w0 + ev.clientX - x0, key); catWidthsApply(); }
+  function done() {
+    if (table) table.classList.remove('sizing');
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', done);
+    document.removeEventListener('pointercancel', done);
+    catWidthsKeep();
+  }
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', done);
+  document.addEventListener('pointercancel', done);
+});
+document.addEventListener('dblclick', function (e) {
+  var grip = e.target.closest ? e.target.closest('[data-catgrip]') : null;
+  if (!grip) return;
+  delete catWidths[grip.getAttribute('data-catgrip')]; catWidthsApply(); catWidthsKeep();
+});
+/* a press on a grip is not a click on the head it sits in */
+document.addEventListener('click', function (e) {
+  if (e.target.closest && e.target.closest('[data-catgrip]')) e.stopPropagation();
+}, true);
+
 function catTableHtml() {
-  return '<div class="cat-tblwrap cat-main' + (cat.group ? ' grouped' : '') + '" id="catTblWrap" tabindex="0" aria-label="Product catalogue, scrolls">'
+  return '<style id="catWidths">' + catWidthCss() + '</style>'
+    + '<div class="cat-tblwrap cat-main' + (cat.group ? ' grouped' : '') + '" id="catTblWrap" tabindex="0" aria-label="Product catalogue, scrolls">'
     + '<table class="cat-tbl ' + esc(cat.density) + (cat.group ? ' grouped' : '') + '" id="catTbl"><thead>' + catHeadHtml() + '</thead>'
     + catBodyHtml() + '</table></div>'
     /* the shadow that says the table carries on to the right (D99) */

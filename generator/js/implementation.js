@@ -398,7 +398,8 @@ function effectiveFee() {
    The screen's list is not the sheet's and is not meant to be: the sheet
    spells three headers out (D74) and drops Ticker and Minimum Investment
    (D78). Each states its own. */
-var IMPL_TEXT_COLUMNS = ['ISIN', 'Style', 'Vehicle', 'Income', 'Share class', 'UK rep.',
+/* no Share class or UK rep. on the screen (D237): the sheet keeps both */
+var IMPL_TEXT_COLUMNS = ['ISIN', 'Style', 'Vehicle', 'Income',
                          'Source', 'Liquidity', 'Exp ccy'];
 
 /* Every column of the screen's table, in order - the thing both spans below
@@ -770,16 +771,10 @@ function standsInText(item) {
 
 /* what a line holds, under its ISIN: the listing's SEDOL, the currency it
    is dealt in and the proportion hedged (D208, D218, D220, D224) */
-function listingSub(item) {
-  var place = item.sedol || item.cusip || '';
-  var hedged = item.hedging ? String(item.hedging).replace(/%/, '% hedged') : '';
-  var bits = [item.isin ? place : '', item.issueCurrency, hedged].filter(function (b) { return !!b; });
-  return bits.length ? '<small class="lst-sub">' + App.esc(bits.join(' \u00b7 ')) + '</small>' : '';
-}
-/* the ISIN column: the class's ISIN, else the listing's SEDOL or CUSIP
-   (D220) */
+/* the ISIN column: the class's ISIN alone, or a dash - no SEDOL, CUSIP,
+   currency or hedging under it (D237) */
 function heldIdent(item) {
-  return item.isin || item.sedol || item.cusip || '\u2014';
+  return item.isin || '\u2014';
 }
 function textOrDash(value) {
   return value ? App.esc(value) : '<span class="mut">&mdash;</span>';
@@ -3688,12 +3683,10 @@ function renderView() {
               + money(item.initialNotional) + '</span>'
               + (item.initialBelowMinimum
                   ? '<small class="vs-min">min ' + App.esc(money(item.minimumInvestment)) + '</small>' : '')) : '')
-        + '<td class="txt tick">' + App.esc(heldIdent(item)) + listingSub(item) + '</td>'
+        + '<td class="txt tick">' + App.esc(heldIdent(item)) + '</td>'
         + '<td class="txt">' + pillFor(item.style) + '</td>'
         + '<td class="txt">' + pillFor(item.vehicle) + '</td>'
         + '<td class="txt">' + textOrDash(item.income) + '</td>'
-        + '<td class="txt">' + textOrDash(item.shareClass) + '</td>'
-        + '<td class="txt">' + textOrDash(item.ukReporting) + '</td>'
         + '<td class="txt">' + pillFor(item.source) + '</td>'
         + '<td class="txt">' + App.esc(item.liquidity) + '</td>'
         + '<td class="txt tick">' + App.esc(item.exposureCurrency) + '</td>'

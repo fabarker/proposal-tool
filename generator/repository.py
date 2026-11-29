@@ -650,6 +650,13 @@ body.rail-collapsed .rail-admin-btn{width:30px;height:30px}
 .cat-sort{appearance:none;background:none;border:0;width:100%;display:flex;align-items:baseline;gap:4px;font-family:var(--f-num);
   font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);font-weight:700;padding:8px 10px;
   cursor:pointer;text-align:inherit;line-height:1.2}
+/* the grip on a head's right edge that sizes its column (D238) */
+.cat-grip{position:absolute;top:0;right:-4px;width:9px;height:100%;cursor:col-resize;z-index:2;touch-action:none}
+.cat-grip::after{content:"";position:absolute;top:22%;bottom:22%;left:4px;width:1px;background:var(--line-strong);opacity:0;
+  transition:opacity 120ms linear}
+.cat-tbl thead th:hover .cat-grip::after,.cat-tbl.sizing .cat-grip::after{opacity:1}
+.cat-grip:hover::after,.cat-tbl.sizing .cat-grip:active::after{background:var(--accent);width:2px;opacity:1}
+.cat-tbl.sizing,.cat-tbl.sizing *{cursor:col-resize!important;user-select:none}
 .cat-sort small{font-size:9px;letter-spacing:.06em;color:var(--ink-3);font-weight:400}
 .cat-sort:hover{color:var(--ink)}
 .cat-sort.on{color:#1E4FA3}

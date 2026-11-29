@@ -750,33 +750,36 @@ def test_the_register_keeps_the_class_and_reads_a_line_from_before_as_now(store)
     assert (now['ticker'], now.get('isin'), now['income'], now['shareClass']) == ('IWDA', None, None, 'I')
 
 
-def test_the_screen_shows_the_isin_with_the_sedol_beneath(store):
+def test_the_screens_isin_column_shows_the_isin_alone(store):
+    """The ISIN, or a dash: no SEDOL, CUSIP, currency or hedging under it,
+    and no Share class or UK rep. column on the screen (D237)."""
     node = shutil.which('node')
     if not node:
         pytest.skip('node not available')
     path = os.path.join(os.path.dirname(__file__), '..', '..', 'generator', 'js', 'implementation.js')
     with open(path, encoding='utf-8') as fh:
         source = fh.read()
-    fn = source[source.index('function listingSub('):source.index('function rows()')]
+    fn = source[source.index('function heldIdent('):source.index('function rows()')]
     probe = (
         "var App = {esc: function (s) { return String(s); }};\n" + fn
         + "process.stdout.write(JSON.stringify([\n"
-        "  [heldIdent({isin: 'IE00B4L5Y983', sedol: 'B0YBKJ7'}), listingSub({isin: 'IE00B4L5Y983', sedol: 'B0YBKJ7', issueCurrency: 'USD', hedging: 'Unhedged'})],\n"
-        "  [heldIdent({isin: '', sedol: 'B0YBKJ7'}), listingSub({isin: '', sedol: 'B0YBKJ7', issueCurrency: 'USD'})],\n"
-        "  [heldIdent({isin: 'LU0000000011', sedol: ''}), listingSub({isin: 'LU0000000011', sedol: '', issueCurrency: 'GBP'})],\n"
+        "  heldIdent({isin: 'IE00B4L5Y983', sedol: 'B0YBKJ7', issueCurrency: 'USD'}),\n"
+        "  heldIdent({isin: '', sedol: 'B0YBKJ7', cusip: '38150B244'}),\n"
+        "  heldIdent({isin: 'LU0000000011', sedol: ''}),\n"
         "  [textOrDash(''), textOrDash('Yes')]]));\n")
     got = json.loads(subprocess.run([node, '-e', probe], capture_output=True, text=True, check=True).stdout)
-    assert got[0] == ['IE00B4L5Y983', '<small class="lst-sub">B0YBKJ7 \u00b7 USD \u00b7 Unhedged</small>']
-    assert got[1] == ['B0YBKJ7', '<small class="lst-sub">USD</small>'], 'no ISIN: the SEDOL'
-    assert got[2] == ['LU0000000011', '<small class="lst-sub">GBP</small>']
-    assert got[1][0] and 'mdash' in got[3][0] and got[3][1] == 'Yes'
+    assert got[:3] == ['IE00B4L5Y983', '\u2014', 'LU0000000011'], 'no ISIN: a dash, not the SEDOL'
+    assert 'mdash' in got[3][0] and got[3][1] == 'Yes'
+    assert 'listingSub' not in source and 'lst-sub' not in source
     # the line carries what the columns show
     item = source[source.index('function implItem('):source.index('function holdAlternatives(')]
     for field in ('isin: product.isin', 'income: product.income', 'ukReporting: product.ukReporting',
                   'sedol: product.sedol', 'cusip: product.cusip'):
         assert field in item
     row = source[source.index("'<td class=\"txt tick\">' + App.esc(heldIdent(item))"):]
-    assert row.index('item.income') < row.index('item.shareClass') < row.index('item.ukReporting')
+    row = row[:row.index('</td></tr>')]
+    assert "App.esc(heldIdent(item)) + '</td>'" in row
+    assert 'item.income' in row and 'item.shareClass' not in row and 'item.ukReporting' not in row
 
 
 # ---------------------------------------------- an SMA's mandates by name ---

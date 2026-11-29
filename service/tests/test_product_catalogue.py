@@ -6,6 +6,8 @@ on its first open exactly as an upgraded host's is."""
 import base64
 import csv
 import json
+import shutil
+import subprocess
 import sqlite3
 
 import pytest
@@ -500,3 +502,34 @@ def test_the_command_line_exports_imports_and_reads_a_history(store, tmp_path, c
     assert 'imported' in said and 'seeded' in said and '"from the desk"' in said
     assert sleeveTools.main(['--census']) == 0
     assert 'catalogue  in the store · version 2 · 73 products' in capsys.readouterr().out
+
+
+def test_the_catalogues_columns_can_be_sized():
+    """Each head has a grip (D238); a sized column's head and line cells hold
+    its width - not a band's - and the table stops filling the page once
+    any is; the strategy keeps 120px, the rest 40px."""
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node not available')
+    source = _pageSource()
+    block = source[source.index('/* ---- column widths (D238)'):source.index('function catTableHtml')]
+    head = source[source.index('function catHeadHtml('):source.index('function catCellHtml(')]
+    assert 'data-catgrip="' in head and 'cat-grip' in head
+    assert "'<style id=\"catWidths\">' + catWidthCss() + '</style>'" in source
+    stub = ("var window = {localStorage: {getItem: function () { return JSON.stringify({income: 82, ghost: 50, bad: 'x'}); }}};\n"
+            "var document = {addEventListener: function () {}};\n"
+            "var cat = {hidden: ['style']};\n"
+            "var CAT_COLUMNS = [{key: 'name', fixed: true}, {key: 'vehicle'}, {key: 'style'}, {key: 'income'}];\n"
+            "function catColumns() { return CAT_COLUMNS.filter(function (c) { return c.fixed || cat.hidden.indexOf(c.key) === -1; }); }\n")
+    probe = stub + block + (
+        "var out = {held: catWidths, css: catWidthCss()};\n"
+        "catWidths = {}; out.none = catWidthCss();\n"
+        "out.clamp = [catWidthClamp(10, 'name'), catWidthClamp(10, 'income'), catWidthClamp(5000, 'income'), catWidthClamp(90.4, 'style')];\n"
+        "process.stdout.write(JSON.stringify(out));")
+    got = json.loads(subprocess.run([node, '-e', probe], capture_output=True, text=True, check=True).stdout)
+    assert got['held'] == {'income': 82, 'ghost': 50}, 'numbers only'
+    # income is the third column shown (style hidden), the fourth cell after the tick
+    assert got['css'] == ('#catTbl{width:auto}#catTbl>thead>tr>:nth-child(4),#catTbl tr[data-catrow]>:nth-child(4)'
+                          '{width:82px;min-width:82px;max-width:82px;overflow:hidden;text-overflow:ellipsis}')
+    assert got['none'] == '', 'nothing sized: the table fills the page as before'
+    assert got['clamp'] == [120, 40, 800, 90]

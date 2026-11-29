@@ -1543,7 +1543,7 @@ def test_js_implementation_table_rows_are_all_the_same_width():
     assert priced['columns'][2:4] == ['Allocation (%)', 'Notional']
     assert priced['columns'][-1] == 'Min Investment'
     assert 'Notional' not in priced['columns'][4:]
-    assert 'Share class' in priced['columns']
+    assert 'Share class' not in priced['columns'] and 'UK rep.' not in priced['columns']
 
     # the screen and the sheet keep their own lists on purpose (D74, D78):
     # the minimum is the screen's alone, and so, since the sheet dropped it
@@ -1556,13 +1556,14 @@ def test_js_implementation_table_rows_are_all_the_same_width():
     assert 'Minimum Investment' not in IMPL_COLUMNS
     assert 'Exp ccy' in priced['columns']
     assert 'Exposure ccy' not in IMPL_COLUMNS and 'Exp ccy' not in IMPL_COLUMNS
-    # the listing a line holds is two columns on the sheet and a line under
-    # the ISIN on the screen (D208)
+    # the listing a line holds is two columns on the sheet and not on the
+    # screen, whose ISIN column is the ISIN alone (D208, D237)
     assert 'Issue Currency' in IMPL_COLUMNS and 'Issue Currency' not in priced['columns']
-    # the share class is three columns on both: its income, its letter and
-    # its UK reporting status (D218)
+    # the share class is three columns on the sheet - its income, its letter
+    # and its UK reporting status (D218) - and its income alone on the
+    # screen (D237)
     at = priced['columns'].index('Income')
-    assert priced['columns'][at:at + 3] == ['Income', 'Share class', 'UK rep.']
+    assert priced['columns'][at:at + 2] == ['Income', 'Source']
     assert priced['columns'].index('ISIN') == priced['columns'].index('Notional') + 1
     assert {'Income', 'Share Class', 'UK Reporting'} <= set(IMPL_COLUMNS)
 

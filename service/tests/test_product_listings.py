@@ -586,7 +586,7 @@ process.stdout.write(JSON.stringify(out));
 '''
     got = json.loads(subprocess.run([node, '-e', script], capture_output=True, text=True, check=True).stdout)
     gefRow, oneRow = got['rows']
-    assert (gefRow['t'], oneRow['t']) == ('IE0000000021', 'BXN0001'), 'the held class\'s ISIN, else its SEDOL'
+    assert (gefRow['t'], oneRow['t']) == ('IE0000000021', '—'), 'the held class\'s ISIN, else a dash (D236)'
     assert gefRow['tooBig'], 'the first listing needs more than the mandate, whatever the others take'
     assert not oneRow['tooBig'] and oneRow['count'] == 1 and oneRow['varies'] == []
     assert (gefRow['count'], gefRow['classes'], oneRow['classes']) == (4, 3, 1)
