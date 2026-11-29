@@ -212,7 +212,8 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
                             customFees: dict = None,
                             overlayEntry: dict = None,
                             customSleeves: dict = None,
-                            entity: str = None) -> dict:
+                            entity: str = None,
+                            hedging: str = None) -> dict:
     """The implementation model's numbers, derived per spec 8.4.
 
     Returns {'groups': [...], 'total': {...}, 'complete': bool, 'priced': bool,
@@ -313,9 +314,10 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
         items = []
         if sleeve:
             for product in sleeve['products']:
-                # the listing it holds: its first, or an SMA's first
-                # mandate in the portfolio's currency (D214, D230)
-                item = _products.asHeld(product, baseKey.currency if baseKey else None)
+                # the listing it holds, by the line's category, the base
+                # currency and the hedging policy (D239)
+                item = _products.asHeld(product, currency or (baseKey.currency if baseKey else None),
+                                        hedging, name)
                 item['exactPct'] = catWeight * float(product['weight'])
                 items.append(item)
                 lineItems.append(item)
@@ -736,7 +738,8 @@ def writeImplementationSheet(book, baseResult: dict, sleevesMap: dict,
                              proposalId: str = None,
                              customFees: dict = None,
                              customFeesBy: str = None,
-                             customFeesAt=None) -> None:
+                             customFeesAt=None,
+                             hedging: str = None) -> None:
     """Append the implementation sheet: the columns of ``implColumns``, in
     order, grouped by category with subtotals and a grand total.
 
@@ -759,7 +762,7 @@ def writeImplementationSheet(book, baseResult: dict, sleevesMap: dict,
         model = buildImplementationRows(baseResult, sleevesMap, autoCategories,
                                         mandateSize, variant, tacticalTilt,
                                         feeSchedule, feeLevel, topAccountSize,
-                                        volPremium, currency, customFees)
+                                        volPremium, currency, customFees, hedging=hedging)
     columns = implColumns(includeFees)
     sheet = book.create_sheet('Implementation')
     doc, headerRow, totalRow = buildImplementationDoc(
@@ -885,7 +888,7 @@ def writeWorkbook(basis, mandate, results, sleevesMap, autoCategories,
                              includeFees, volPremium, basis.currency,
                              model=model, proposalId=proposalId,
                              customFees=customFees, customFeesBy=customFeesBy,
-                             customFeesAt=customFeesAt)
+                             customFeesAt=customFeesAt, hedging=basis.hedging)
 
     # Enhancements that add nothing to the grid and cost nothing to read: a
     # coloured tab per sheet, a sensible print setup, and the proposal's own

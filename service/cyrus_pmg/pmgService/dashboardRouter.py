@@ -323,7 +323,8 @@ def listSleeves(category: str, variant: str = None, currency: str = 'USD',
     *key* is the base column's key string. A name that has an edition for
     that portfolio is served as that edition, and nothing in the response
     says so - the PWA sees names. Without a key only fallback editions are
-    offered. Each product carries the listing it holds, its first (D214).
+    offered. Each product carries the listing it holds in that currency and
+    hedging on a line of that category (D239).
     *entity* is the custodian chosen under PMG ESG
     (D193, D195): a name with an edition for it is served as that edition.
     """
@@ -334,7 +335,7 @@ def listSleeves(category: str, variant: str = None, currency: str = 'USD',
         entity = entities.effective(entity, variant) or None
         served = list(getScenarioPort().list_sleeves(category, basis, variant, baseKey, entity))
         for sleeve in served:
-            sleeve['products'] = [products.asHeld(p)
+            sleeve['products'] = [products.asHeld(p, currency, hedging, category)
                                   for p in sleeve.get('products') or []]
         return {'category': category, 'variant': variant, 'sleeves': served}
     except ValidationError as exc:
@@ -1809,8 +1810,9 @@ def customPortfolioApproval(scenarioId: str, payload: dict = Body(...),
             check, _ = _customCheck(state, port)
             mandate = MandateInput.fromDict(state['mandate'])
             # its products as its currency reads them, the minimums included
+            held = BasisInput.fromDict(state['basis'])
             model = customPortfolio.buildModel(built, mandate.mandateSize, variant,
-                                               currency=BasisInput.fromDict(state['basis']).currency)
+                                               currency=held.currency, hedging=held.hedging)
             if check['status'] == 'bad' or model['breaches']:
                 raise ValidationError('approval', 'It cannot be delivered yet, so there is nothing to '
                                                   'approve: {}'.format(' '.join(check['problems'])
@@ -2014,7 +2016,7 @@ def _assembleExport(scenarioId: str, port):
         implementation['tacticalTilt'], feeSchedule if includeFees else None, feeLevel,
         mandate.topAccountSize, implementation['volPremium'], basis.currency,
         customFees=implementation['customFees'], overlayEntry=overlayEntry,
-        customSleeves=customs, entity=entity)
+        customSleeves=customs, entity=entity, hedging=basis.hedging)
     # the level the book is priced at: a fee group the card leaves without
     # the chosen source moves it to Management (D185), and the files and
     # the register say what priced it
@@ -2149,7 +2151,7 @@ def _assembleCustomExport(state, port):
     customFees = state.get('customFees') or {}
     model = customPortfolio.buildModel(
         built, mandate.mandateSize, variant, feeSchedule if includeFees else None, feeLevel,
-        mandate.topAccountSize, basis.currency, customFees=customFees)
+        mandate.topAccountSize, basis.currency, customFees=customFees, hedging=basis.hedging)
     # the level the book is priced at (D185)
     if model.get('feeLevel'):
         feeLevel = model['feeLevel']
@@ -2215,7 +2217,8 @@ def _assembleCustomExport(state, port):
     for p in built.get('products') or []:
         found = products.get(p.get('productId'))
         if found:
-            held.append(dict(products.asHeld(found), category=p.get('category') or ''))
+            held.append(dict(products.asHeld(found, basis.currency, basis.hedging, p.get('category') or ''),
+                             category=p.get('category') or ''))
     implementation['raisedNotices'] = notices.raisedByProducts(held)
     _refuseUnconfirmedNotices(state, implementation['raisedNotices'])
     # every other check first: the charges are what the page asks for last,

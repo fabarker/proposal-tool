@@ -697,12 +697,18 @@ _CLASSES = ({'isin': 'LU0000000011', 'shareClass': 'I', 'income': 'Accumulating'
              'ucits': 'Yes', 'exchange': '', 'issueCurrency': 'USD'})
 
 
-def test_a_line_holds_its_first_class_and_the_sheet_names_it(store):
+def test_a_line_holds_the_class_its_rule_chooses_and_the_sheet_names_it(store):
+    """A hedge fund's line holds the class whose exposure is the base
+    currency, at its listing issued in it (D239): in GBP the GBP-hedged
+    class's GBP listing; in USD the unhedged USD class."""
     pid, category, name = _heldIn()
+    assert category == 'Hedge Funds'
     _list(pid, *_CLASSES, vehicle='Mutual Fund')
-    result, chosen, model = _model(category, name)
+    _, _, inUsd = _model(category, name)
+    line = next(i for g in inUsd['groups'] for i in g['items'] if i['productId'] == pid)
+    assert (line['isin'], line['exposureCurrency']) == ('LU0000000029', 'USD')
+    result, chosen, model = _model(category, name, currency='GBP')
     line = next(i for g in model['groups'] for i in g['items'] if i['productId'] == pid)
-    # the first listing of the first class, whatever the proposal's currency
     assert (line['isin'], line['income'], line['shareClass'], line['ukReporting'], line['issueCurrency']) == (
         'LU0000000011', 'Accumulating', 'I', 'Yes', 'GBP')
     # its exposure is the class's: hedged to GBP, it counts as GBP
@@ -710,7 +716,7 @@ def test_a_line_holds_its_first_class_and_the_sheet_names_it(store):
     from openpyxl import Workbook
     book = Workbook()
     writeImplementationSheet(book, result, chosen, rules.AUTO_SLEEVE_CATEGORIES, 5e7, MA,
-                             currency='USD', model=model)
+                             currency='GBP', model=model)
     rows = list(book['Implementation'].iter_rows(values_only=True))
     head = next(r for r in rows if r and 'ISIN' in r)
     row = next(r for r in rows if r and r[head.index('Products')] == line['name'])
@@ -727,7 +733,7 @@ def test_a_line_holds_its_first_class_and_the_sheet_names_it(store):
 def test_the_register_keeps_the_class_and_reads_a_line_from_before_as_now(store):
     pid, category, name = _heldIn()
     _list(pid, *_CLASSES, vehicle='Mutual Fund')
-    _, _, model = _model(category, name)
+    _, _, model = _model(category, name, currency='GBP')
     picture = proposalRegister.implementedPicture(model, MA)
     kept = next(i for g in picture for i in g['items'] if i['productId'] == pid)
     assert (kept['isin'], kept['income'], kept['shareClass'], kept['ukReporting'], kept['domicile'],
@@ -1157,7 +1163,8 @@ def test_a_proposal_holds_an_smas_mandate_in_its_base_currency(store):
     assert 'data-svprod="' in repo and 'svProdDlgHtml()' in repo
     start = repo.index('function prdHeldIn(')
     held = repo[start:repo.index('\nfunction svProdDlgHtml(', start)]
-    probe = ("function prdText(v) { return v == null ? '' : String(v).trim(); }\n"
+    probe = (page + "\nvar App = { heldListingOf: heldListingOf };\n"
+             "function prdText(v) { return v == null ? '' : String(v).trim(); }\n"
              "function prdListingsOf(p) { return p.listings && p.listings.length ? p.listings : [p]; }\n"
              "function prdIsSma(p) { return ['sma', 'separate account'].indexOf(prdText(p.vehicle).toLowerCase()) !== -1; }\n"
              + held + '\nvar sma = ' + json.dumps(products.get(sma)) + ', fund = ' + json.dumps(products.get(pid)) + ';\n'
@@ -1254,3 +1261,91 @@ def test_each_share_class_has_its_own_benchmark(store, tmp_path):
     rows = [dict(ETF[0], Benchmark='Bloomberg US Treasury'), dict(ETF[1], Benchmark='Something else')]
     with pytest.raises(products.BadCatalogue, match='[Bb]enchmark'):
         products.readFile(_file(tmp_path, _rowsFor(pid, rows), 'clash.csv'))
+
+
+# ------------------------------------- which class a proposal holds (D239) ---
+
+def _L(name, issue, exposure=None, cls=None, income='Accumulating', hedging=0.0, isg=''):
+    return {'className': name, 'isin': '', 'issueCurrency': issue, 'exposureCurrency': exposure or issue,
+            'classCurrency': cls or exposure or issue, 'income': income, 'hedging': hedging, 'isg': isg}
+
+
+_HELD_CASES = [
+    # (product, category, currency, hedging, the class held)
+    # 1. fixed income: exposure in the base currency, at its listing issued in it
+    ({'vehicle': 'ETF', 'listings': [_L('usd', 'USD'), _L('gbp-h usd', 'USD', 'GBP', hedging=100.0),
+                                     _L('gbp-h gbp', 'GBP', 'GBP', hedging=100.0)]},
+     'Investment Grade Fixed Income', 'GBP', 'Hedged', 'gbp-h gbp'),
+    ({'vehicle': 'Mutual Fund', 'listings': [_L('usd', 'USD'), _L('eur-h', 'USD', 'EUR', hedging=100.0)]},
+     'Other Fixed Income', 'EUR', 'Unhedged', 'eur-h'),
+    ({'vehicle': 'ETF', 'listings': [_L('usd', 'USD'), _L('eur-h', 'EUR', 'EUR', hedging=100.0)]},
+     'Hybrid Fixed Income', 'CHF', 'Hedged', 'usd'),                          # none in CHF: the first
+    ({'vehicle': 'SMA', 'listings': [_L('m-usd', 'USD'), _L('m-eur', 'EUR')]},
+     'Investment Grade Fixed Income', 'EUR', 'Hedged', 'm-eur'),
+    # 2. public equity funds: USD and distributing, else USD
+    ({'vehicle': 'ETF', 'listings': [_L('gbp dist', 'GBP', income='Distributing'), _L('usd acc', 'USD'),
+                                     _L('usd dist', 'USD', income='Distributing')]},
+     'Public Equity', 'GBP', 'Hedged', 'usd dist'),
+    ({'vehicle': 'Index Fund', 'listings': [_L('gbp dist', 'GBP', income='Distributing'), _L('usd acc', 'USD')]},
+     'Public Equity', 'EUR', 'Hedged', 'usd acc'),
+    ({'vehicle': 'Mutual Fund', 'listings': [_L('gbp', 'GBP'), _L('eur', 'EUR')]},
+     'Public Equity', 'USD', 'Hedged', 'gbp'),                                # no USD: the first
+    ({'vehicle': 'LP', 'listings': [_L('gbp', 'GBP'), _L('usd dist', 'USD', income='Distributing')]},
+     'Public Equity', 'USD', 'Hedged', 'gbp'),                                # not an ETF, MF or index fund
+    # 3. public equity SMAs: the base currency at the policy's hedging
+    ({'vehicle': 'SMA', 'listings': [_L('usd 0', 'USD'), _L('gbp 0', 'GBP'), _L('gbp 100', 'GBP', hedging=100.0),
+                                     _L('gbp isg', 'GBP', hedging=50.0, isg='Yes')]},
+     'Public Equity', 'GBP', 'Hedged', 'gbp 100'),
+    ({'vehicle': 'SMA', 'listings': [_L('usd 0', 'USD'), _L('gbp 0', 'GBP'), _L('gbp 100', 'GBP', hedging=100.0),
+                                     _L('gbp isg', 'GBP', hedging=50.0, isg='Yes')]},
+     'Public Equity', 'GBP', 'ISG Hedged', 'gbp isg'),
+    ({'vehicle': 'SMA', 'listings': [_L('usd 0', 'USD'), _L('gbp 100', 'GBP', hedging=100.0), _L('gbp 0', 'GBP')]},
+     'Public Equity', 'GBP', 'Equity Not Hedged', 'gbp 0'),
+    ({'vehicle': 'SMA', 'listings': [_L('usd 0', 'USD'), _L('gbp 100', 'GBP', hedging=100.0)]},
+     'Public Equity', 'GBP', 'Unhedged', 'gbp 100'),                          # none unhedged in GBP: one in GBP
+    ({'vehicle': 'SMA', 'listings': [_L('usd 0', 'USD'), _L('gbp 100', 'GBP', hedging=100.0)]},
+     'Public Equity', 'CHF', 'Hedged', 'usd 0'),                              # none in CHF: the first
+    # 4. hedge funds and private assets: exposure in the base currency, else USD
+    ({'vehicle': 'Ltd', 'listings': [_L('eur', 'EUR'), _L('usd', 'USD'), _L('gbp', 'GBP')]},
+     'Hedge Funds', 'GBP', 'Hedged', 'gbp'),
+    ({'vehicle': 'LP', 'listings': [_L('eur', 'EUR'), _L('usd', 'USD')]},
+     'Private Equity & Other Private Assets', 'CHF', 'Hedged', 'usd'),
+    ({'vehicle': 'LP', 'listings': [_L('eur', 'EUR'), _L('usd class', 'EUR', 'EUR', cls='USD')]},
+     'Other Private Assets', 'CHF', 'Hedged', 'usd class'),
+    ({'vehicle': 'LP', 'listings': [_L('eur', 'EUR'), _L('gbp', 'GBP')]},
+     'Private Equity', 'CHF', 'Hedged', 'eur'),                               # nothing in USD: the first
+    # another category: a fund its first, an SMA its first in the base currency
+    ({'vehicle': 'ETF', 'listings': [_L('eur', 'EUR'), _L('usd', 'USD', income='Distributing')]},
+     'Cash', 'USD', 'Hedged', 'eur'),
+    ({'vehicle': 'SMA', 'listings': [_L('eur', 'EUR'), _L('usd', 'USD')]},
+     'Real Assets', 'USD', 'Hedged', 'usd'),
+    # the product's own category where the line gives none
+    ({'vehicle': 'ETF', 'category': 'Public Equity',
+      'listings': [_L('gbp', 'GBP'), _L('usd dist', 'USD', income='Distributing')]},
+     None, 'GBP', 'Hedged', 'usd dist'),
+]
+
+
+def test_a_proposal_holds_the_class_its_categorys_rule_chooses():
+    """The share class selection rules (D239), on the server and the page
+    alike: fixed income by exposure, public equity funds USD distributing,
+    public equity SMAs the base currency at the policy's hedging, hedge
+    funds and private assets by exposure else USD; else as before."""
+    for product, category, currency, hedging, want in _HELD_CASES:
+        got = products.heldListing(product, currency, hedging, category)['className']
+        assert got == want, (product['vehicle'], category, currency, hedging, got)
+    held = products.asHeld(_HELD_CASES[0][0], 'GBP', 'Hedged', 'Investment Grade Fixed Income')
+    assert held['className'] == 'gbp-h gbp' and held['issueCurrency'] == 'GBP'
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node not available')
+    path = os.path.join(os.path.dirname(__file__), '..', '..', 'generator', 'js', 'implementation.js')
+    with open(path, encoding='utf-8') as fh:
+        source = fh.read()
+    page = source[source.index('var HELD_FIELDS = '):source.index('\nfunction implItem(')]
+    probe = (page + '\nvar cases = ' + json.dumps(_HELD_CASES) + ';\n'
+             'console.log(JSON.stringify(cases.map(function (c) { return heldListingOf(c[0], c[2], c[3], c[1]).className; })));\n')
+    got = json.loads(subprocess.run([node, '-e', probe], capture_output=True, text=True, check=True).stdout)
+    assert got == [c[4] for c in _HELD_CASES], 'the page chooses as the server does'
+    assert 'App.heldListingOf = heldListingOf' in source and 'App.heldRuleWords = heldRuleWords' in source
+    assert "implItem(product, level, category.name)" in source and "implItem(alt, level, group.category)" in source

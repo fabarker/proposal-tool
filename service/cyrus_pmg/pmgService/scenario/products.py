@@ -1991,30 +1991,116 @@ def _held(listing, listings) -> dict:
     return out
 
 
-def heldListing(product, currency=None) -> dict:
-    """The listing of *product* a proposal in *currency* holds (D214, D230):
-    an SMA's first mandate run in that currency, where it has one; else,
-    and for a fund, its first listing, whatever the line's amount, until the
-    rules for choosing between listings are settled."""
+#: Which share class or mandate a proposal holds of a product (D239): by
+#: the category of the line that holds it, the proposal's base currency and
+#: its hedging policy.
+#: 1. fixed income: the class whose exposure currency is the base currency
+HELD_BY_EXPOSURE = ('Hybrid Fixed Income', 'Investment Grade Fixed Income', 'Other Fixed Income')
+#: 2. public equity funds: the class issued in USD that distributes
+#: 3. public equity SMAs: the mandate in the base currency at the policy's hedging
+HELD_EQUITY_FUNDS = ('ETF', 'Mutual Fund', 'Index Fund')
+#: 4. hedge funds and private assets: exposure in the base currency, else the
+#: USD class - the line Private Equity and Other Private Assets share is
+#: named for both (rules.SLEEVE_GROUPS)
+HELD_BY_EXPOSURE_ELSE_USD = ('Hedge Funds', 'Private Equity', 'Other Private Assets',
+                             'Private Equity & Other Private Assets')
+#: the hedging a policy asks of a Public Equity SMA's mandate: (proportion
+#: hedged, ISG's tick); ISG Hedged asks the tick whatever the proportion
+POLICY_HEDGING = {'hedged': (FULLY_HEDGED, ''), 'isg hedged': (None, ISG),
+                  'unhedged': (0.0, ''), 'equity not hedged': (0.0, '')}
+_HELD_USD = 'USD'
+
+
+def _heldRule(product, category) -> str:
+    """Which of the rules holds *product* on a line of *category*: 'exposure',
+    'equityFund', 'equitySma', 'exposureElseUsd', or '' for none of them."""
+    named = _text(category).lower()
+    if named in (c.lower() for c in HELD_BY_EXPOSURE):
+        return 'exposure'
+    if named in (c.lower() for c in HELD_BY_EXPOSURE_ELSE_USD):
+        return 'exposureElseUsd'
+    if named == EQUITY_CATEGORY.lower():
+        if isSma(product):
+            return 'equitySma'
+        if _text(product.get('vehicle')).lower() in (v.lower() for v in HELD_EQUITY_FUNDS):
+            return 'equityFund'
+    return ''
+
+
+def _hedgedAsPolicy(listing, policy) -> bool:
+    wanted = POLICY_HEDGING.get(_text(policy).lower())
+    if wanted is None:
+        return False
+    level, tick = readHedging(listing.get('hedging'), listing.get('isg'))
+    if wanted[1]:
+        return bool(tick)
+    return not tick and level is not None and abs(level - wanted[0]) < 1e-9
+
+
+def heldListing(product, currency=None, hedging=None, category=None) -> dict:
+    """The listing of *product* a proposal holds (D239) - on a line of
+    *category* (the product's own where none is given), in base *currency*
+    under hedging policy *hedging*:
+
+    - Hybrid, Investment Grade and Other Fixed Income: the class whose
+      exposure currency is the base currency;
+    - a Public Equity ETF, Mutual Fund or Index Fund: the class issued in
+      USD that distributes, else one issued in USD;
+    - a Public Equity SMA: the mandate in the base currency at the policy's
+      hedging (Hedged 100%, ISG Hedged ISG's tick, Unhedged and Equity Not
+      Hedged 0%), else one in the base currency;
+    - Hedge Funds, Private Equity and Other Private Assets: the class whose
+      exposure currency is the base currency, else one issued in USD, else
+      one whose class currency is USD.
+
+    Of a class chosen by its exposure, its listing issued in the base
+    currency, else its first. Of several that qualify, the first in the
+    product's order; where none does - or a line of another category - an
+    SMA its first mandate in the base currency, a fund its first listing,
+    as before (D214, D230)."""
     listings = _listingsOf(product)
-    if currency and isSma(product):
-        ccy = _text(currency).upper()
-        return next((l for l in listings if _text(l.get('issueCurrency')).upper() == ccy), listings[0])
-    return listings[0]
+    ccy = _text(currency).upper()
+    rule = _heldRule(product, category or product.get('category') or product.get('ownCategory'))
+    up = lambda l, f: _text(l.get(f)).upper()
+
+    def first(test):
+        return next((l for l in listings if test(l)), None)
+
+    def byExposure():
+        if not ccy:
+            return None
+        hits = [l for l in listings if up(l, 'exposureCurrency') == ccy]
+        return next((l for l in hits if up(l, 'issueCurrency') == ccy), hits[0] if hits else None)
+
+    pick = None
+    if rule == 'exposure':
+        pick = byExposure()
+    elif rule == 'exposureElseUsd':
+        pick = byExposure() or first(lambda l: up(l, 'issueCurrency') == _HELD_USD) \
+            or first(lambda l: up(l, 'classCurrency') == _HELD_USD)
+    elif rule == 'equityFund':
+        pick = first(lambda l: up(l, 'issueCurrency') == _HELD_USD and _text(l.get('income')).lower() == 'distributing') \
+            or first(lambda l: up(l, 'issueCurrency') == _HELD_USD)
+    elif rule == 'equitySma' and ccy:
+        pick = first(lambda l: up(l, 'issueCurrency') == ccy and _hedgedAsPolicy(l, hedging))
+    if pick is None and ccy and isSma(product):
+        pick = first(lambda l: up(l, 'issueCurrency') == ccy)
+    return pick or listings[0]
 
 
-def asHeld(product, currency=None):
-    """*product* as a proposal in *currency* holds it: with the values of
-    the listing it holds (``heldListing``). A sleeve's product carries the
-    one held instead below its minimum (D192), read the same way."""
+def asHeld(product, currency=None, hedging=None, category=None):
+    """*product* as a proposal in *currency* under *hedging* holds it on a
+    line of *category*: with the values of the listing it holds
+    (``heldListing``). A sleeve's product carries the one held instead below
+    its minimum (D192), read the same way."""
     if not product:
         return product
     out = {k: v for k, v in product.items() if k not in ('ranked', 'ticker', 'regulation')}
     listings = _listingsOf(product)
     out['listings'] = listings
-    out.update(_held(heldListing(product, currency), listings))
+    out.update(_held(heldListing(product, currency, hedging, category), listings))
     if isinstance(product.get('alternative'), dict):
-        out['alternative'] = asHeld(product['alternative'], currency)
+        out['alternative'] = asHeld(product['alternative'], currency, hedging, category)
     return out
 
 

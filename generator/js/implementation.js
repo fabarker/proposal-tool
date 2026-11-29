@@ -538,6 +538,8 @@ function raisedNotices() {
   return order.map(function (id) { return out[id]; });
 }
 App.raisedNotices = raisedNotices;
+App.heldListingOf = heldListingOf;  /* the sleeve card and the catalogue choose as the table does (D239) */
+App.heldRuleWords = heldRuleWords;
 
 function baseCategories() {
   /* a custom portfolio's lines are its products' categories (D171) */
@@ -667,18 +669,103 @@ var HELD_FIELDS = ['className', 'isin', 'shareClass', 'income', 'hedging', 'isg'
                    'domicile', 'ucits', 'replication', 'ukReporting', 'productCost', 'distributionYield',
                    'minimumInvestment', 'benchmark', 'exchange', 'exchangeCountry', 'ric', 'cusip', 'sedol',
                    'issueCurrency', 'code', 'assetClass'];
-/* *product* at the listing a proposal holds (D214, D230): an SMA's first
-   mandate run in the portfolio's base currency, where it has one; else,
-   and for a fund, its first listing, the one the product carries at its
-   top level. Mirrors the server's heldListing. */
-function heldProduct(product) {
-  var all = product && product.listings;
-  var sma = ['sma', 'separate account'].indexOf(String(product && product.vehicle || '').toLowerCase()) !== -1;
-  if (!sma || !all || all.length < 2) return product;
-  var ccy = String(App.basis().currency || '').toUpperCase(), pick = null;
-  for (var i = 0; i < all.length && !pick; i += 1) {
-    if (String(all[i].issueCurrency || '').toUpperCase() === ccy) pick = all[i];
+/* Which share class or mandate a proposal holds of a product (D239), by
+   the category of the line that holds it, the base currency and the
+   hedging policy - mirrors the server's heldListing:
+   1. Hybrid, Investment Grade and Other Fixed Income: the class whose
+      exposure currency is the base currency;
+   2. a Public Equity ETF, Mutual Fund or Index Fund: the class issued in
+      USD that distributes, else one issued in USD;
+   3. a Public Equity SMA: the mandate in the base currency at the policy's
+      hedging (Hedged 100%, ISG Hedged ISG's tick, Unhedged and Equity Not
+      Hedged 0%), else one in the base currency;
+   4. Hedge Funds, Private Equity and Other Private Assets: the class whose
+      exposure currency is the base currency, else one issued in USD, else
+      one whose class currency is USD.
+   Of a class chosen by its exposure, its listing issued in the base
+   currency, else its first; of several that qualify, the first in the
+   product's order; where none does - or another category - an SMA its
+   first mandate in the base currency, a fund its first listing. */
+var HELD_BY_EXPOSURE = ['hybrid fixed income', 'investment grade fixed income', 'other fixed income'];
+var HELD_BY_EXPOSURE_ELSE_USD = ['hedge funds', 'private equity', 'other private assets',
+                                 'private equity & other private assets'];
+var HELD_EQUITY_FUNDS = ['etf', 'mutual fund', 'index fund'];
+var POLICY_HEDGING = { 'hedged': [100, false], 'isg hedged': [null, true],
+                       'unhedged': [0, false], 'equity not hedged': [0, false] };
+/* which rule holds *product* on a line of *category*: 'exposure',
+   'exposureElseUsd', 'equityFund', 'equitySma', or '' for none */
+function heldRuleOf(product, category) {
+  var named = String(category || (product && (product.category || product.ownCategory)) || '').trim().toLowerCase();
+  var vehicle = String((product && product.vehicle) || '').trim().toLowerCase();
+  if (HELD_BY_EXPOSURE.indexOf(named) !== -1) return 'exposure';
+  if (HELD_BY_EXPOSURE_ELSE_USD.indexOf(named) !== -1) return 'exposureElseUsd';
+  if (named !== 'public equity') return '';
+  if (vehicle === 'sma' || vehicle === 'separate account') return 'equitySma';
+  return HELD_EQUITY_FUNDS.indexOf(vehicle) !== -1 ? 'equityFund' : '';
+}
+/* the rule in words, for a card */
+function heldRuleWords(product, category) {
+  var vehicle = String((product && product.vehicle) || '').trim().toLowerCase();
+  var sma = vehicle === 'sma' || vehicle === 'separate account';
+  var base = 'the proposal\u2019s base currency';
+  return {
+    exposure: 'the class whose exposure currency is ' + base,
+    exposureElseUsd: 'the class whose exposure currency is ' + base + ', else one issued in USD',
+    equityFund: 'the class issued in USD that distributes, else one issued in USD',
+    equitySma: 'the mandate run in ' + base + ' at the proposal\u2019s hedging (Hedged 100%, ISG Hedged ISG\u2019s, Unhedged 0%), else one run in it',
+    '': sma ? 'the mandate run in ' + base : ''
+  }[heldRuleOf(product, category)];
+}
+function heldListingOf(product, currency, hedging, category) {
+  var all = (product && product.listings) || [];
+  if (!all.length) return null;
+  var up = function (l, f) { return String(l[f] || '').trim().toUpperCase(); };
+  var ccy = String(currency || '').trim().toUpperCase();
+  var vehicle = String(product.vehicle || '').trim().toLowerCase();
+  var sma = vehicle === 'sma' || vehicle === 'separate account';
+  var rule = heldRuleOf(product, category);
+  var first = function (test) { for (var i = 0; i < all.length; i += 1) if (test(all[i])) return all[i]; return null; };
+  var byExposure = function () {
+    if (!ccy) return null;
+    var hits = all.filter(function (l) { return up(l, 'exposureCurrency') === ccy; });
+    return hits.filter(function (l) { return up(l, 'issueCurrency') === ccy; })[0] || hits[0] || null;
+  };
+  var hedgedAs = function (l) {
+    var wanted = POLICY_HEDGING[String(hedging || '').trim().toLowerCase()];
+    if (!wanted) return false;
+    var level = l.hedging, tick = l.isg === 'Yes' || l.isg === true;
+    if (typeof level === 'string') {
+      var word = level.trim().toLowerCase();
+      if (word === 'isg hedged') { tick = true; level = 50; }
+      else if (word === 'hedged' || word === 'fully hedged') level = 100;
+      else if (word === 'unhedged' || word === 'not hedged') level = 0;
+      else level = word === '' ? null : parseFloat(word);
+    }
+    if (wanted[1]) return tick;
+    return !tick && typeof level === 'number' && isFinite(level) && Math.abs(level - wanted[0]) < 1e-9;
+  };
+  var pick = null;
+  if (rule === 'exposure') pick = byExposure();
+  else if (rule === 'exposureElseUsd') {
+    pick = byExposure() || first(function (l) { return up(l, 'issueCurrency') === 'USD'; })
+      || first(function (l) { return up(l, 'classCurrency') === 'USD'; });
+  } else if (rule === 'equitySma') {
+    if (ccy) pick = first(function (l) { return up(l, 'issueCurrency') === ccy && hedgedAs(l); });
+  } else if (rule === 'equityFund') {
+    pick = first(function (l) { return up(l, 'issueCurrency') === 'USD' && String(l.income || '').toLowerCase() === 'distributing'; })
+      || first(function (l) { return up(l, 'issueCurrency') === 'USD'; });
   }
+  if (!pick && ccy && sma) pick = first(function (l) { return up(l, 'issueCurrency') === ccy; });
+  return pick || all[0];
+}
+/* *product* at the listing a proposal holds on a line of *category*
+   (heldListingOf), in the open proposal's base currency and hedging: the
+   first listing's values are the ones it carries at its top level. */
+function heldProduct(product, category) {
+  var all = product && product.listings;
+  if (!all || all.length < 2) return product;
+  var basis = App.basis() || {};
+  var pick = heldListingOf(product, basis.currency, basis.hedging, category);
   if (!pick || pick === all[0]) return product;
   var out = {};
   for (var k in product) if (Object.prototype.hasOwnProperty.call(product, k)) out[k] = product[k];
@@ -688,8 +775,8 @@ function heldProduct(product) {
 }
 /* one line of the table, as the library serves its product: at the
    listing it holds (heldProduct) */
-function implItem(product, level) {
-  product = heldProduct(product);
+function implItem(product, level, category) {
+  product = heldProduct(product, category);
   /* a listing's hedging as a line records it (D224): the proportion hedged
      and ISG's tick, 50% \u00b7 ISG - or '' for not said */
   function hedgingWords(p) {
@@ -738,7 +825,7 @@ function holdAlternatives(groups, level) {
         && item.notional < item.minimumInvestment;
       if (!short) { lines.push(item); return; }
       if (!alt) { lines.push(item); return; }
-      var held = implItem(alt, level);
+      var held = implItem(alt, level, group.category);
       held.share = item.share; held.exact = item.exact;
       held.weight = item.weight; held.notional = item.notional;
       held.standsIn = [{ productId: item.productId, name: item.name,
@@ -795,7 +882,7 @@ function rows() {
     var items = [];
     if (sleeve) {
       sleeve.products.forEach(function (product) {
-        var item = implItem(product, level);
+        var item = implItem(product, level, category.name);
         item.share = product.weight;
         item.exact = category.weightPct * product.weight;
         /* the product held instead below its minimum (D192) */

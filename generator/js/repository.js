@@ -371,10 +371,10 @@ function catAt(p, listing) {
 /* a listing's value as a cell compares it */
 function catText(v) { return v === null || v === undefined || v === '' ? '—' : String(v); }
 /* *row* read at *listing*: its values, net yield, the values its other
-   listings differ in, and whether the listing a proposal holds - the
-   first (D214) - is above the open mandate */
+   listings differ in, and whether the listing the open proposal holds
+   (catHeld, D239) is above the open mandate */
 function catRowAt(row, listing, mandateSize) {
-  var p = row.p, all = catListings(p), held = all[0];
+  var p = row.p, all = catListings(p), held = catHeld(p);
   var v = catAt(p, listing);
   row.listing = listing; row.v = v;
   var y = v.distributionYield, cost = v.productCost;
@@ -395,7 +395,15 @@ function catRowAt(row, listing, mandateSize) {
   }
   return row;
 }
-/* each product's line, at the listing a proposal holds: its first (D214) */
+/* the listing the open proposal holds of *p*, on a line of its own
+   category (D239); its first where the page has no proposal's rules */
+function catHeld(p) {
+  var all = catListings(p);
+  if (typeof App === 'undefined' || !App.heldListingOf || !App.basis) return all[0];
+  var basis = App.basis() || {};
+  return App.heldListingOf(p, basis.currency, basis.hedging, p.category) || all[0];
+}
+/* each product's line, at the listing the open proposal holds (D239) */
 function catEnrich(products, sleeves, mandateSize) {
   var join = catJoin(sleeves);
   return (products || []).map(function (p) {
@@ -403,7 +411,7 @@ function catEnrich(products, sleeves, mandateSize) {
     var all = catListings(p);
     var row = { p: p, count: all.length, classes: catClasses(p).length, matched: false,
                 used: j.used, categories: j.categories, books: j.books };
-    return catRowAt(row, all[0], mandateSize);
+    return catRowAt(row, catHeld(p), mandateSize);
   });
 }
 function catValuesOf(row, field) {
@@ -5826,13 +5834,30 @@ function svExport() {
    server and the implementation table choose, a fund its first listing, an
    SMA its first mandate in the base currency, else its first (D214, D230) -
    then its classes or mandates as the catalogue shows them, read only. */
-function prdHeldIn(p, currency) {
-  var all = prdListingsOf(p);
-  if (currency && prdIsSma(p)) {
-    var own = all.filter(function (l) { return prdText(l.issueCurrency) === currency; })[0];
-    if (own) return own;
-  }
-  return all[0] || null;
+function prdHeldIn(p, currency, hedging, category) {
+  if (typeof App !== 'undefined' && App.heldListingOf) return App.heldListingOf(p, currency, hedging, category);
+  return prdListingsOf(p)[0] || null;
+}
+/* the hedging policies a proposal may take, as the held choice reads them:
+   Equity Not Hedged holds as Unhedged does */
+var PRD_HELD_POLICIES = ['Hedged', 'ISG Hedged', 'Unhedged'];
+/* what a proposal holds of *p* on a line of *category*, by base currency
+   and, where it matters, hedging (D239): [{ ccy, policy, listing }] - one
+   row, ccy 'Any', where every proposal holds the same */
+function prdHeldRows(p, category) {
+  var all = [];
+  PRD_CURRENCIES.forEach(function (ccy) {
+    PRD_HELD_POLICIES.forEach(function (policy) { all.push({ ccy: ccy, policy: policy, listing: prdHeldIn(p, ccy, policy, category) }); });
+  });
+  var same = function (a, b) { return a.listing === b.listing; };
+  if (all.every(function (r) { return same(r, all[0]); })) return [{ ccy: 'Any', policy: '', listing: all[0].listing }];
+  var byPolicy = PRD_CURRENCIES.some(function (ccy) {
+    var mine = all.filter(function (r) { return r.ccy === ccy; });
+    return mine.some(function (r) { return !same(r, mine[0]); });
+  });
+  if (byPolicy) return all;
+  return all.filter(function (r) { return r.policy === PRD_HELD_POLICIES[0]; })
+    .map(function (r) { return { ccy: r.ccy, policy: '', listing: r.listing }; });
 }
 function svProdDlgHtml() {
   var id = sv.product; if (!id) return '';
@@ -5862,16 +5887,15 @@ function svProdDlgHtml() {
       + (sma ? '<td>' + esc(prdText(l.assetClass) || p.assetClass || '—') + '</td>' : '')
       + '<td class="num">' + catFigure(l.productCost, 2) + '</td></tr>';
   };
-  var rows;
-  if (sma && all.length > 1) {
-    rows = PRD_CURRENCIES.map(function (ccy) {
-      var l = prdHeldIn(p, ccy);
-      return heldRow(ccy, l, prdText(l.issueCurrency) === ccy ? '' : 'None run in ' + ccy + ': the first mandate');
-    }).join('');
-  } else {
-    rows = heldRow('Any', all[0], all.length > 1 ? 'The first listing of the first class, whatever the base currency' : '');
-  }
-  var head = '<tr><th scope="col">Base currency</th><th scope="col">' + (sma ? 'Mandate' : 'Class · listing') + '</th>'
+  /* by the rules for the sleeve's category (D239) */
+  var lineCategory = (entry && entry.category) || (repo.draft && repo.draft.category) || repo.category || p.category || '';
+  var held = all.length > 1 ? prdHeldRows(p, lineCategory) : [{ ccy: 'Any', policy: '', listing: all[0] }];
+  var rows = held.map(function (r) {
+    return heldRow(r.ccy + (r.policy ? ' · ' + r.policy : ''), r.listing, '');
+  }).join('');
+  var heldBy = held.length === 1 ? 'the same in every proposal'
+    : held[0].policy ? 'by the proposal’s base currency and hedging' : 'by the proposal’s base currency';
+  var head = '<tr><th scope="col">Base currency' + (held[0].policy ? ' · hedging' : '') + '</th><th scope="col">' + (sma ? 'Mandate' : 'Class · listing') + '</th>'
     + '<th scope="col">' + (sma ? 'Code' : 'ISIN') + '</th>' + (sma ? '' : '<th scope="col">Listed</th>')
     + '<th scope="col">Ccy</th><th scope="col">Hedging</th>' + (sma ? '<th scope="col">Asset class</th>' : '')
     + '<th scope="col" class="num">Cost %</th></tr>';
@@ -5887,7 +5911,7 @@ function svProdDlgHtml() {
       + (p.withdrawn ? ' <span class="sv-chip warn">withdrawn</span>' : '')
       + (mine ? ' <span class="sv-hint">· ' + money2(mine.weight * 100) + '% of this sleeve</span>' : '') + '</p>'
     + '<div class="prd-lst-v sv-pheld"><div class="h">What a proposal holds <small>'
-      + (sma && all.length > 1 ? 'by the proposal’s base currency' : 'the same in every proposal') + '</small></div>'
+      + heldBy + ' · ' + esc(lineCategory || 'no category') + '</small></div>'
       + '<div class="prd-lst-tw"><table class="prd-lst-t sv-pht"><thead>' + head + '</thead><tbody>' + rows + '</tbody></table></div></div>'
     + alt
     + '<div class="prd-kf">'
@@ -7334,7 +7358,7 @@ function catCellHtml(row, c, sorted) {
         ? '<button type="button" class="cat-lst" data-catlst="' + esc(p.productId) + '" aria-expanded="' + open + '"'
           + ' aria-label="' + (open ? 'Fold ' : 'Open ') + row.count + ' listings of ' + esc(p.name) + '">' + (open ? '▾' : '▸') + '</button>'
         : '<span class="cat-lst-no" aria-hidden="true"></span>')
-      + '<b>' + esc(p.name) + (row.tooBig ? ' <span class="flag" title="The listing a proposal holds, its first, needs more than the open mandate">min '
+      + '<b>' + esc(p.name) + (row.tooBig ? ' <span class="flag" title="The listing this proposal holds needs more than the open mandate">min '
         + esc(catMoney(catListings(p)[0].minimumInvestment)) + '</span>' : '') + '</b>');
     case 'vehicle': return td('', '<span class="veh">' + esc(p.vehicle) + '</span>');
     case 'liquidity': return td('', '<span class="liq' + liqClass(p.liquidity) + '">' + esc(p.liquidity) + '</span>');
@@ -7359,13 +7383,13 @@ function catCellHtml(row, c, sorted) {
    mandate's - or, with none, 'class 1 · held', 'class 1', 'class 2' (D231);
    each with its own class's values; a click opens the card as the line's does */
 function catSubRowsHtml(row, cols, band) {
-  var p = row.p, sma = catIsSma(p), out = [];
+  var p = row.p, sma = catIsSma(p), out = [], heldL = catHeld(p);
   catClasses(p).forEach(function (g, ci) {
     g.listings.forEach(function (l, k) { out.push({ l: l, ci: ci, first: k === 0 }); });
   });
   return out.map(function (x, at) {
     var l = x.l;
-    var where = (sma ? 'code ' : 'class ') + (x.ci + 1) + (at === 0 ? ' · held' : !sma && x.first && catHedging(l) ? ' · ' + catHedging(l) + ' hedged' : '');
+    var where = (sma ? 'code ' : 'class ') + (x.ci + 1) + (l === heldL ? ' · held' : !sma && x.first && catHedging(l) ? ' · ' + catHedging(l) + ' hedged' : '');
     var named = String(l.className || '').trim(), tag = named || where;
     var net = (typeof l.distributionYield === 'number' && typeof l.productCost === 'number') ? l.distributionYield - l.productCost : null;
     return '<tr class="cat-sub' + (l === row.listing ? ' held' : '') + (x.first && x.ci ? ' cls1' : '') + '" data-catrow="' + esc(p.productId) + '"'
@@ -7989,11 +8013,11 @@ function prdClassesHtml(p, row, benchCol) {
     return '<tr data-prdkrow="' + ci + '" class="' + (ci === 0 ? 'held' : '') + (hit && mine.indexOf(hit) !== -1 ? ' inview' : '') + '">'
       + prdCardMoveHtml(p, 'data-prdkgrip="' + ci + '"', 'clsmove', 'data-i="' + ci + '"', ci, classes.length, name)
       + cols.map(function (c, k) {
-          return '<td' + (c[2] ? ' class="' + c[2] + '"' : '') + '>' + c[1](g.first, ci) + (k === 0 && ci === 0 ? '<span class="prd-main">held</span>' : '') + '</td>';
+          return '<td' + (c[2] ? ' class="' + c[2] + '"' : '') + '>' + c[1](g.first, ci) + (k === 0 && ci === 0 ? '<span class="prd-main">first</span>' : '') + '</td>';
         }).join('')
       + '</tr>';
   }).join('');
-  return prdCardTableHtml('Share classes · ' + classes.length, classes.length > 1 ? 'in order: the first is held' : 'the one a proposal holds',
+  return prdCardTableHtml('Share classes · ' + classes.length, classes.length > 1 ? 'in order: of those that qualify, a proposal holds the first' : 'the one a proposal holds',
                           cols, rows);
 }
 /* the card's listings (D218): a row each, by class in the classes' order
@@ -8028,7 +8052,7 @@ function prdPlacesHtml(p, row) {
                           k, g.at.length, label)
         + cols.map(function (c, n) {
             if (n === 0) return '<td class="prd-cn">' + esc(name) + '</td>';
-            return '<td>' + c[1](l) + (n === 1 && held ? '<span class="prd-main">held</span>' : '') + '</td>';
+            return '<td>' + c[1](l) + (n === 1 && held ? '<span class="prd-main">first</span>' : '') + '</td>';
           }).join('')
         + '</tr>';
     });
@@ -8072,20 +8096,20 @@ function prdMandatesHtml(p, row, benchCol) {
     return '<tr data-prdkrow="' + i + '" class="' + (first ? 'held' : '') + (l === hit ? ' inview' : '') + '">'
       + prdCardMoveHtml(p, 'data-prdkgrip="' + i + '"', 'clsmove', 'data-i="' + i + '"', i, all.length, name)
       + cols.map(function (c, k) {
-          return '<td' + (c[2] ? ' class="' + c[2] + '"' : '') + '>' + c[1](l, i) + (k === 0 && first ? '<span class="prd-main">held</span>' : '') + '</td>';
+          return '<td' + (c[2] ? ' class="' + c[2] + '"' : '') + '>' + c[1](l, i) + (k === 0 && first ? '<span class="prd-main">first</span>' : '') + '</td>';
         }).join('')
       + '</tr>';
   }).join('');
-  return prdCardTableHtml('Mandates · ' + all.length, (all.length > 1 ? 'in order: a proposal holds the first run in its base currency, else the first' : 'the one a proposal holds'),
+  return prdCardTableHtml('Mandates · ' + all.length, (all.length > 1 ? 'in order: of those that qualify, a proposal holds the first' : 'the one a proposal holds'),
     cols, rows);
 }
 /* what a proposal holds, under the tables (D214, D218) */
 function prdHeldHtml(p) {
   var all = prdListingsOf(p), sma = prdIsSma(p);
   var several = all.length > 1, movable = several && !p.withdrawn;
-  return '<p class="prd-held">A proposal holds <b>' + esc(prdListingLabel(all[0], all)) + '</b>'
-    + (several ? (sma ? ', the first mandate, or in a proposal in another base currency the first mandate run in it' : ', the first listing of the first class, whatever its base currency or its amount') + '.' : '.')
-    + (movable ? ' Drag a row by its grip, or move it with its arrows, to put another first: the order is saved as it moves.' : '') + '</p>';
+  if (!several) return '<p class="prd-held">A proposal holds <b>' + esc(prdListingLabel(all[0], all)) + '</b>.</p>';
+  return '<p class="prd-held">' + prdHeldRuleText(p)
+    + (movable ? ' Drag a row by its grip, or move it with its arrows, to change the order: it is saved as it moves.' : '') + '</p>';
 }
 /* the card's listings put in a new order (D214), saved as a new version;
    *order* their places now, in the order wanted, *focusAt* the control to
@@ -8095,7 +8119,7 @@ async function prdReorder(id, order, focusAt) {
   await prdPost('POST', '/scenario/repository/products/order', { productId: id, order: order, base: p.revision },
     function (body) {
       var now = prdListingsOf(body.product);
-      prd.flash = 'Order saved · version ' + body.product.revision + '. A proposal holds ' + prdListingLabel(now[0], now) + '.';
+      prd.flash = 'Order saved · version ' + body.product.revision + '.';
       prdHistoryForget();
       if (prd.historyOpen) loadProductHistory(id);
     });
@@ -8198,21 +8222,28 @@ function prdBoxHtml(d, key, f, value, probs, cls, bare) {
     + (bare ? '' : '<label for="prdF-' + key + '">' + esc(f.label) + (f.unit ? ' <small>' + f.unit + '</small>' : '') + '</label>')
     + input + '<p class="prd-err" id="prdE-' + key + '" role="status">' + esc(err) + '</p></div>';
 }
-/* which listing a proposal holds, as the draft stands: the first of the
-   first class (D214, D218) */
+/* which listing a proposal holds, as the draft stands: the rules for its
+   category, the first of those that qualify (D239) */
 function prdHeldText(d) {
   var rows = (prdPayload(d).listings || []);
   if (rows.length < 2) return '';
-  return 'A proposal holds ' + prdListingLabel(rows[0], rows) + (prdIsSma(d)
-    ? ', the first mandate, or in a proposal in another base currency the first mandate run in it.'
-    : ', the first listing of the first class, whatever its base currency or its amount.');
+  return prdHeldRuleText(Object.assign({}, d, { listings: rows }));
+}
+/* the rule a proposal holds *p*'s class or mandate by, on a line of its
+   own category (D239), in words */
+function prdHeldRuleText(p) {
+  var words = typeof App !== 'undefined' && App.heldRuleWords ? App.heldRuleWords(p, p.category) : '';
+  var sma = prdIsSma(p), what = sma ? 'mandate' : 'listing';
+  return (words ? 'On a ' + (p.category || 'line') + ' line a proposal holds ' + words + '; where none does, the first ' + what + '.'
+      : 'A proposal holds the first ' + what + '.')
+    + ' Of several that qualify, the first in this order. In another category\u2019s sleeve, that category\u2019s rule.';
 }
 /* a row's head in the form: its grip and arrows, its name, its × */
 function prdRowHeadHtml(kind, i, count, title, name, held, removable) {
   return '<div class="prd-lst-h"><span class="repo-mv"><span class="repo-grip" draggable="' + (count > 1 ? 'true' : 'false') + '" data-prdgrip="' + kind + ':' + i + '" title="Drag to move" aria-hidden="true">⋮⋮</span>'
     + '<button type="button" class="repo-mb" data-prd="' + kind + 'move" data-i="' + i + '" data-by="-1"' + (i ? '' : ' disabled') + ' aria-label="Move ' + esc(title) + ' up">↑</button>'
     + '<button type="button" class="repo-mb" data-prd="' + kind + 'move" data-i="' + i + '" data-by="1"' + (i < count - 1 ? '' : ' disabled') + ' aria-label="Move ' + esc(title) + ' down">↓</button></span>'
-    + '<b>' + esc(title) + '</b>' + (held ? '<span class="prd-main">held</span>' : '')
+    + '<b>' + esc(title) + '</b>' + (held ? '<span class="prd-main">first</span>' : '')
     + '<span class="prd-lst-n">' + esc(name) + '</span>'
     + (removable ? '<button type="button" class="cat-link x" data-prd="' + kind + 'remove" data-i="' + i + '" aria-label="Take off ' + esc(title) + '" title="Take it off">×</button>' : '')
     + '</div>';
@@ -8226,7 +8257,7 @@ function prdClassesFormHtml(d, probs) {
   PRD_CLASS_FIELDS.forEach(function (f) { by[f.key] = f; });
   return '<div class="prd-lst" id="prdClasses">'
     + '<div class="prd-ccy-h"><b>Share classes · ' + classes.length + '</b>'
-    + '<small>A class is one ISIN: what it is, costs and takes, the same wherever it is listed. A proposal holds the first listing of the first class: drag another class to the top to hold it instead.</small></div>'
+    + '<small>A class is one ISIN: what it is, costs and takes, the same wherever it is listed. Of the classes the rules for its category allow, a proposal holds the first: drag another class up to hold it instead.</small></div>'
     + classes.map(function (c, i) {
         var box = function (k, cls) { return prdBoxHtml(d, 'class' + i + k, by[k], c[k], probs, cls); };
         var err = prd.shown['class' + i] ? probs['class' + i] || '' : '';
@@ -8314,7 +8345,7 @@ function prdMandatesFormHtml(d, probs) {
   return '<div class="prd-lst" id="prdListings">'
     + '<div class="prd-ccy-h"><b>Mandates · ' + rows.length + '</b>'
     + '<small>Each mandate is a variant of the strategy: the code it is opened under, its name, the currency the account is run in, how much of it is hedged (100% fully, 0% not at all), whether it is ISG\u2019s'
-    + ' and its figures. A mandate with no name of its own goes by the strategy\u2019s. One code may be run in several currencies: a row each. A mandate may have its own asset class: blank for the strategy\u2019s. A proposal holds the first mandate run in its base currency, else the first: drag another up to hold it instead.</small></div>'
+    + ' and its figures. A mandate with no name of its own goes by the strategy\u2019s. One code may be run in several currencies: a row each. A mandate may have its own asset class: blank for the strategy\u2019s. Of the mandates the rules for its category allow, a proposal holds the first: drag another up to hold it instead.</small></div>'
     + rows.map(function (l, i) {
         var ci = prdClassIndex(d, l.cls), c = d.classes[ci] || {};
         var cbox = function (k, cls) { return prdBoxHtml(d, 'class' + ci + k, cby[k], c[k], probs, cls); };
@@ -8567,8 +8598,8 @@ function impProductsPreviewHtml(p) {
   return '<p class="imp-sum"><b>' + esc(p.file) + '</b> · ' + p.rows + ' product' + (p.rows === 1 ? '' : 's') + ': '
     + [p.added.length + ' new', p.changed.length + ' changed', p.restored.length + ' back from withdrawn',
        p.unchanged + ' unchanged', p.missing.length + ' not in the file'].join(' · ') + '</p>'
-    + (p.legacy ? '<p class="imp-note">This file is in the layout before listings, a row per base currency: the All row is read as the first listing, the one a proposal holds, and each currency’s row as a listing after it.</p>' : '')
-    + (p.ranksIgnored ? '<p class="imp-note">The file’s Rank columns are not read: a proposal holds each product’s first listing, its first row in the file.</p>' : '')
+    + (p.legacy ? '<p class="imp-note">This file is in the layout before listings, a row per base currency: the All row is read as the first listing and each currency’s row as a listing after it.</p>' : '')
+    + (p.ranksIgnored ? '<p class="imp-note">The file’s Rank columns are not read: the order is the file’s, and a proposal holds the first listing its category’s rules allow.</p>' : '')
     /* a file in the layout before the three levels (D218) */
     + (p.isinsFromTickers ? '<p class="imp-note">The file has no ISIN column: ' + p.isinsFromTickers + ' Ticker value' + (p.isinsFromTickers === 1 ? ' is' : 's are')
         + ' shaped like an ISIN, so read as the ISIN of the share class.</p>' : '')
@@ -8626,8 +8657,8 @@ function impDialogHtml() {
         ? 'Choose a fee card file: a CSV with one row per rate - schedule, feeGroup, tier, tierMin, tierMax, source, point, rate. '
           + 'Nothing changes until you have seen what it would move and applied it.'
         : 'Choose a product file: a CSV, or an Excel workbook with the products on its first sheet or one called products. '
-          + 'A product has a row for each listing, under the same ProductId, a share class’s rows together, in their order - a '
-          + 'proposal holds the first: the columns the downloaded file has, the product’s, then the share class’s, then the '
+          + 'A product has a row for each listing, under the same ProductId, a share class’s rows together, in their order - of those '
+          + 'its category\u2019s rules allow, a proposal holds the first: the columns the downloaded file has, the product’s, then the share class’s, then the '
           + 'listing’s. Rows of one ISIN give its class the same values. A file in an earlier layout is read too: a row per '
           + 'listing without the class columns, or a row per base currency. '
           + 'Nothing changes until you have seen what it would do and applied it.') + '</p>'

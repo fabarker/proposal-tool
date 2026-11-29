@@ -1736,7 +1736,7 @@ def writeDeck(basis, mandate, results, sleevesMap, autoCategories,
                                         mandate.mandateSize, variant,
                                         tacticalTilt, feeSchedule, feeLevel,
                                         mandate.topAccountSize, volPremium,
-                                        basis.currency, customFees)
+                                        basis.currency, customFees, hedging=basis.hedging)
     templatePath = houseTemplate.configuredPath()
     if templatePath:
         return _writeOnTemplate(templatePath, basis, mandate, results, model, assets,
