@@ -210,7 +210,7 @@ everything is:</p>
 catalogue  in the store &middot; version 1 &middot; 73 products
            last edited 2026-10-16 20:20:59 by seed &middot; loaded 2026-10-16 from products.csv
 types
-  PMG Multi-Asset Portfolio     27 sleeves
+  PMG Standard     27 sleeves
   PMG ESG                       32 sleeves
   US Onshore                    26 sleeves
   Irish Onshore                 23 sleeves
@@ -454,7 +454,7 @@ and nothing is destroyed.</p>
 <div class="tblwrap"><table>
 <thead><tr><th>Word</th><th>Meaning</th></tr></thead>
 <tbody>
-<tr><td><strong>Variant</strong></td><td>The implementation types the sleeve is offered under: <code>PMG Multi-Asset Portfolio</code>, <code>PMG ESG</code>, <code>US Onshore</code> or <code>Irish Onshore</code>; several separated by <code>|</code>; or <code>All</code> for every type. Several make <a href="#shared">one shared sleeve</a>. The PWA chooses the type in step 2.</td></tr>
+<tr><td><strong>Variant</strong></td><td>The implementation types the sleeve is offered under: <code>PMG Standard</code>, <code>PMG ESG</code>, <code>US Onshore</code> or <code>Irish Onshore</code>; several separated by <code>|</code>; or <code>All</code> for every type. Several make <a href="#shared">one shared sleeve</a>. The PWA chooses the type in step 2.</td></tr>
 <tr><td><strong>Category</strong></td><td>One of the seven: <code>Investment Grade Fixed Income</code>, <code>Hybrid Fixed Income</code>, <code>Other Fixed Income</code>, <code>Public Equity</code>, <code>Hedge Funds</code>, <code>Private Equity &amp; Other Private Assets</code>, <code>Asset Allocation Strategies</code>.</td></tr>
 <tr><td><strong>Sleeve</strong></td><td>The name the PWA picks, e.g. <code>Global Equity Core</code>.</td></tr>
 <tr><td><strong>Edition</strong></td><td>A version of the same sleeve for particular portfolios. Left <strong>blank</strong> it is the <span class="pill fb">fallback</span>, the version everyone gets unless a labelled edition claims their portfolio. Filled in, e.g. <code>GBP</code>, it is a <span class="pill ed">labelled edition</span> and needs at least one rule.</td></tr>
@@ -565,38 +565,38 @@ naming the portfolios they share.</li>
 right products.</p>
 
 <h3>1. A plain sleeve: one fallback, no rules</h3>
-<pre class="out">PMG Multi-Asset Portfolio,Public Equity,Global Equity Core,,gs-us-equity-insights-fund,0.6
-PMG Multi-Asset Portfolio,Public Equity,Global Equity Core,,northbrook-intl-equity,0.3
-PMG Multi-Asset Portfolio,Public Equity,Global Equity Core,,gs-emerging-markets-equity,0.1</pre>
+<pre class="out">PMG Standard,Public Equity,Global Equity Core,,gs-us-equity-insights-fund,0.6
+PMG Standard,Public Equity,Global Equity Core,,northbrook-intl-equity,0.3
+PMG Standard,Public Equity,Global Equity Core,,gs-emerging-markets-equity,0.1</pre>
 <p>The Edition cell is empty, so these rows are the fallback. No rules file entry is needed.</p>
 
 <h3>2. A different line-up for one currency</h3>
 <p>GBP portfolios get two different products; everyone else keeps the fallback above.</p>
-<pre class="out">PMG Multi-Asset Portfolio,Public Equity,Global Equity Core,GBP,gs-access-world-equity-ucits,0.7
-PMG Multi-Asset Portfolio,Public Equity,Global Equity Core,GBP,gs-access-em-equity-etf,0.3</pre>
+<pre class="out">PMG Standard,Public Equity,Global Equity Core,GBP,gs-access-world-equity-ucits,0.7
+PMG Standard,Public Equity,Global Equity Core,GBP,gs-access-em-equity-etf,0.3</pre>
 <p>and in the rules file:</p>
-<pre class="out">PMG Multi-Asset Portfolio,Public Equity,Global Equity Core,GBP,GBP,,</pre>
+<pre class="out">PMG Standard,Public Equity,Global Equity Core,GBP,GBP,,</pre>
 
 <h3>3. Several risk levels in one currency</h3>
 <p>The cautious EUR portfolios, and no others, get a single passive product.</p>
-<pre class="out">PMG Multi-Asset Portfolio,Public Equity,Global Equity Core,Cautious EUR,gs-access-intl-equity-etf,1</pre>
-<pre class="out">PMG Multi-Asset Portfolio,Public Equity,Global Equity Core,Cautious EUR,EUR,LowVol|Conservative|ConsMod,</pre>
+<pre class="out">PMG Standard,Public Equity,Global Equity Core,Cautious EUR,gs-access-intl-equity-etf,1</pre>
+<pre class="out">PMG Standard,Public Equity,Global Equity Core,Cautious EUR,EUR,LowVol|Conservative|ConsMod,</pre>
 
 <h3>4. Two unrelated groups: two rule rows</h3>
 <p>One edition for growth-minded USD portfolios <em>and</em> for CHF Full portfolios. These can't be
 said in one row, so the edition gets two.</p>
-<pre class="out">PMG Multi-Asset Portfolio,Public Equity,Global Equity Core,USD growth / CHF Full,gs-us-equity-insights-fund,0.5
-PMG Multi-Asset Portfolio,Public Equity,Global Equity Core,USD growth / CHF Full,gs-emerging-markets-equity,0.5</pre>
-<pre class="out">PMG Multi-Asset Portfolio,Public Equity,Global Equity Core,USD growth / CHF Full,USD,Agg|Higher Risk|All Equity,
-PMG Multi-Asset Portfolio,Public Equity,Global Equity Core,USD growth / CHF Full,CHF,,Full</pre>
+<pre class="out">PMG Standard,Public Equity,Global Equity Core,USD growth / CHF Full,gs-us-equity-insights-fund,0.5
+PMG Standard,Public Equity,Global Equity Core,USD growth / CHF Full,gs-emerging-markets-equity,0.5</pre>
+<pre class="out">PMG Standard,Public Equity,Global Equity Core,USD growth / CHF Full,USD,Agg|Higher Risk|All Equity,
+PMG Standard,Public Equity,Global Equity Core,USD growth / CHF Full,CHF,,Full</pre>
 <p>Examples 1 to 4 together make one sleeve, <em>Global Equity Core</em>, with a fallback and three
 labelled editions that never claim the same portfolio.</p>
 
 <h3>5. A sleeve offered only to some portfolios</h3>
 <p>Leave out the fallback and give the sleeve only a labelled edition. It then appears only where
 that edition's rules match; here, GBP portfolios.</p>
-<pre class="out">PMG Multi-Asset Portfolio,Public Equity,UK Equity Income,GBP only,gs-access-world-equity-ucits,1</pre>
-<pre class="out">PMG Multi-Asset Portfolio,Public Equity,UK Equity Income,GBP only,GBP,,</pre>
+<pre class="out">PMG Standard,Public Equity,UK Equity Income,GBP only,gs-access-world-equity-ucits,1</pre>
+<pre class="out">PMG Standard,Public Equity,UK Equity Income,GBP only,GBP,,</pre>
 
 <h3>6. The same name under another type, with its own products</h3>
 <p>To offer <em>Global Equity Core</em> to ESG proposals with different products, give it rows
@@ -605,7 +605,7 @@ its editions and rules are its own, and an edit to the Multi-Asset one leaves it
 <pre class="out">PMG ESG,Public Equity,Global Equity Core,,gs-access-esg-us-equity-etf,0.5
 PMG ESG,Public Equity,Global Equity Core,,gs-esg-international-equity,0.5</pre>
 <div class="note"><b class="h">The four types are fixed in the tool</b><p>A file can use only
-<code>PMG Multi-Asset Portfolio</code>, <code>PMG ESG</code>, <code>US Onshore</code> and
+<code>PMG Standard</code>, <code>PMG ESG</code>, <code>US Onshore</code> and
 <code>Irish Onshore</code>. A new implementation type is a change to the tool itself, not to the
 data.</p></div>
 
@@ -616,7 +616,7 @@ in <code>Variant</code>: <code>All</code>, or the types separated by <code>|</co
 under any of its types is what all of them get.</p>
 <pre class="out">All,Public Equity,Global Equity Passive,,gs-access-intl-equity-etf,0.6
 All,Public Equity,Global Equity Passive,,gs-access-em-equity-etf,0.4
-PMG Multi-Asset Portfolio|PMG ESG,Public Equity,Developed Equity Core,,gs-us-equity-insights-fund,1</pre>
+PMG Standard|PMG ESG,Public Equity,Developed Equity Core,,gs-us-equity-insights-fund,1</pre>
 <p>Each type still has its own list: a type may not have a sleeve of the same name of its own as
 well. Adding one is refused, and nothing is written:</p>
 <pre class="out">REFUSED (name): A sleeve named Global Equity Passive already exists in Public Equity under PMG ESG. To offer it for particular portfolios, add an edition to it instead.
@@ -656,7 +656,7 @@ with several types ticked makes one shared sleeve.</p></div>
 Strategies</code> (the Tactical Tilts) hold <strong>one sleeve per type at most</strong>, which the
 overlays attach automatically. Give each type that offers the overlay one sleeve in each; one
 sleeve shared by every type (<code>All</code>) does for all four, and
-<code>PMG Multi-Asset Portfolio|PMG ESG|Irish Onshore</code> leaves US Onshore out.</p>
+<code>PMG Standard|PMG ESG|Irish Onshore</code> leaves US Onshore out.</p>
 <p>A type with <strong>no</strong> sleeve in one of them is not given that overlay: its proposals
 have no switch for it and nothing is taken from the categories that fund it. So leave a type out of
 the rows on purpose only. The census lists each such type under <strong>OVERLAYS NOT APPLIED</strong>,

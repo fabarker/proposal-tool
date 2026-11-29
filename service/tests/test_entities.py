@@ -21,7 +21,7 @@ from cyrus_pmg.pmgService.scenario import (entities, overlayRules, proposalRegis
 from cyrus_pmg.pmgService.scenario.types import MandateInput, PortfolioKey, ValidationError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MA, ESG = 'PMG Multi-Asset Portfolio', 'PMG ESG'
+MA, ESG = 'PMG Standard', 'PMG ESG'
 IG, HFI = 'Investment Grade Fixed Income', 'Hybrid Fixed Income'
 SMA, FUND = 'gsam-core-municipal-sma', 'gs-us-corporate-bond-fund'
 GBP_ESG = PortfolioKey('GBP', 'Moderate', 'ex-HFs', True)

@@ -19,7 +19,7 @@ from cyrus_pmg.pmgService.scenario import (marketing, notices, products, proposa
                                            scenarioStore, sleeveRepo)
 from cyrus_pmg.pmgService.scenario.types import MandateInput, PortfolioKey, ValidationError
 
-MA = 'PMG Multi-Asset Portfolio'
+MA = 'PMG Standard'
 USD_MOD_FULL = PortfolioKey('USD', 'Moderate', 'Full', False)
 HF = 'Hedge Funds'
 PE = 'Private Equity & Other Private Assets'

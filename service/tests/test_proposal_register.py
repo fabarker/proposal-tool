@@ -95,7 +95,7 @@ def test_a_delivered_proposal_is_recorded_whole():
     assert entry['primaryPwa'] == 'A. Castellanos — Madrid'
     assert entry['topAccountSize'] == 50_000_000.0 and entry['mandateSize'] == 50_000_000.0
     assert entry['currency'] == 'USD' and entry['hedging'] == 'Hedged'
-    assert entry['variant'] == 'PMG Multi-Asset Portfolio'
+    assert entry['variant'] == 'PMG Standard'
     assert entry['baseKey'] == 'USD|Moderate|Full|0'
     assert entry['workbookBytes'] == len(content)
     assert entry['workbookSha'] == hashlib.sha256(content).hexdigest()

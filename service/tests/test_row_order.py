@@ -14,7 +14,7 @@ from cyrus_pmg.pmgService.scenario.sleeves import listSleeves
 from cyrus_pmg.pmgService.scenario.types import PortfolioKey
 from cyrus_pmg.pmgService.scenario.workbook import buildImplementationRows
 
-VARIANT = 'PMG Multi-Asset Portfolio'
+VARIANT = 'PMG Standard'
 EQ = 'Public Equity'
 
 

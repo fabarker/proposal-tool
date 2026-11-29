@@ -29,7 +29,7 @@ from cyrus_pmg.pmgService.scenario import (customPortfolio, privateMarkets as pm
 from cyrus_pmg.pmgService.scenario.types import (BasisInput, MandateInput, PortfolioKey,
                                                  ValidationError)
 
-MA = 'PMG Multi-Asset Portfolio'
+MA = 'PMG Standard'
 USD = BasisInput(currency='USD', hedging='Hedged')
 APS = 'gs-alternatives-portfolio-services'
 BUYOUT = 'gs-private-markets-buyout'

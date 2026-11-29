@@ -6,7 +6,7 @@
   "Hedge Funds": "HFM & ART",
   "Private Equity & Other Private Assets": "Private Equity Managers"
  },
- "variant": "PMG Multi-Asset Portfolio",
+ "variant": "PMG Standard",
  "tacticalTilt": true,
  "volPremium": true,
  "includeFees": true,

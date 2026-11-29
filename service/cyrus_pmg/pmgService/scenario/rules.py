@@ -117,7 +117,7 @@ RISK_LEVEL_LABELS = {
 # availability set - ex-Alts already has no Cons or Low Vol rows in the
 # supplied weights, so the ladder narrows on its own (spec 4.5).
 VARIANT_ALLOCATIONS = {
-    'PMG Multi-Asset Portfolio': ['Full', 'Core', 'ex-HFs', 'ex-Alts'],
+    'PMG Standard': ['Full', 'Core', 'ex-HFs', 'ex-Alts'],
     'PMG ESG': ['ex-Alts', 'ex-HFs'],
     'US Onshore': ['ex-Alts'],
     'Irish Onshore': ['ex-Alts'],

@@ -29,7 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = BakedScenarioPort()
 IG, EQ = 'Investment Grade Fixed Income', 'Public Equity'
 PRIVATE = rules.PRIVATE_FUNDED_FROM
-VARIANT = 'PMG Multi-Asset Portfolio'
+VARIANT = 'PMG Standard'
 
 
 def _book(currency, key):

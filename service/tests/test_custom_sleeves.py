@@ -19,7 +19,7 @@ from cyrus_pmg.pmgService.scenario import (customSleeves, feeCard, pptWriter, pr
 from cyrus_pmg.pmgService.scenario.types import ValidationError
 from cyrus_pmg.pmgService.scenario.workbook import buildImplementationRows
 
-VARIANT = 'PMG Multi-Asset Portfolio'
+VARIANT = 'PMG Standard'
 IG = 'Investment Grade Fixed Income'
 PE = 'Public Equity'
 HYBRID = 'Hybrid Fixed Income'

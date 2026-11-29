@@ -110,7 +110,7 @@ mutual funds and SMAs, an Irish Onshore book reaches UCITS.
 
 | Variant | Public Equity offers | Vehicles |
 |---|---|---|
-| PMG Multi-Asset Portfolio | Active-Passive · Passive · Concentrated Active | the full house library |
+| PMG Standard | Active-Passive · Passive · Concentrated Active | the full house library |
 | PMG ESG | ESG Core Equity · Climate Transition | ESG-screened funds and ETFs |
 | US Onshore | Active-Passive · Passive · Concentrated Active | US mutual funds, ETFs, SMAs |
 | Irish Onshore | UCITS Core Equity · UCITS Passive | UCITS and ICAV feeders |

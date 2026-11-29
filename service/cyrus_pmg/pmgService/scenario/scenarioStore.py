@@ -135,9 +135,14 @@ def getScenario(scenarioId: str) -> dict:
             os.unlink(path)
             raise ScenarioNotFound(scenarioId)
         with open(path, encoding='utf-8') as fh:
-            return json.load(fh)
+            state = json.load(fh)
     except (OSError, ValueError):
         raise ScenarioNotFound(scenarioId)
+    # one saved under a type since renamed carries on under the new name (D235)
+    from . import renames
+    if isinstance(state, dict) and state.get('variant') in renames.RENAMED:
+        state['variant'] = renames.current(state['variant'])
+    return state
 
 
 def _save(state: dict) -> dict:

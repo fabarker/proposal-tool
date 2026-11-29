@@ -23,7 +23,7 @@ from cyrus_pmg.pmgService.scenario.workbook import _holdAlternatives, buildImple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = BakedScenarioPort()
-MA = 'PMG Multi-Asset Portfolio'
+MA = 'PMG Standard'
 IG = 'Investment Grade Fixed Income'
 SMA, FUND, OTHER_SMA = 'gsam-core-municipal-sma', 'gs-us-corporate-bond-fund', 'gsam-intermediate-credit-sma'
 KEY = 'USD|Moderate|Full|0'
@@ -75,7 +75,7 @@ def test_the_alternative_is_kept_through_save_history_revert_and_export(store):
     assert back['products'][0]['alternative'] == FUND
     assert any(c.endswith('below its minimum, holds GS US Corporate Bond Fund')
                for h in sleeveRepo.history(made['id']) for c in h['changes'])
-    assert ('PMG Multi-Asset Portfolio', IG, 'Muni Test', '', SMA, 1.0, FUND) in sleeveRepo.exportRows()
+    assert ('PMG Standard', IG, 'Muni Test', '', SMA, 1.0, FUND) in sleeveRepo.exportRows()
 
 
 def test_the_file_column_round_trips_and_an_old_file_still_loads(store, tmp_path):

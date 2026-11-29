@@ -23,7 +23,7 @@ from cyrus_pmg.pmgService.core import accessControl
 from cyrus_pmg.pmgService.scenario import sleeveRepo, sleeveRules, sleeveTools, sleeves, universe
 from cyrus_pmg.pmgService.scenario.types import BasisInput, PortfolioKey, ValidationError
 
-V = 'PMG Multi-Asset Portfolio'
+V = 'PMG Standard'
 C = 'Investment Grade Fixed Income'
 A_PRODUCT = 'gs-us-corporate-bond-fund'
 ANOTHER = 'ashfield-global-credit-fund'

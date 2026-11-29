@@ -188,6 +188,9 @@ def _connect() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     with _lock:
         conn.executescript(_SCHEMA)
+        # a renamed implementation type's old name, once (D235)
+        from . import renames
+        renames.renameStored(conn)
         # a register opened before the column existed gains it here (D96);
         # CREATE IF NOT EXISTS leaves an existing table alone
         held = {row[1] for row in conn.execute('PRAGMA table_info(proposals)')}

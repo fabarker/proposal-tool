@@ -592,6 +592,10 @@ def _pick(raw, options, labels=None, aliases=None):
     if aliases and said in aliases:
         return aliases[said]
     starts = [o for o in options if said and _squash(o).startswith(said)]
+    if not starts and said:
+        # a type renamed since (D235): its old name, or the start of it
+        from .renames import RENAMED
+        starts = [new for old, new in RENAMED.items() if new in options and _squash(old).startswith(said)]
     return starts[0] if len(starts) == 1 else None
 
 

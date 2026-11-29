@@ -87,7 +87,7 @@ def test_the_form_fills_from_the_uid():
     assert p['primaryPwa'] == 'A. Castellanos — Madrid'
     assert p['mandateSize'] == 50e6 and p['topAccountSize'] == 50e6
     assert (p['currency'], p['hedging']) == ('USD', 'Hedged')
-    assert p['variant'] == 'PMG Multi-Asset Portfolio'
+    assert p['variant'] == 'PMG Standard'
     assert (p['riskLevel'], p['allocationType'], p['excludeRealAssets']) == ('Moderate', 'Full', False)
     assert p['includeFees'] is True and p['feeSchedule'] and p['feeLevel']
     assert p['tacticalTilt'] is True and p['volPremium'] is True
@@ -534,7 +534,7 @@ function fresh() {
     err: null, dirty: false, submitting: false, receipt: null, seq: 0, timer: null };
 }
 const P = { proposalId: 'pr_bafdb99b80ba', primaryPwa: 'J. Mercer', mandateSize: 25000000,
-  topAccountSize: 10000000, currency: 'USD', hedging: 'Hedged', variant: 'PMG Multi-Asset Portfolio',
+  topAccountSize: 10000000, currency: 'USD', hedging: 'Hedged', variant: 'PMG Standard',
   riskLevel: '4', allocationType: 'Strategic', includeFees: false, exportedAt: '2026-09-21T10:00:00',
   exportedBy: 'fbarker', sequence: 1,
   sleeves: [{category:'Equity',sleeve:'Core',revision:3},{category:'Fixed Income',sleeve:'Agg'},
@@ -765,14 +765,14 @@ def test_a_missing_code_or_benchmark_stops_the_request_and_says_who_gives_it():
              issueCurrency=kept['listings'][0]['issueCurrency'])
     assert row()['problem'] == ''
     # the mandate's own code
-    cell = mandateCodes.keyOf('PMG Multi-Asset Portfolio', 'USD|Moderate|Full|0', hedging='Hedged')
+    cell = mandateCodes.keyOf('PMG Standard', 'USD|Moderate|Full|0', hedging='Hedged')
     before = mandateCodes.current()
     assert mandateCodes.codeFor(cell) == 'PMG-TEST'
     mandateCodes.save({'groups': [{'name': 'GBP only', 'code': 'PMG-GBP', 'currencies': ['GBP']}]}, user='alice',
                       base=before['revision'])
     try:
         rows = dashboardRouter.lookupProposal(uid)['proposal']['smaDetails']['rows']
-        assert rows[0]['problem'] == ('No mandate code for PMG Multi-Asset Portfolio · Full · Moderate · USD · '
+        assert rows[0]['problem'] == ('No mandate code for PMG Standard · Full · Moderate · USD · '
                                       'Hedged: no group in Account Opening, Mandate Codes holds it. An admin adds it '
                                       'to a group there.')
     finally:

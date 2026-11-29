@@ -60,12 +60,12 @@ import sys
 
 # --- the tool's vocabulary: these must read as the service's own do --------
 
-VARIANTS = ['PMG Multi-Asset Portfolio', 'PMG ESG', 'US Onshore', 'Irish Onshore']
+VARIANTS = ['PMG Standard', 'PMG ESG', 'US Onshore', 'Irish Onshore']   # PMG Standard was PMG Multi-Asset Portfolio (D235)
 ALL_TYPES = 'All'
 TYPE_SEP = '|'
 #: which allocation types each implementation type offers
 VARIANT_ALLOCATIONS = {
-    'PMG Multi-Asset Portfolio': ['Full', 'Core', 'ex-HFs', 'ex-Alts'],
+    'PMG Standard': ['Full', 'Core', 'ex-HFs', 'ex-Alts'],
     'PMG ESG': ['ex-Alts', 'ex-HFs'],
     'US Onshore': ['ex-Alts'],
     'Irish Onshore': ['ex-Alts'],
@@ -108,6 +108,7 @@ TYPE_WORDS = {
     'all': ALL_TYPES, 'alltypes': ALL_TYPES,
     'multiasset': VARIANTS[0], 'pmgmultiasset': VARIANTS[0], 'ma': VARIANTS[0],
     'multiassetportfolio': VARIANTS[0], 'pmgmultiassetportfolio': VARIANTS[0],
+    'standard': VARIANTS[0], 'pmgstandard': VARIANTS[0],
     'esg': VARIANTS[1], 'pmgesg': VARIANTS[1],
     'usonshore': VARIANTS[2], 'us': VARIANTS[2],
     'irish': VARIANTS[3], 'irishonshore': VARIANTS[3], 'ireland': VARIANTS[3],

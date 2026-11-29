@@ -427,7 +427,7 @@ def _book():
     return result, _sleeves(result)
 
 
-def _model(result, sleeves, variant='PMG Multi-Asset Portfolio', tilt=True, premium=True):
+def _model(result, sleeves, variant='PMG Standard', tilt=True, premium=True):
     return buildImplementationRows(result, sleeves, rules.autoSleeveCategories(), 50e6, variant,
                                    tilt, 'CASP', 'PMG Target', 50e6, premium, 'USD')
 
@@ -640,7 +640,7 @@ def test_float_noise_does_not_refuse_a_rule_a_source_exactly_funds(store):
     held = _weights(universe.categoryRows(key))[EQ]
     assert held < 16.0 and held == pytest.approx(16.0)
     z = _gold(id='z', name='Z', into='Z Cat', size=16.0, sources=[{'category': EQ, 'weightPct': 100.0}])
-    assert overlayRules.shortfalls([z], ['PMG Multi-Asset Portfolio']) == [None]
+    assert overlayRules.shortfalls([z], ['PMG Standard']) == [None]
     result = rules.resolveOverlays(universe.categoryRows(key), [z], {}, 'EUR')
     weights = _weights(result['categories'])
     assert result['steps'][0]['status'] == 'applied'

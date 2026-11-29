@@ -23,7 +23,7 @@ from cyrus_pmg.pmgService.scenario import mandateCodes, repositoryFeed, sleeveRe
 from cyrus_pmg.pmgService.scenario.types import ValidationError
 from test_proposal_register import _caller
 
-MA = 'PMG Multi-Asset Portfolio'
+MA = 'PMG Standard'
 ESG = 'PMG ESG'
 
 
@@ -68,9 +68,9 @@ def test_the_portfolios_on_offer_are_each_types_own(store):
     assert mandateCodes.cell(ESG, 'ex-HFs', 'Moderate', 'USD', 'Hedged') not in cells
     # a proposal finds its cell by its key, or a custom portfolio by its profile
     assert mandateCodes.keyOf(MA, 'USD|Moderate|Full|1', hedging='ISG Hedged') == \
-        'PMG Multi-Asset Portfolio|Full ex-RA|Moderate|USD|ISG Hedged'
+        'PMG Standard|Full ex-RA|Moderate|USD|ISG Hedged'
     assert mandateCodes.keyOf(MA, 'GBP|All Equity|NA|NA', hedging='Unhedged') == \
-        'PMG Multi-Asset Portfolio|All Equity|All Equity|GBP|Unhedged'
+        'PMG Standard|All Equity|All Equity|GBP|Unhedged'
     assert mandateCodes.keyOf(ESG, profile='ModAgg', currency='CHF', hedging='Hedged') == \
         'PMG ESG|Custom|ModAgg|CHF|Hedged'
 
@@ -108,7 +108,7 @@ def test_the_first_group_that_holds_a_portfolio_gives_its_code(store):
     out = mandateCodes.normalise({'groups': [_group('A', 'X', currencies=list(reversed(every)))]})
     assert out['groups'][0]['currencies'] == []
     words = mandateCodes.history()[0]['changes']
-    assert words[0] == ('Group GBP Core added: MA-GBP-CORE · PMG Multi-Asset Portfolio · Core · All risk levels · '
+    assert words[0] == ('Group GBP Core added: MA-GBP-CORE · PMG Standard · Core · All risk levels · '
                         'GBP · All hedging policies')
     assert words[-1].endswith('portfolios take another code')
     # without a last group of All, what no group holds is a gap
@@ -210,12 +210,12 @@ def test_a_file_from_before_groups_reads_a_row_a_group_the_row_naming_more_first
     assert at('US Onshore', 'Custom', 'LowVol', 'CHF', 'Hedged') == 'PMG-ANY'
     groups = mandateCodes.current()['groups']
     assert groups[-1]['name'] == 'Every portfolio'
-    assert groups[0]['name'] == 'PMG Multi-Asset Portfolio · Full · Moderate-Aggressive · USD · ISG Hedged'
+    assert groups[0]['name'] == 'PMG Standard · Full · Moderate-Aggressive · USD · ISG Hedged'
     # two rows naming as much that give one portfolio two codes are named
     clash = [BEFORE, [MA, 'USD', 'All', 'Core', 'Hedged', 'A'], [MA, 'USD', 'Moderate', 'All', 'Hedged', 'B'],
              [MA, 'GBP', 'Moderate', 'Core', 'Hedged', 'C'], [MA, 'GBP', 'Moderate', 'Core', 'Hedged', 'C']]
     problems = mandateCodes.preview('codes.csv', _upload(tmp_path, clash))['problems']
-    assert problems == ['Rows 2 and 3 both give PMG Multi-Asset Portfolio · Core · Moderate · USD · Hedged: codes A and B.']
+    assert problems == ['Rows 2 and 3 both give PMG Standard · Core · Moderate · USD · Hedged: codes A and B.']
 
 
 def test_a_revision_from_before_groups_reads_a_group_a_portfolio(store):
@@ -239,7 +239,7 @@ def test_a_revision_from_before_groups_reads_a_group_a_portfolio(store):
     assert mandateCodes.codeFor(c2) == 'KEPT' and mandateCodes.codeFor(c1) == 'ESG-CU'
     assert len(mandateCodes.gaps()['noCode']) == len(mandateCodes.cells()) - 2
     assert mandateCodes.history()[0]['changes'][:1] == [
-        'Group ESG-CU added: ESG-CU · PMG Multi-Asset Portfolio · Core · Moderate · USD · Hedged']
+        'Group ESG-CU added: ESG-CU · PMG Standard · Core · Moderate · USD · Hedged']
     # one code across the table folds into a few groups, each portfolio still its code
     codes = {c: 'ONE' for c in mandateCodes.cells()}
     codes[c1] = 'TWO'

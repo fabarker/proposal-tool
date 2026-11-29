@@ -143,7 +143,7 @@ def _book(key='USD|Moderate|Full|0'):
     return result, _sleeves(result)
 
 
-def _model(result, sleeves, variant='PMG Multi-Asset Portfolio'):
+def _model(result, sleeves, variant='PMG Standard'):
     return buildImplementationRows(result, sleeves, rules.AUTO_SLEEVE_CATEGORIES, 50e6, variant,
                                    True, 'CASP', 'PMG Target', 50e6, True, 'USD')
 

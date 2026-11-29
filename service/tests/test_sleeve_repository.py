@@ -202,7 +202,7 @@ def test_seed_equals_the_extract_sleeve_for_sleeve_and_weight_for_weight():
     counts = {}
     for (v, _, _) in got:
         counts[v] = counts.get(v, 0) + 1
-    assert counts == {'PMG Multi-Asset Portfolio': 22, 'PMG ESG': 31,
+    assert counts == {'PMG Standard': 22, 'PMG ESG': 31,
                       'US Onshore': 26, 'Irish Onshore': 23}
     # every book can be completed: no category is empty under any type
     for variant in sleeves.VARIANTS:
@@ -768,7 +768,7 @@ def test_one_definition_can_be_created_under_several_types_at_once():
         # and it reaches the pickers of both, but not of the books not asked for
         for variant in ('PMG ESG', 'Irish Onshore'):
             assert sleeves.sleeveExists('Public Equity', 'Shared Definition', variant)
-        for variant in ('PMG Multi-Asset Portfolio', 'US Onshore'):
+        for variant in ('PMG Standard', 'US Onshore'):
             assert not sleeves.sleeveExists('Public Equity', 'Shared Definition', variant)
     finally:
         for m in made:
@@ -821,13 +821,13 @@ def test_the_route_takes_a_list_of_types_and_reports_them_all(monkeypatch):
     monkeypatch.setenv('PMG_ALLOWED_KERBEROS', 'alice')
     monkeypatch.setenv('PMG_ADMIN_KERBEROS', 'alice')
     body = dashboardRouter.createRepositorySleeve(
-        {'variants': ['US Onshore', 'PMG Multi-Asset Portfolio'], 'category': 'Hedge Funds',
+        {'variants': ['US Onshore', 'PMG Standard'], 'category': 'Hedge Funds',
          'name': 'Route Shared', 'products': [{'productId': A_PRODUCT, 'weight': 1}]},
         caller=_caller('alice'))
     made = body['sleeves']
     try:
         assert len(made) == 1 and body['sleeve'] == made[0]
-        assert made[0]['variants'] == ['PMG Multi-Asset Portfolio', 'US Onshore']
+        assert made[0]['variants'] == ['PMG Standard', 'US Onshore']
         # the single-type form still works, for callers that send one
         one = dashboardRouter.createRepositorySleeve(
             {'variant': 'PMG ESG', 'category': 'Hedge Funds', 'name': 'Route Shared',

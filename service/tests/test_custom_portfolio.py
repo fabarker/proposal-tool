@@ -14,7 +14,7 @@ from cyrus_pmg.pmgService.scenario import (customPortfolio, feeCard, pptWriter, 
                                            scenarioStore)
 from cyrus_pmg.pmgService.scenario.types import BasisInput, ValidationError
 
-VARIANT = 'PMG Multi-Asset Portfolio'
+VARIANT = 'PMG Standard'
 IG = 'Investment Grade Fixed Income'
 PE = 'Public Equity'
 PRIVATE = 'Private Equity & Other Private Assets'

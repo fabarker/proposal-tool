@@ -12,7 +12,7 @@ from cyrus_pmg.pmgService.scenario import (feeCard, products, proposalRegister, 
                                            sleeveRepo, sleeves)
 from cyrus_pmg.pmgService.scenario.types import PortfolioKey, ValidationError
 
-V = 'PMG Multi-Asset Portfolio'
+V = 'PMG Standard'
 C = 'Investment Grade Fixed Income'
 GBP_MOD_FULL = PortfolioKey('GBP', 'Moderate', 'Full', False)
 USD_MOD_FULL = PortfolioKey('USD', 'Moderate', 'Full', False)

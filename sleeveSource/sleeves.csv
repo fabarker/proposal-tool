@@ -1,65 +1,65 @@
 Variant,Category,Sleeve,ProductId,Weight
-PMG Multi-Asset Portfolio,Investment Grade Fixed Income,SMA Only,gsam-core-municipal-sma,0.45
-PMG Multi-Asset Portfolio,Investment Grade Fixed Income,SMA Only,gsam-intermediate-credit-sma,0.35
-PMG Multi-Asset Portfolio,Investment Grade Fixed Income,SMA Only,gsam-short-duration-sma,0.2
-PMG Multi-Asset Portfolio,Investment Grade Fixed Income,SMA & ETFs,gsam-intermediate-credit-sma,0.5
-PMG Multi-Asset Portfolio,Investment Grade Fixed Income,SMA & ETFs,gs-access-ig-corporate-etf,0.3
-PMG Multi-Asset Portfolio,Investment Grade Fixed Income,SMA & ETFs,gs-access-treasury-0-1-etf,0.2
-PMG Multi-Asset Portfolio,Investment Grade Fixed Income,ETFs Only,gs-access-ig-corporate-etf,0.6
-PMG Multi-Asset Portfolio,Investment Grade Fixed Income,ETFs Only,gs-access-treasury-0-1-etf,0.4
-PMG Multi-Asset Portfolio,Investment Grade Fixed Income,SMA Sov. Agency,gsam-short-duration-sma,0.55
-PMG Multi-Asset Portfolio,Investment Grade Fixed Income,SMA Sov. Agency,gs-access-treasury-0-1-etf,0.45
-PMG Multi-Asset Portfolio,Investment Grade Fixed Income,SMA: Gilts Only,gsam-short-duration-sma,0.6
-PMG Multi-Asset Portfolio,Investment Grade Fixed Income,SMA: Gilts Only,gs-sterling-credit-portfolio-ucits,0.4
-PMG Multi-Asset Portfolio,Hybrid Fixed Income,SVP,strategic-volatility-premium,1.0
-PMG Multi-Asset Portfolio,Other Fixed Income,Mutual Funds,gs-high-yield-fund,0.45
-PMG Multi-Asset Portfolio,Other Fixed Income,Mutual Funds,gs-emerging-markets-debt,0.35
-PMG Multi-Asset Portfolio,Other Fixed Income,Mutual Funds,gs-strategic-income-fund,0.2
-PMG Multi-Asset Portfolio,Other Fixed Income,GPP,gs-strategic-income-fund,0.5
-PMG Multi-Asset Portfolio,Other Fixed Income,GPP,gs-access-high-yield-etf,0.3
-PMG Multi-Asset Portfolio,Other Fixed Income,GPP,gs-access-em-usd-bond-etf,0.2
-PMG Multi-Asset Portfolio,Public Equity,Passive,gs-access-us-large-cap-etf,0.55
-PMG Multi-Asset Portfolio,Public Equity,Passive,gs-access-intl-equity-etf,0.3
-PMG Multi-Asset Portfolio,Public Equity,Passive,gs-access-em-equity-etf,0.15
-PMG Multi-Asset Portfolio,Public Equity,Active Passive,gs-access-us-large-cap-etf,0.4
-PMG Multi-Asset Portfolio,Public Equity,Active Passive,gs-us-equity-insights-fund,0.35
-PMG Multi-Asset Portfolio,Public Equity,Active Passive,northbrook-intl-equity,0.25
-PMG Multi-Asset Portfolio,Public Equity,Global Active,gs-us-equity-insights-fund,0.45
-PMG Multi-Asset Portfolio,Public Equity,Global Active,northbrook-intl-equity,0.35
-PMG Multi-Asset Portfolio,Public Equity,Global Active,gs-emerging-markets-equity,0.2
-PMG Multi-Asset Portfolio,Public Equity,Concentrated Active Passive,gs-concentrated-growth-sma,0.4
-PMG Multi-Asset Portfolio,Public Equity,Concentrated Active Passive,gs-us-focused-value-sma,0.3
-PMG Multi-Asset Portfolio,Public Equity,Concentrated Active Passive,gs-access-intl-equity-etf,0.3
-PMG Multi-Asset Portfolio,Public Equity,Concentrated Active Passive (Low TE),gs-access-us-large-cap-etf,0.55
-PMG Multi-Asset Portfolio,Public Equity,Concentrated Active Passive (Low TE),gs-concentrated-growth-sma,0.25
-PMG Multi-Asset Portfolio,Public Equity,Concentrated Active Passive (Low TE),gs-us-focused-value-sma,0.2
-PMG Multi-Asset Portfolio,Public Equity,Global Concentrated,gs-concentrated-growth-sma,0.4
-PMG Multi-Asset Portfolio,Public Equity,Global Concentrated,northbrook-focused-intl,0.35
-PMG Multi-Asset Portfolio,Public Equity,Global Concentrated,gs-emerging-markets-equity,0.25
-PMG Multi-Asset Portfolio,Hedge Funds,HFM & ART,gs-hedgeworks-multi-strategy,0.6
-PMG Multi-Asset Portfolio,Hedge Funds,HFM & ART,gs-absolute-return-tracker,0.4
-PMG Multi-Asset Portfolio,Hedge Funds,HFO & ART,ashfield-select-equity-l-s,0.35
-PMG Multi-Asset Portfolio,Hedge Funds,HFO & ART,northbrook-relative-value,0.25
-PMG Multi-Asset Portfolio,Hedge Funds,HFO & ART,gs-absolute-return-tracker,0.4
-PMG Multi-Asset Portfolio,Hedge Funds,GMMAP & ART,calderwood-global-macro,0.55
-PMG Multi-Asset Portfolio,Hedge Funds,GMMAP & ART,gs-absolute-return-tracker,0.45
-PMG Multi-Asset Portfolio,Hedge Funds,Aptitude & ART,northbrook-relative-value,0.5
-PMG Multi-Asset Portfolio,Hedge Funds,Aptitude & ART,gs-absolute-return-tracker,0.5
-PMG Multi-Asset Portfolio,Hedge Funds,HFO Only,ashfield-select-equity-l-s,0.4
-PMG Multi-Asset Portfolio,Hedge Funds,HFO Only,northbrook-relative-value,0.35
-PMG Multi-Asset Portfolio,Hedge Funds,HFO Only,gs-managed-futures-strategy,0.25
-PMG Multi-Asset Portfolio,Asset Allocation Strategies,Tactical Tilt Overlay Portfolio,tactical-tilt-fund,1.0
-PMG Multi-Asset Portfolio,Private Equity & Other Private Assets,Private Equity Managers,gs-private-markets-buyout,0.3
-PMG Multi-Asset Portfolio,Private Equity & Other Private Assets,Private Equity Managers,gs-vintage-fund-ix,0.25
-PMG Multi-Asset Portfolio,Private Equity & Other Private Assets,Private Equity Managers,gs-growth-equity-partners,0.2
-PMG Multi-Asset Portfolio,Private Equity & Other Private Assets,Private Equity Managers,gs-private-credit-partners,0.15
-PMG Multi-Asset Portfolio,Private Equity & Other Private Assets,Private Equity Managers,gs-real-estate-partners,0.1
-PMG Multi-Asset Portfolio,Private Equity & Other Private Assets,Alternative Portfolio Services,gs-real-assets-program,0.25
-PMG Multi-Asset Portfolio,Private Equity & Other Private Assets,Alternative Portfolio Services,gs-real-estate-partners,0.2
-PMG Multi-Asset Portfolio,Private Equity & Other Private Assets,Alternative Portfolio Services,gs-private-credit-partners,0.2
-PMG Multi-Asset Portfolio,Private Equity & Other Private Assets,Alternative Portfolio Services,ashfield-direct-lending,0.15
-PMG Multi-Asset Portfolio,Private Equity & Other Private Assets,Alternative Portfolio Services,ashfield-co-investment,0.1
-PMG Multi-Asset Portfolio,Private Equity & Other Private Assets,Alternative Portfolio Services,gs-venture-access-fund,0.1
+PMG Standard,Investment Grade Fixed Income,SMA Only,gsam-core-municipal-sma,0.45
+PMG Standard,Investment Grade Fixed Income,SMA Only,gsam-intermediate-credit-sma,0.35
+PMG Standard,Investment Grade Fixed Income,SMA Only,gsam-short-duration-sma,0.2
+PMG Standard,Investment Grade Fixed Income,SMA & ETFs,gsam-intermediate-credit-sma,0.5
+PMG Standard,Investment Grade Fixed Income,SMA & ETFs,gs-access-ig-corporate-etf,0.3
+PMG Standard,Investment Grade Fixed Income,SMA & ETFs,gs-access-treasury-0-1-etf,0.2
+PMG Standard,Investment Grade Fixed Income,ETFs Only,gs-access-ig-corporate-etf,0.6
+PMG Standard,Investment Grade Fixed Income,ETFs Only,gs-access-treasury-0-1-etf,0.4
+PMG Standard,Investment Grade Fixed Income,SMA Sov. Agency,gsam-short-duration-sma,0.55
+PMG Standard,Investment Grade Fixed Income,SMA Sov. Agency,gs-access-treasury-0-1-etf,0.45
+PMG Standard,Investment Grade Fixed Income,SMA: Gilts Only,gsam-short-duration-sma,0.6
+PMG Standard,Investment Grade Fixed Income,SMA: Gilts Only,gs-sterling-credit-portfolio-ucits,0.4
+PMG Standard,Hybrid Fixed Income,SVP,strategic-volatility-premium,1.0
+PMG Standard,Other Fixed Income,Mutual Funds,gs-high-yield-fund,0.45
+PMG Standard,Other Fixed Income,Mutual Funds,gs-emerging-markets-debt,0.35
+PMG Standard,Other Fixed Income,Mutual Funds,gs-strategic-income-fund,0.2
+PMG Standard,Other Fixed Income,GPP,gs-strategic-income-fund,0.5
+PMG Standard,Other Fixed Income,GPP,gs-access-high-yield-etf,0.3
+PMG Standard,Other Fixed Income,GPP,gs-access-em-usd-bond-etf,0.2
+PMG Standard,Public Equity,Passive,gs-access-us-large-cap-etf,0.55
+PMG Standard,Public Equity,Passive,gs-access-intl-equity-etf,0.3
+PMG Standard,Public Equity,Passive,gs-access-em-equity-etf,0.15
+PMG Standard,Public Equity,Active Passive,gs-access-us-large-cap-etf,0.4
+PMG Standard,Public Equity,Active Passive,gs-us-equity-insights-fund,0.35
+PMG Standard,Public Equity,Active Passive,northbrook-intl-equity,0.25
+PMG Standard,Public Equity,Global Active,gs-us-equity-insights-fund,0.45
+PMG Standard,Public Equity,Global Active,northbrook-intl-equity,0.35
+PMG Standard,Public Equity,Global Active,gs-emerging-markets-equity,0.2
+PMG Standard,Public Equity,Concentrated Active Passive,gs-concentrated-growth-sma,0.4
+PMG Standard,Public Equity,Concentrated Active Passive,gs-us-focused-value-sma,0.3
+PMG Standard,Public Equity,Concentrated Active Passive,gs-access-intl-equity-etf,0.3
+PMG Standard,Public Equity,Concentrated Active Passive (Low TE),gs-access-us-large-cap-etf,0.55
+PMG Standard,Public Equity,Concentrated Active Passive (Low TE),gs-concentrated-growth-sma,0.25
+PMG Standard,Public Equity,Concentrated Active Passive (Low TE),gs-us-focused-value-sma,0.2
+PMG Standard,Public Equity,Global Concentrated,gs-concentrated-growth-sma,0.4
+PMG Standard,Public Equity,Global Concentrated,northbrook-focused-intl,0.35
+PMG Standard,Public Equity,Global Concentrated,gs-emerging-markets-equity,0.25
+PMG Standard,Hedge Funds,HFM & ART,gs-hedgeworks-multi-strategy,0.6
+PMG Standard,Hedge Funds,HFM & ART,gs-absolute-return-tracker,0.4
+PMG Standard,Hedge Funds,HFO & ART,ashfield-select-equity-l-s,0.35
+PMG Standard,Hedge Funds,HFO & ART,northbrook-relative-value,0.25
+PMG Standard,Hedge Funds,HFO & ART,gs-absolute-return-tracker,0.4
+PMG Standard,Hedge Funds,GMMAP & ART,calderwood-global-macro,0.55
+PMG Standard,Hedge Funds,GMMAP & ART,gs-absolute-return-tracker,0.45
+PMG Standard,Hedge Funds,Aptitude & ART,northbrook-relative-value,0.5
+PMG Standard,Hedge Funds,Aptitude & ART,gs-absolute-return-tracker,0.5
+PMG Standard,Hedge Funds,HFO Only,ashfield-select-equity-l-s,0.4
+PMG Standard,Hedge Funds,HFO Only,northbrook-relative-value,0.35
+PMG Standard,Hedge Funds,HFO Only,gs-managed-futures-strategy,0.25
+PMG Standard,Asset Allocation Strategies,Tactical Tilt Overlay Portfolio,tactical-tilt-fund,1.0
+PMG Standard,Private Equity & Other Private Assets,Private Equity Managers,gs-private-markets-buyout,0.3
+PMG Standard,Private Equity & Other Private Assets,Private Equity Managers,gs-vintage-fund-ix,0.25
+PMG Standard,Private Equity & Other Private Assets,Private Equity Managers,gs-growth-equity-partners,0.2
+PMG Standard,Private Equity & Other Private Assets,Private Equity Managers,gs-private-credit-partners,0.15
+PMG Standard,Private Equity & Other Private Assets,Private Equity Managers,gs-real-estate-partners,0.1
+PMG Standard,Private Equity & Other Private Assets,Alternative Portfolio Services,gs-real-assets-program,0.25
+PMG Standard,Private Equity & Other Private Assets,Alternative Portfolio Services,gs-real-estate-partners,0.2
+PMG Standard,Private Equity & Other Private Assets,Alternative Portfolio Services,gs-private-credit-partners,0.2
+PMG Standard,Private Equity & Other Private Assets,Alternative Portfolio Services,ashfield-direct-lending,0.15
+PMG Standard,Private Equity & Other Private Assets,Alternative Portfolio Services,ashfield-co-investment,0.1
+PMG Standard,Private Equity & Other Private Assets,Alternative Portfolio Services,gs-venture-access-fund,0.1
 PMG ESG,Investment Grade Fixed Income,SMA Only,gsam-core-municipal-sma,0.45
 PMG ESG,Investment Grade Fixed Income,SMA Only,gsam-intermediate-credit-sma,0.35
 PMG ESG,Investment Grade Fixed Income,SMA Only,gsam-short-duration-sma,0.2

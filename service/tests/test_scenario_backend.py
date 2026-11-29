@@ -75,7 +75,7 @@ def test_variant_restricts_the_allocations_offered():
     offered = {}
     for variant in rules.IMPLEMENTATION_VARIANTS:
         offered[variant] = PORT.get_schema(BASIS, None, variant)['options']['allocations']
-    assert offered['PMG Multi-Asset Portfolio'] == ['Full', 'Core', 'ex-Alts', 'ex-HFs']
+    assert offered['PMG Standard'] == ['Full', 'Core', 'ex-Alts', 'ex-HFs']
     assert offered['PMG ESG'] == ['ex-Alts', 'ex-HFs']
     assert offered['US Onshore'] == ['ex-Alts']
     assert offered['Irish Onshore'] == ['ex-Alts']
@@ -87,7 +87,7 @@ def test_variant_restricts_the_allocations_offered():
 def test_variant_narrows_the_availability_set():
     """The availability set is the authority the picker selects against, so
     the restriction has to reach it and not merely the option list."""
-    full = PORT.get_schema(BASIS, None, 'PMG Multi-Asset Portfolio')['availability']
+    full = PORT.get_schema(BASIS, None, 'PMG Standard')['availability']
     onshore = PORT.get_schema(BASIS, None, 'US Onshore')['availability']
     esg = PORT.get_schema(BASIS, None, 'PMG ESG')['availability']
     assert len(full) == 43
@@ -138,7 +138,7 @@ def test_variant_is_enforced_server_side():
     # Core holds no real assets, so no ex-RAs variant of it exists (D54)
     with pytest.raises(ValidationError) as exc:
         rules.validateKey(PortfolioKey('USD', 'Moderate', 'Core', True),
-                          'PMG Multi-Asset Portfolio')
+                          'PMG Standard')
     assert exc.value.field == 'key'
     # and an all-equity book passes every variant, since it holds nothing to restrict
     rules.validateKey(PortfolioKey('USD', 'All Equity', None, None), 'US Onshore')
@@ -160,7 +160,7 @@ def test_columns_the_new_variant_cannot_build_are_named():
     """What the store prunes on a variant change (D49)."""
     keys = ['USD|Moderate|Full|0', 'USD|Moderate|ex-Alts|0']
     assert rules.keysInvalidForVariant(keys, 'US Onshore') == ['USD|Moderate|Full|0']
-    assert rules.keysInvalidForVariant(keys, 'PMG Multi-Asset Portfolio') == []
+    assert rules.keysInvalidForVariant(keys, 'PMG Standard') == []
 
 
 def test_mandate_validation_fields():
@@ -246,7 +246,7 @@ def test_tactical_tilt_is_on_by_default():
     off = scenarioStore.updateScenario(state['id'], tacticalTilt=False)
     assert off['tacticalTilt'] is False
     # an unrelated write must not resurrect the default
-    after = scenarioStore.updateScenario(state['id'], variant='PMG Multi-Asset Portfolio')
+    after = scenarioStore.updateScenario(state['id'], variant='PMG Standard')
     assert after['tacticalTilt'] is False
 
 
@@ -488,7 +488,7 @@ def test_schema_offers_the_variants_and_never_defaults_one():
     schema = PORT.get_schema(BASIS, None)
     assert schema['options']['implementationVariants'] == sleeves.VARIANTS
     assert len(sleeves.VARIANTS) == 4
-    assert 'PMG Multi-Asset Portfolio' in sleeves.VARIANTS
+    assert 'PMG Standard' in sleeves.VARIANTS
 
 
 @pytest.mark.parametrize('variant', sleeves.VARIANTS)
@@ -536,7 +536,7 @@ def test_variants_differ_in_what_they_offer_and_in_what_a_sleeve_contains():
     same category resolving to different products."""
     offered = {v: {s['name'] for s in sleeves.listSleeves('Public Equity', v)}
                for v in sleeves.VARIANTS}
-    assert offered['PMG ESG'] != offered['PMG Multi-Asset Portfolio']
+    assert offered['PMG ESG'] != offered['PMG Standard']
     assert offered['Irish Onshore'] != offered['US Onshore']
 
     def products(variant, sleeveName):
@@ -546,9 +546,9 @@ def test_variants_differ_in_what_they_offer_and_in_what_a_sleeve_contains():
 
     # 'Passive' is offered under both, and is not the same sleeve: an Irish
     # book reaches UCITS where a Multi-Asset one reaches US-listed ETFs.
-    assert products('PMG Multi-Asset Portfolio', 'Passive') \
+    assert products('PMG Standard', 'Passive') \
         != products('Irish Onshore', 'Passive')
-    assert products('PMG Multi-Asset Portfolio', 'Passive') \
+    assert products('PMG Standard', 'Passive') \
         != products('PMG ESG', 'Passive')
 
 

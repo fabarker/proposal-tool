@@ -109,7 +109,7 @@ import os
 import sqlite3
 import threading
 
-from . import entities, products, sleeveRules, universe
+from . import entities, products, renames, sleeveRules, universe
 from .types import ValidationError
 from .csvText import unwrapRows
 
@@ -122,7 +122,7 @@ class StaleError(ValidationError):
 # nothing is selected until a PWA selects it (spec 8.1). Configuration, not
 # data: a fifth type is a line here, and sleeves for it are rows in the store.
 VARIANTS = [
-    'PMG Multi-Asset Portfolio',
+    'PMG Standard',           # was PMG Multi-Asset Portfolio (D235)
     'PMG ESG',
     'US Onshore',
     'Irish Onshore',
@@ -371,6 +371,12 @@ def variantExists(variant) -> bool:
     return variant in VARIANTS
 
 
+def currentVariant(variant):
+    """The name a type goes by now (D235): a renamed type's old name read
+    as its new one."""
+    return renames.current(variant)
+
+
 def typesOf(text) -> list:
     """The types a stored variant names, in its own order (D179)."""
     return [t for t in str(text or '').split(TYPE_SEP) if t]
@@ -384,7 +390,8 @@ def parseTypes(value) -> list:
     out = []
     for item in items:
         for part in str(item or '').split(TYPE_SEP):
-            part = ' '.join(part.split())
+            # a file or a caller may still name a type by its old name (D235)
+            part = renames.current(' '.join(part.split()))
             if part.lower() == ALL_TYPES.lower():
                 out.extend(VARIANTS)
             elif part:
@@ -521,6 +528,8 @@ def _connect() -> sqlite3.Connection:
     with _lock:
         _migrate(conn)
         conn.executescript(_SCHEMA)
+        # a renamed type's old name, wherever it is stored, once (D235)
+        renames.renameStored(conn)
         # the fee card, then the catalogue, once each (schema 7, D165, D166):
         # a product must name a group the card prices, and a sleeve names
         # products. Both read on this connection only - anything that opened
@@ -1388,7 +1397,7 @@ def listSleeves(category: str, variant: str, key=None, entity=None) -> list:
     Nothing served says which edition it is - the PWA is not to know.
 
     An unknown type returns nothing rather than falling back: the caller has
-    to have chosen one, and quietly serving the Multi-Asset library to a book
+    to have chosen one, and quietly serving the PMG Standard library to a book
     that cannot hold it is the worse failure. An empty list is also a
     legitimate answer for a known type - it reaches no sleeve for that
     category, or every sleeve it has is broken - and the completeness gate
