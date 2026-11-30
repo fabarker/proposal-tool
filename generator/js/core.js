@@ -358,6 +358,18 @@ function resolveOverlays(categories, rules, selections, currency) {
   });
   return { categories: result, steps: steps };
 }
+/* *categories*, a portfolio's category entries, in the allocation table's
+   order (the schema's categories) whatever order they arrive in; one it does
+   not name keeps its place after those it does. Mirrors rules.inCategoryOrder
+   (D260). */
+function inCategoryOrder(categories) {
+  var order = opt('categories', []);
+  return (categories || []).map(function (c, i) {
+    var r = order.indexOf(c && c.name);
+    return { c: c, r: r < 0 ? order.length : r, i: i };
+  }).sort(function (a, b) { return (a.r - b.r) || (a.i - b.i); })
+    .map(function (x) { return x.c; });
+}
 /* rules._pct: '{:g}'.format(round(value, 4)) */
 function overlayPct(value) { return String(+(+value).toFixed(4)); }
 /* the rule in words, as rules.overlayWords() writes it */
@@ -5691,6 +5703,7 @@ return {
   riskLabel: riskLabel,
   /* the overlay rules (D155): the engine, and the list in force */
   resolveOverlays: resolveOverlays,
+  inCategoryOrder: inCategoryOrder,
   overlayTakes: overlayTakes,
   overlayShortfall: overlayShortfall,
   overlayWords: overlayWords,

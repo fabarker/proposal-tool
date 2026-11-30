@@ -547,7 +547,9 @@ function baseCategories() {
   if (App.cpActive()) return App.cpLines ? App.cpLines() : [];
   var base = App.base();
   if (!base || base.status !== 'ready') return [];
-  return App.resolveOverlays(base.data.categories, App.overlayList(),
+  /* in the allocation table's order whatever the portfolio's, the overlays
+     then placed by their rules (D260) */
+  return App.resolveOverlays(App.inCategoryOrder(base.data.categories), App.overlayList(),
                              overlaySelections(), App.basis().currency).categories;
 }
 

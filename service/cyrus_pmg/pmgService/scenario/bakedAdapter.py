@@ -65,8 +65,14 @@ class BakedScenarioPort:
         key = (currency, hedging)
         with self._lock:
             if key not in self._slices:
-                self._slices[key] = bake.readJson(
+                held = bake.readJson(
                     bake.slicePath(self._dir, currency, hedging), default={}) or {}
+                # every portfolio's categories in the universe's order, as the
+                # allocation table shows them, whatever the bake's (D260)
+                for payload in held.values():
+                    if isinstance(payload, dict) and isinstance(payload.get('categories'), list):
+                        payload['categories'] = rules.inCategoryOrder(payload['categories'])
+                self._slices[key] = held
             return self._slices[key]
 
     def coverage(self) -> dict:

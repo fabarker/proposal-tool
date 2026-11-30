@@ -1288,19 +1288,24 @@ def test_the_fx_hedging_follows_the_policy_and_drops_what_is_not_held(store):
     custom = dict(model, customPortfolio={'profileLabel': 'Moderate'}, benchmark='A custom benchmark')
     values = pptWriter.fieldValues(custom, MANDATE, UID, priced=False, basis=BASIS, results=results)
     assert values['riskProfile'] == 'Moderate Bespoke Allocation' and values['benchmark'] == 'A custom benchmark'
-    # the table is the desk's to change, a revision a save
-    saved = fxHedging.save({'ISG Hedged': {'fixedIncome': 100, 'equities': 60, 'hedgeFunds': 100, 'privateAssets': 0}},
-                           base=0, user='alice')
-    assert saved['revision'] == 1 and saved['ratios']['ISG Hedged']['equities'] == 60
-    assert fxHedging.linesFor('ISG Hedged', every)['equities'] == '60%'
-    assert saved['ratios']['Unhedged'] == {'fixedIncome': 100, 'equities': 0, 'hedgeFunds': 0, 'privateAssets': 0}
-    with pytest.raises(ValidationError, match='0 to 100'):
-        fxHedging.save({'Hedged': {'fixedIncome': 120, 'equities': 1, 'hedgeFunds': 1, 'privateAssets': 1}}, base=1)
-    with pytest.raises(ValidationError, match='already in force'):
-        fxHedging.save({'ISG Hedged': saved['ratios']['ISG Hedged']}, base=1)
+    # the table is shown, not edited (D261): nothing saves it, and one saved while
+    # the repository could edit it is still the one in force
+    assert not hasattr(fxHedging, 'save')
+    assert fxHedging.describe()['seeded']
     from cyrus_pmg.pmgService.scenario import sleeveRepo
-    with pytest.raises(sleeveRepo.StaleError):
-        fxHedging.save({'Hedged': {'fixedIncome': 90, 'equities': 1, 'hedgeFunds': 1, 'privateAssets': 1}}, base=0)
+    kept = {'ratios': {'ISG Hedged': {'fixedIncome': 100, 'equities': 60, 'hedgeFunds': 100, 'privateAssets': 0}}}
+    conn = sleeveRepo.connection()
+    try:
+        with conn:
+            conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, updatedAt) '
+                         'VALUES (?, ?, ?, ?, ?, ?)',
+                         (fxHedging.KIND, fxHedging.SCOPE, json.dumps(kept), 1, 'alice', '2026-11-12T10:00:00'))
+    finally:
+        conn.close()
+    assert fxHedging.linesFor('ISG Hedged', every)['equities'] == '60%'
+    told = fxHedging.describe()
+    assert (told['revision'], told['seeded'], told['updatedBy']) == (1, False, 'alice')
+    assert told['ratios']['Unhedged'] == {'fixedIncome': 100, 'equities': 0, 'hedgeFunds': 0, 'privateAssets': 0}
 
 
 def test_a_line_whose_group_is_not_held_leaves_the_slide(tmp_path, monkeypatch, placeholder):
@@ -1333,15 +1338,18 @@ def test_the_fx_hedging_page_and_routes(store, monkeypatch):
     got = client.get('/api/v1/scenario/repository/fx-hedging', headers=admin).json()
     assert got['seeded'] and got['policies'][:4] == ['Hedged', 'ISG Hedged', 'Equity Not Hedged', 'Unhedged']
     assert [g['label'] for g in got['groups']] == ['Fixed income', 'Equities', 'Hedge funds', 'Private assets']
+    assert got['ratios']['ISG Hedged'] == {'fixedIncome': 100, 'equities': 50, 'hedgeFunds': 100, 'privateAssets': 0}
+    # shown, not edited (D261): the table has no write, and its saves of before stay in the feed's areas
     ratios = dict(got['ratios'], Hedged={'fixedIncome': 100, 'equities': 90, 'hedgeFunds': 100, 'privateAssets': 0})
-    r = client.put('/api/v1/scenario/repository/fx-hedging', headers=admin,
-                   json={'ratios': ratios, 'base': 0, 'note': 'a trial'})
-    assert r.status_code == 200 and r.json()['fxHedging']['ratios']['Hedged']['equities'] == 90
     assert client.put('/api/v1/scenario/repository/fx-hedging', headers=admin,
-                      json={'ratios': ratios, 'base': 0}).status_code == 409
-    feed = client.get('/api/v1/scenario/repository/activity?areas=fxHedging', headers=admin).json()
-    assert feed['entries'] and 'Hedged · Equities 90% (was 100%)' in feed['entries'][0]['changes'][0]
+                      json={'ratios': ratios, 'base': 0, 'note': 'a trial'}).status_code == 405
+    assert client.get('/api/v1/scenario/repository/fx-hedging', headers=admin).json()['seeded']
+    assert client.get('/api/v1/scenario/repository/activity?areas=fxHedging', headers=admin).status_code == 200
     with open(os.path.join(HERE, '..', '..', 'generator', 'js', 'repository.js'), encoding='utf-8') as fh:
         page = fh.read()
-    for words in ("view: 'fxHedging', label: 'FX Hedging'", "'/scenario/repository/fx-hedging'", 'data-fxhsave'):
+    for words in ("view: 'fxHedging', label: 'FX Hedging'", "'/scenario/repository/fx-hedging'",
+                  '<section class="fxh-card"', 'They are shown here, not edited.'):
         assert words in page
+    # a card a policy, its figures as text: no box, no note, no Save
+    for words in ('data-fxhsave', 'data-fxh=', 'fxhNote', "api('PUT', '/scenario/repository/fx-hedging'"):
+        assert words not in page

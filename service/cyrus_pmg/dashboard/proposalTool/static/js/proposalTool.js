@@ -452,6 +452,18 @@ function resolveOverlays(categories, rules, selections, currency) {
   });
   return { categories: result, steps: steps };
 }
+/* *categories*, a portfolio's category entries, in the allocation table's
+   order (the schema's categories) whatever order they arrive in; one it does
+   not name keeps its place after those it does. Mirrors rules.inCategoryOrder
+   (D260). */
+function inCategoryOrder(categories) {
+  var order = opt('categories', []);
+  return (categories || []).map(function (c, i) {
+    var r = order.indexOf(c && c.name);
+    return { c: c, r: r < 0 ? order.length : r, i: i };
+  }).sort(function (a, b) { return (a.r - b.r) || (a.i - b.i); })
+    .map(function (x) { return x.c; });
+}
 /* rules._pct: '{:g}'.format(round(value, 4)) */
 function overlayPct(value) { return String(+(+value).toFixed(4)); }
 /* the rule in words, as rules.overlayWords() writes it */
@@ -5785,6 +5797,7 @@ return {
   riskLabel: riskLabel,
   /* the overlay rules (D155): the engine, and the list in force */
   resolveOverlays: resolveOverlays,
+  inCategoryOrder: inCategoryOrder,
   overlayTakes: overlayTakes,
   overlayShortfall: overlayShortfall,
   overlayWords: overlayWords,
@@ -6627,7 +6640,9 @@ function baseCategories() {
   if (App.cpActive()) return App.cpLines ? App.cpLines() : [];
   var base = App.base();
   if (!base || base.status !== 'ready') return [];
-  return App.resolveOverlays(base.data.categories, App.overlayList(),
+  /* in the allocation table's order whatever the portfolio's, the overlays
+     then placed by their rules (D260) */
+  return App.resolveOverlays(App.inCategoryOrder(base.data.categories), App.overlayList(),
                              overlaySelections(), App.basis().currency).categories;
 }
 
@@ -23892,11 +23907,11 @@ document.addEventListener('keydown', function (e) {
   if (repo.open && repo.view === 'types' && e.key === 'Enter' && e.target.id === 'typNew') { e.preventDefault(); typAdd(); }
 });
 
-/* ---- FX Hedging (D244) ----------------------------------------------------
+/* ---- FX Hedging (D244, D261) ---------------------------------------------
    What the deck's Defining the Mandate slide says is hedged of each asset
-   group, for each hedging policy: a percentage a cell, saved whole as a new
-   revision. */
-var fxh = { data: null, loaded: false, error: null, draft: null, note: '', saving: false, flash: '' };
+   group, a card for each hedging policy. The desk's figures: shown here,
+   not edited. */
+var fxh = { data: null, loaded: false, error: null };
 
 async function loadFxHedging() {
   fxh.error = null; render();
@@ -23908,102 +23923,34 @@ async function loadFxHedging() {
   } catch (err) { fxh.error = err.message; }
   render();
 }
-/* a cell as typed: its number from 0 to 100, or null */
-function fxhNumber(text) {
-  var t = String(text).replace(/%/g, '').trim();
-  if (!/^\d+(\.\d+)?$/.test(t)) return null;
-  var n = parseFloat(t);
-  return n >= 0 && n <= 100 ? n : null;
-}
-function fxhCell(policy, key) {
-  if (fxh.draft && fxh.draft[policy] && fxh.draft[policy][key] !== undefined) return fxh.draft[policy][key];
-  return String(fxh.data.ratios[policy][key]);
-}
-function fxhBad() {
-  var bad = [];
-  fxh.data.policies.forEach(function (p) {
-    fxh.data.groups.forEach(function (g) { if (fxhNumber(fxhCell(p, g.key)) === null) bad.push(p + ' · ' + g.label); });
-  });
-  return bad;
-}
-function fxhDirty() {
-  return fxh.data.policies.some(function (p) {
-    return fxh.data.groups.some(function (g) { return fxhNumber(fxhCell(p, g.key)) !== fxh.data.ratios[p][g.key]; });
-  });
-}
+/* a figure as the slide prints it: 100%, 50%, 12.5% */
+function fxhPct(value) { return String(+(+value).toFixed(2)) + '%'; }
 function fxHedgingViewHtml() {
   if (!fxh.data) {
     return '<div class="aco-b"><p class="repo-loading">' + (fxh.error ? esc(fxh.error) : 'Loading the FX hedging table…') + '</p></div>';
   }
   var d = fxh.data;
-  var who = d.seeded ? 'The desk’s starting table: nobody has changed it here yet.'
-    : 'Last saved by ' + esc(d.updatedBy || '—') + ' on ' + esc(shortDate(d.updatedAt)) + ' · version ' + d.revision + '.';
-  var bad = fxh.draft ? fxhBad() : [];
+  /* a table saved while this page could edit it is still the one in force */
+  var who = d.seeded ? 'The desk’s figures. They are shown here, not edited.'
+    : 'As saved by ' + esc(d.updatedBy || '—') + ' on ' + esc(shortDate(d.updatedAt)) + '. They are shown here, not edited.';
   return '<div class="aco-b"><div class="aco-head"><h3>FX hedging</h3>'
     + '<p>What a proposal’s deck says is hedged of each asset group’s currency exposure, on its Defining the Mandate slide, '
     + 'by the proposal’s hedging policy. A group the proposal holds nothing of is left off its slide.</p>'
-    + '<p class="aco-who">' + who + (fxh.flash ? ' <b>' + esc(fxh.flash) + '</b>' : '') + '</p></div>'
-    + '<div class="typ-wrap fxh-wrap"><table class="typ-t"><thead><tr><th scope="col">Hedging policy</th>'
-    + d.groups.map(function (g) { return '<th scope="col" class="c">' + esc(g.label) + '</th>'; }).join('') + '</tr></thead><tbody>'
-    + d.policies.map(function (p) {
-        return '<tr><th scope="row"><b>' + esc(p) + '</b></th>' + d.groups.map(function (g) {
-          var v = fxhCell(p, g.key), wrong = fxhNumber(v) === null;
-          return '<td class="c"><span class="fund-w"><input class="fxh-in" data-fxh="' + esc(p) + '|' + g.key + '" inputmode="decimal" autocomplete="off"'
-            + ' value="' + esc(v) + '"' + (wrong ? ' aria-invalid="true"' : '') + ' aria-label="' + esc(p + ', ' + g.label + ', percent hedged') + '"><span>%</span></span></td>';
-        }).join('') + '</tr>';
-      }).join('') + '</tbody></table></div>'
-    + (bad.length ? '<ul class="typ-problems"><li>A percentage from 0 to 100: ' + esc(bad.join('; ')) + '.</li></ul>' : '') + '</div>';
+    + '<p class="aco-who">' + who + '</p></div>'
+    + '<div class="fxh-cards">' + d.policies.map(function (p) {
+        var row = d.ratios[p] || {};
+        return '<section class="fxh-card" aria-label="' + esc(p + ', percent hedged') + '"><h4>' + esc(p) + '</h4><dl>'
+          + d.groups.map(function (g) {
+              return '<div><dt>' + esc(g.label) + '</dt><dd>' + fxhPct(row[g.key]) + '</dd></div>';
+            }).join('') + '</dl>'
+          + '<p class="fxh-slide">Slide: ' + d.groups.map(function (g) { return fxhPct(row[g.key]); }).join(' · ') + '</p></section>';
+      }).join('') + '</div></div>';
 }
 function fxHedgingFooterHtml() {
-  var ok = !!fxh.data && !!fxh.draft && !fxh.saving && !fxhBad().length && fxhDirty();
   return '<div class="repo-f">'
-    + '<label class="fund-note" for="fxhNote">Note</label>'
-    + '<input id="fxhNote" class="fund-note-in" type="text" autocomplete="off" value="' + esc(fxh.note) + '"'
-    + ' placeholder="Why the table is changing (optional)">'
-    + '<span class="spacer"></span>'
-    + (fxh.error && fxh.data ? '<span class="md-err" role="alert">' + esc(fxh.error) + '</span>' : '')
-    + (fxh.draft ? '<button type="button" class="btn" data-fxhdiscard>Discard</button>' : '')
-    + '<button type="button" class="btn btn-primary" id="fxhSave" data-fxhsave' + (ok ? '' : ' disabled') + '>'
-    + (fxh.saving ? 'Saving…' : 'Save table') + '</button></div>';
+    + (fxh.data ? '<span class="repo-src">' + fxh.data.policies.length + ' hedging policies</span>' : '')
+    + '<span class="spacer"></span></div>';
 }
-async function fxhSave() {
-  var ratios = {};
-  fxh.data.policies.forEach(function (p) {
-    ratios[p] = {};
-    fxh.data.groups.forEach(function (g) { ratios[p][g.key] = fxhNumber(fxhCell(p, g.key)); });
-  });
-  fxh.saving = true; fxh.error = null; render();
-  try {
-    var r = await api('PUT', '/scenario/repository/fx-hedging', { ratios: ratios, base: fxh.data.revision, note: fxh.note });
-    if (!r) return;
-    if (!r.ok) { fxh.error = r.body.error || ('Could not save (' + r.status + ')'); return; }
-    fxh.data = r.body.fxHedging; fxh.draft = null; fxh.note = '';
-    fxh.flash = 'Saved · version ' + fxh.data.revision + '.';
-  } catch (err) { fxh.error = err.message; }
-  finally { fxh.saving = false; render(); }
-}
-function fxhClick(ds) {
-  if (ds.fxhdiscard !== undefined) { fxh.draft = null; fxh.note = ''; fxh.error = null; render(); return true; }
-  if (ds.fxhsave !== undefined) { fxhSave(); return true; }
-  return false;
-}
-document.addEventListener('input', function (e) {
-  if (!repo.open || repo.view !== 'fxHedging') return;
-  var el = e.target;
-  if (el.id === 'fxhNote') { fxh.note = el.value; return; }
-  if (el.dataset && el.dataset.fxh !== undefined) {
-    var at = el.dataset.fxh.lastIndexOf('|'), policy = el.dataset.fxh.slice(0, at), key = el.dataset.fxh.slice(at + 1);
-    fxh.draft = fxh.draft || {}; fxh.draft[policy] = fxh.draft[policy] || {};
-    fxh.draft[policy][key] = el.value; fxh.flash = '';
-    if (fxhNumber(el.value) === null) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
-    /* the footer follows without redrawing the boxes, so the caret stays */
-    var save = document.getElementById('fxhSave');
-    if (save) save.disabled = !(!fxh.saving && !fxhBad().length && fxhDirty());
-  }
-});
-document.addEventListener('change', function (e) {
-  if (repo.open && repo.view === 'fxHedging' && e.target.dataset && e.target.dataset.fxh !== undefined) render();
-});
 
 function fundClick(ds) {
   if (ds.fundadd !== undefined) {
@@ -25874,7 +25821,7 @@ document.addEventListener('click', function (e) {
     + '[data-repokeptrestore],[data-repokeptdrop],'
     + '[data-catcols],[data-catshowall],[data-catdensity],[data-catclearall],[data-catsort],[data-catcsv],'
     + '[data-catpin],[data-catunpin],[data-catclearpins],[data-catcompare],[data-catdetailclose],[data-catpinall],[data-catbulk],[data-catbulkgo],[data-catbulkno],'
-    + '[data-fxhdiscard],[data-fxhsave],[data-acomove],[data-acocat],[data-acodiscard],[data-acosave],[data-typmove],[data-typrm],[data-typback],[data-typadd],[data-typdiscard],[data-typsave],'
+    + '[data-acomove],[data-acocat],[data-acodiscard],[data-acosave],[data-typmove],[data-typrm],[data-typback],[data-typadd],[data-typdiscard],[data-typsave],'
     + '[data-catrow],[data-catopen],[data-catorphans],[data-catgroup],[data-catfold],[data-catfoldall],[data-catlst],'
     + '[data-repocopy],[data-reporemove],[data-repoedition],[data-reporuleadd],[data-reporulerm],'
     + '[data-repohistory],[data-reporev],[data-reporevert],'
@@ -25919,7 +25866,6 @@ document.addEventListener('click', function (e) {
   if (fundClick(ds)) return;
   if (acoClick(ds)) return;
   if (typClick(ds)) return;
-  if (fxhClick(ds)) return;
   if (ntcClick(ds)) return;
   /* the PM Minimums tab (D200) */
   if (pmmClick(ds)) return;

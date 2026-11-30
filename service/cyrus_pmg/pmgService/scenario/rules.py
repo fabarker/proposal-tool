@@ -669,6 +669,18 @@ def categoriesInUniverseOrder() -> list:
     return seen
 
 
+def inCategoryOrder(categories) -> list:
+    """*categories*, a portfolio's category entries, in the universe's order
+    whatever order they arrive in (D260): the implementation table, its rail
+    and the files follow the payload, so a bake that lists its categories
+    otherwise - largest first, say - would otherwise reorder them all. One
+    the universe does not hold keeps its place after those it does."""
+    rank = {name: i for i, name in enumerate(categoriesInUniverseOrder())}
+    entries = list(categories or [])
+    return [c for _, c in sorted(enumerate(entries),
+                                 key=lambda e: (rank.get((e[1] or {}).get('name'), len(rank)), e[0]))]
+
+
 def allocationsFor(mandateSize, variant=None) -> list:
     """Allocations a variant offers (spec 2.5, 10.5; D49): outside its own
     list an allocation is absent. A missing variant applies no filter,

@@ -405,3 +405,61 @@ process.stdout.write(JSON.stringify(out));
     assert got['keptInGbp'] == 'UK Tax-Efficient'
     assert got['after'] == {'variant': None, 'sleeves': {}, 'entity': ''}
     assert got['log'] == ['UK Tax-Efficient is offered in GBP only: choose an implementation type for USD.']
+
+
+# ----------------------------------------------------- category order (D260) ---
+
+def test_a_portfolio_comes_in_the_universe_order_whatever_the_bakes(tmp_path):
+    """Poros's bake is its own: one that lists a portfolio's categories largest
+    first must still reach the implementation table, its rail and the files in
+    the allocation table's order."""
+    from cyrus_pmg.pmgService.scenario import bake
+    from cyrus_pmg.pmgService.scenario.bakedAdapter import BakedScenarioPort
+    directory = str(tmp_path / 'baked')
+    bake.bakeSlice(FixturesScenarioPort(), 'USD', 'Hedged', directory, verbose=False)
+    path = bake.slicePath(directory, 'USD', 'Hedged')
+    held = json.load(open(path))
+    for payload in held.values():
+        payload['categories'].sort(key=lambda c: -c['weightPct'])
+    json.dump(held, open(path, 'w'))
+
+    universe = rules.categoriesInUniverseOrder()
+    assert universe[:6] == ['Investment Grade Fixed Income', 'Other Fixed Income', 'Public Equity',
+                            'Hedge Funds', 'Private Equity', 'Other Private Assets']
+    port = BakedScenarioPort(storeDirectory=directory)
+    basis = BasisInput(currency='USD', hedging='Hedged')
+    shuffled = 0
+    for keyStr in rules.availability(basis, None):
+        names = [c['name'] for c in held[keyStr]['categories']]
+        got = [c['name'] for c in port.resolve_portfolio(basis, PortfolioKey.fromStr(keyStr))['categories']]
+        assert got == [n for n in universe if n in names]
+        shuffled += names != got
+    assert shuffled, 'the largest-first bake differs from the universe order somewhere'
+
+    # one the universe does not hold keeps its place, after those it does
+    mixed = [{'name': 'Public Equity'}, {'name': 'Something New'}, {'name': 'Investment Grade Fixed Income'}]
+    assert [c['name'] for c in rules.inCategoryOrder(mixed)] == \
+        ['Investment Grade Fixed Income', 'Public Equity', 'Something New']
+
+
+def test_the_page_orders_the_implementation_lines_as_the_server_does():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node not available')
+    source = _page('core.js')
+    fn = source[source.index('function inCategoryOrder('):]
+    fn = fn[:fn.index('\n}\n') + 3]
+    universe = rules.categoriesInUniverseOrder()
+    entries = [{'name': n} for n in ['Public Equity', 'Hedge Funds', 'Something New',
+                                     'Investment Grade Fixed Income', 'Other Private Assets',
+                                     'Other Fixed Income', 'Private Equity']]
+    probe = ("function opt(p, f) { return p === 'categories' ? " + json.dumps(universe) + " : f; }\n" + fn
+             + "console.log(JSON.stringify(inCategoryOrder(" + json.dumps(entries) + ")"
+             ".map(function (c) { return c.name; })));")
+    got = json.loads(subprocess.run([node, '-e', probe], capture_output=True, text=True, check=True).stdout)
+    assert got == [c['name'] for c in rules.inCategoryOrder(entries)] == [
+        'Investment Grade Fixed Income', 'Other Fixed Income', 'Public Equity', 'Hedge Funds',
+        'Private Equity', 'Other Private Assets', 'Something New']
+    # the table and the rail both come from baseCategories, sorted before the overlays go in
+    assert 'App.resolveOverlays(App.inCategoryOrder(base.data.categories), App.overlayList(),' \
+        in _page('implementation.js')
