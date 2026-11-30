@@ -62,11 +62,13 @@ var window = {
   setTimeout: (fn) => fn()
 };
 var URLSearchParams = globalThis.URLSearchParams;
-const nodes = { lpresume: { hidden: true, innerHTML: '' } };
+const nodes = { lpresume: { hidden: true, innerHTML: '' },
+                startbtn: { focus: () => log.push('focus start') } };
 var document = { getElementById: id => nodes[id] || null };
 function esc(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
 function whenText(iso) { return 'at ' + iso; }
 function showAlert(kind, msg) { log.push('alert ' + kind + ': ' + msg); }
+function announce(kind, msg) { log.push('announce: ' + msg); }
 var settle = Promise.resolve();
 function writesSettled() { log.push('settling'); return settle; }
 var answers = {};
@@ -115,7 +117,11 @@ def test_the_start_page_offers_the_scenario_back_while_it_is_kept():
     assert 'GET /scenario/sc_abc' in got['log']
     assert got['resume']['hidden'] is False
     assert got['resume']['innerHTML'].startswith(
-        'Return to <a id="lpresumelink" href="?scenario=sc_abc">GBP Moderate Core · P. Whitfield</a>, left at ')
+        '<span>Return to <a id="lpresumelink" href="?scenario=sc_abc">GBP Moderate Core · P. Whitfield</a>, left at ')
+    # and its way out (D257)
+    assert got['resume']['innerHTML'].endswith(
+        '<button type="button" class="lp-resume-x" id="lpresumeclear" '
+        'aria-label="Remove this from the start page" title="Remove">\u00d7</button>')
     # gone from the service: nothing offered, and nothing kept to offer
     gone = _run(r'''
   rememberScenario();
@@ -137,3 +143,19 @@ def test_back_and_forward_load_the_page_only_when_the_scenario_changes():
   listeners.popstate();
 ''')
     assert got['log'] == ['reload', 'reload']
+
+
+def test_the_cross_takes_the_line_away_and_forgets_the_scenario_only():
+    # the scenario stays on the service: nothing is asked of it (D257)
+    got = _run(r'''
+  rememberScenario();
+  state.phase = 'landing';
+  await offerResume();
+  log.length = 0;
+  forgetResume();
+''')
+    assert got['resume'] == {'hidden': True, 'innerHTML': ''}
+    assert 'pt.lastScenario' not in got['stored']
+    assert got['log'] == ['announce: Removed from the start page.', 'focus start']
+    css = _read('proposalTool', 'static', 'css', 'proposalTool.css')
+    assert '.lp-resume[hidden]{display:none}' in css

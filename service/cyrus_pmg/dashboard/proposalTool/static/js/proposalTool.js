@@ -1852,10 +1852,23 @@ async function offerResume() {
     return;
   }
   if (state.phase !== 'landing') return;
-  host.innerHTML = 'Return to <a id="lpresumelink" href="?scenario=' + encodeURIComponent(last.id) + '">'
+  host.innerHTML = '<span>Return to <a id="lpresumelink" href="?scenario=' + encodeURIComponent(last.id) + '">'
     + esc(last.label || 'your last scenario') + '</a>'
-    + (last.at ? ', left ' + esc(whenText(last.at)) : '') + '.';
+    + (last.at ? ', left ' + esc(whenText(last.at)) : '') + '.</span>'
+    /* its way out: the line goes and the browser forgets the scenario; the
+       scenario itself stays on the service, untouched (D257) */
+    + '<button type="button" class="lp-resume-x" id="lpresumeclear" aria-label="Remove this from the start page"'
+    + ' title="Remove">\u00d7</button>';
   host.hidden = false;
+}
+
+function forgetResume() {
+  try { window.localStorage.removeItem(LAST_SCENARIO_KEY); } catch (e) {}
+  var host = document.getElementById('lpresume');
+  if (host) { host.hidden = true; host.innerHTML = ''; }
+  announce('polite', 'Removed from the start page.');
+  var start = document.getElementById('startbtn');
+  if (start) start.focus();
 }
 
 window.addEventListener('popstate', function () {
@@ -5232,6 +5245,7 @@ document.addEventListener('click', function (e) {
     if (back) back.focus();
     return;
   }
+  if (e.target.id === 'lpresumeclear') { forgetResume(); return; }
   var home = e.target.closest && e.target.closest('#railhome');
   if (home) {
     if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
