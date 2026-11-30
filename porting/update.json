@@ -1,11 +1,13 @@
 {
-  "from": "6605778",
-  "to": "b05f883",
+  "from": "b05f883",
+  "to": "4ebe8be",
   "write": [
-    "package/accountRequests.py",
+    "package/implementationTypes.py",
+    "package/rules.py",
+    "page/static/css/proposalTool.css",
     "page/static/js/proposalTool.js"
   ],
   "delete": [],
-  "routerBlock": false,
-  "bytes": 47918
+  "routerBlock": true,
+  "bytes": 89069
 }
