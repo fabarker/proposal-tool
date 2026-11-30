@@ -4425,6 +4425,12 @@ function accountProposalMarkup(busy) {
               ['Risk Profile', info.riskProfile],
               ['Currency Hedging Policy', info.hedgingPolicy],
               ['Tactical Tilt Implementation', info.tacticalTilt ? 'True' : 'False'],
+              /* the implementation's other two tick boxes (D258); a request
+                 recorded before they were stated reads without them */
+              ['SVP Implementation', info.volPremium == null ? '' : info.volPremium ? 'True' : 'False'],
+              ['Exclude Real Assets', info.excludeRealAssets == null
+                ? (info.allocationType === 'Custom' ? 'Not applicable' : '')
+                : info.excludeRealAssets ? 'True' : 'False'],
               ['Equity Allocation Implementation', info.equityImplementation, true]
             ], 'ac-fixed', 'Allocation info, inferred from the proposal')
         : '');

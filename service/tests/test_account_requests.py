@@ -98,7 +98,9 @@ def test_the_form_fills_from_the_uid():
     # what the proposal implements, worked out by the server and fixed on the card (D202)
     equity = [s['sleeve'] for s in p['sleeves'] if s['category'] == 'Public Equity']
     assert len(equity) == 1 and equity[0]
+    # the tilt, the premium and the real assets: the implementation's three tick boxes (D258)
     assert p['allocationInfo'] == {'allocationType': 'Full', 'tacticalTilt': True,
+                                   'volPremium': True, 'excludeRealAssets': False,
                                    'equityImplementation': equity[0], 'hedgingPolicy': 'Hedged',
                                    'riskProfile': 'Moderate'}
     # the restrictions on offer ride the lookup, so a change the desk confirmed shows (D203)
@@ -403,16 +405,29 @@ def test_the_allocation_info_of_a_custom_portfolio_and_of_the_edge_cases():
     custom = {'customPortfolio': {'profile': 'ModAgg'}, 'hedging': 'Unhedged',
               'implemented': [{'category': 'Public Equity', 'weightPct': 60.0},
                               {'category': 'Asset Allocation Strategies', 'weightPct': 4.0}]}
-    assert info(custom) == {'allocationType': 'Custom', 'tacticalTilt': True,
+    # no real assets to exclude: a custom portfolio has no such tick box (D258)
+    assert info(custom) == {'allocationType': 'Custom', 'tacticalTilt': True, 'volPremium': False,
+                            'excludeRealAssets': None,
                             'equityImplementation': 'Custom portfolio', 'hedgingPolicy': 'Unhedged',
                             'riskProfile': 'Moderate-Aggressive'}
+    # the premium a product in its own line, as the tilt is
+    custom['implemented'] = custom['implemented'] + [{'category': 'Hybrid Fixed Income', 'weightPct': 2.0}]
+    assert info(custom)['volPremium'] is True
     custom['implemented'] = custom['implemented'][:1]
-    assert info(custom)['tacticalTilt'] is False
+    assert info(custom)['tacticalTilt'] is False and info(custom)['volPremium'] is False
     strategic = {'baseKey': 'GBP|Conservative|ex-HFs|1', 'hedging': 'ISG Hedged', 'tacticalTilt': 0,
+                 'volPremium': 1, 'variant': 'PMG Standard', 'implemented': [],
                  'sleeves': [{'category': 'Public Equity', 'sleeve': 'Custom', 'custom': {'products': []}}]}
-    assert info(strategic) == {'allocationType': 'ex-HFs · ex Real Assets', 'tacticalTilt': False,
+    # the exclusion its own line now, not words on the allocation (D258); the
+    # premium's switch on, but nothing of it held: not implemented
+    assert info(strategic) == {'allocationType': 'ex-HFs', 'tacticalTilt': False, 'volPremium': False,
+                               'excludeRealAssets': True,
                                'equityImplementation': 'Custom sleeve', 'hedgingPolicy': 'ISG Hedged',
                                'riskProfile': 'Conservative'}
+    strategic['implemented'] = [{'category': 'Hybrid Fixed Income', 'weightPct': 1.5}]
+    assert info(strategic)['volPremium'] is True
+    strategic['volPremium'] = 0
+    assert info(strategic)['volPremium'] is False
     strategic['sleeves'] = [{'category': 'Investment Grade Fixed Income', 'sleeve': 'Agg'}]
     assert info(strategic)['equityImplementation'] == 'None'
 
@@ -586,7 +601,7 @@ const P = { proposalId: 'pr_bafdb99b80ba', primaryPwa: 'J. Mercer', mandateSize:
   sleeves: [{category:'Equity',sleeve:'Core',revision:3},{category:'Fixed Income',sleeve:'Agg'},
             {category:'Real Assets',sleeve:'Infra'},{category:'Cash',sleeve:'MMF'}],
   tacticalTilt: true, volPremium: true,
-  allocationInfo: { allocationType: 'Full · ex Real Assets', tacticalTilt: false,
+  allocationInfo: { allocationType: 'Full', tacticalTilt: false, volPremium: true, excludeRealAssets: true,
     equityImplementation: 'Global Equity Core', hedgingPolicy: 'Hedged', riskProfile: 'Moderate' } };
 const out = {};
 function snap(name) {
@@ -677,10 +692,13 @@ process.stdout.write(JSON.stringify(out));
     assert not f['sleeves'] and not f['switches']
     assert [t[4:] for t in f['terms']] == ['Primary PWA', 'Base currency', 'Mandate size',
                                           'Top account size', 'Implementation', 'Fees']
-    assert f['info'] == ['<dt>Allocation Type</dt><dd>Full · ex Real Assets',
+    # the implementation's three tick boxes, each True or False (D258)
+    assert f['info'] == ['<dt>Allocation Type</dt><dd>Full',
                          '<dt>Risk Profile</dt><dd>Moderate',
                          '<dt>Currency Hedging Policy</dt><dd>Hedged',
                          '<dt>Tactical Tilt Implementation</dt><dd>False',
+                         '<dt>SVP Implementation</dt><dd>True',
+                         '<dt>Exclude Real Assets</dt><dd>True',
                          '<dt>Equity Allocation Implementation</dt><dd>Global Equity Core']
     assert f['entity'], 'the offering entity is asked for'
     assert f['note'] == 'Timeline for the mandate &lt;to be&gt; fully invested.', \

@@ -211,30 +211,56 @@ def newRequestId() -> str:
 
 # ---------------------------------------------------------------- summary ---
 
+def _holds(entry, categories) -> bool:
+    """Whether the delivered model holds weight in any of *categories*."""
+    return any(rules.sleeveCategory(g.get('category')) in categories
+               and float(g.get('weightPct') or 0) > 0 for g in entry.get('implemented') or [])
+
+
+def _premiumLines(variant) -> set:
+    """The lines the volatility premium goes into under *variant*: its
+    rule's (D155), else the seeded one."""
+    try:
+        lines = {r['into'] for r in rules.overlayRulesFor(variant)
+                 if r.get('toggle') == 'volPremium' and r.get('into')}
+    except Exception:
+        lines = set()
+    return lines or {rules.VOL_PREMIUM_CATEGORY}
+
+
 def allocationInfo(entry: dict) -> dict:
     """What the proposal implements, as the request states it (D202): the
-    allocation, whether the tactical tilt is implemented, the equity sleeve,
-    the hedging policy and the risk profile. Worked out from the register's
-    record alone, so a proposal delivered before the request asked for it
-    reads the same. A custom portfolio (D171) has no switch - the tilt is a
-    product there - so it implements the tilt when it holds a product in the
-    tilt's category; its equity is built by hand."""
+    allocation, whether the tactical tilt and the Strategic Volatility
+    Premium are implemented, whether the real assets are excluded (D258),
+    the equity sleeve, the hedging policy and the risk profile. Worked out
+    from the register's record alone, so a proposal delivered before the
+    request asked for it reads the same. The premium is implemented where its
+    switch was on and the model holds it - a currency or a type it does not
+    apply to (D155, D191) holds none. A custom portfolio (D171) has no
+    switches - the tilt and the premium are products there - so it implements
+    each when it holds a product in its line; it has no real assets to
+    exclude (None), and its equity is built by hand."""
     custom = entry.get('customPortfolio')
     if custom:
         risk, allocation = custom.get('profile'), 'Custom'
-        tilt = any(rules.sleeveCategory(g.get('category')) == rules.TACTICAL_TILT_CATEGORY
-                   and float(g.get('weightPct') or 0) > 0 for g in entry.get('implemented') or [])
+        tilt = _holds(entry, {rules.TACTICAL_TILT_CATEGORY})
+        premium = _holds(entry, {rules.VOL_PREMIUM_CATEGORY})
+        excluded = None
         equity = 'Custom portfolio'
     else:
         key = PortfolioKey.fromStr(entry['baseKey'])
         risk = key.riskLevel
-        allocation = key.allocationType + (' · ex Real Assets' if key.excludeRealAssets else '')
+        # the exclusion is a line of its own now, as the tick box is (D258)
+        allocation = key.allocationType
+        excluded = bool(key.excludeRealAssets)
         tilt = bool(entry['tacticalTilt'])
+        premium = bool(entry.get('volPremium')) and _holds(entry, _premiumLines(entry.get('variant')))
         held = [s for s in entry.get('sleeves') or []
                 if rules.sleeveCategory(s['category']) == EQUITY_CATEGORY]
         equity = ('None' if not held else 'Custom sleeve' if held[0].get('custom')
                   else held[0]['sleeve'] or 'None')
-    return {'allocationType': allocation, 'tacticalTilt': tilt, 'equityImplementation': equity,
+    return {'allocationType': allocation, 'tacticalTilt': tilt, 'volPremium': premium,
+            'excludeRealAssets': excluded, 'equityImplementation': equity,
             'hedgingPolicy': entry['hedging'],
             'riskProfile': rules.RISK_LEVEL_LABELS.get(risk, risk or '')}
 
