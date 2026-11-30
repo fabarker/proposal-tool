@@ -1,11 +1,13 @@
 {
-  "from": "ca0c915",
-  "to": "05c006b",
+  "from": "05c006b",
+  "to": "2a24bb2",
   "write": [
+    "package/accountRequests.py",
     "package/houseTemplate.py",
-    "package/pptWriter.py"
+    "page/static/css/proposalTool.css",
+    "page/static/js/proposalTool.js"
   ],
   "delete": [],
-  "routerBlock": false,
-  "bytes": 50713
+  "routerBlock": true,
+  "bytes": 83786
 }
