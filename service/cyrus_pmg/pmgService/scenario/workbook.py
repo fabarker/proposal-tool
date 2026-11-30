@@ -97,16 +97,16 @@ _CHART_SHEET = 'chartData'
 # from the model rather than from a column (D134).
 IMPL_COLUMNS = [
     'Categories & Asset Classes', 'Products', 'Notional', 'Allocation (%)', 'ISIN',
-    'Style', 'Vehicle', 'Income', 'Share Class', 'Issue Currency', 'Hedging', 'UK Reporting',
+    'Style', 'Vehicle', 'Income', 'Issue Currency',
     'Source', 'Liquidity', 'Product Cost', 'Mgmt fee', 'Wtd fee (bp)',
 ]
 # The share class and the listing a line holds (D208, D218): its ISIN, and
 # beside the income (Accumulating or Distributing, the column called Share
-# Class before the levels) the class letter, the currency it is dealt in,
-# its hedging and whether the class has UK reporting status. The sheet's
-# alone: the deck keeps the income where its share class was, and nothing
-# else of them.
-LISTING_COLUMNS = ('ISIN', 'Share Class', 'Issue Currency', 'Hedging', 'UK Reporting')
+# Class before the levels) the currency it is dealt in. The class letter,
+# the hedging and UK reporting status left the sheet on request (D242), as
+# they had left the screen (D237). The sheet's alone: the deck keeps the
+# income where its share class was, and nothing else of them.
+LISTING_COLUMNS = ('ISIN', 'Issue Currency')
 # The two the sheet loses when the proposal excludes fees (D52). A proposal
 # that does not show fees must not ship a sheet with empty columns and a
 # header saying which schedule priced them: the columns go, and so do the fee
@@ -120,8 +120,8 @@ COST_COLUMN = 'Wtd cost (bp)'
 # (D78) while staying on the screen, in the catalogue and in the register.
 _WIDTHS = {
     'Categories & Asset Classes': 34, 'Products': 32, 'Allocation (%)': 12,
-    'ISIN': 15, 'Style': 9, 'Vehicle': 12, 'Income': 12, 'Share Class': 11, 'Issue Currency': 10,
-    'Hedging': 11, 'UK Reporting': 10, 'Source': 10, 'Liquidity': 11,
+    'ISIN': 15, 'Style': 9, 'Vehicle': 12, 'Income': 12, 'Issue Currency': 10,
+    'Source': 10, 'Liquidity': 11,
     'Product Cost': 12, 'Mgmt fee': 10,
     'Wtd fee (bp)': 12, 'Notional': 14, COST_COLUMN: 13,
 }

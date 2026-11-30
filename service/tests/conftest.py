@@ -8,8 +8,19 @@ else does and leave it behind for the next session to discard.
 """
 
 import os
+import tempfile
 
 import pytest
+
+# Before any test module is even imported: a module that reads the
+# repository as it loads - the implementation types an admin keeps (D241)
+# are read from the file - must read a scratch one, never the developer's
+# store, whatever types they have added there. The session's own files
+# below take over once it starts.
+_COLLECTING = tempfile.mkdtemp(prefix='pt-collect-')
+os.environ['SCENARIO_SLEEVES_DB'] = os.path.join(_COLLECTING, 'sleeves.db')
+os.environ['SCENARIO_REGISTER_DB'] = os.path.join(_COLLECTING, 'proposals.db')
+os.environ['SCENARIO_STORE_DIR'] = os.path.join(_COLLECTING, 'store')
 
 
 @pytest.fixture(scope='session', autouse=True)

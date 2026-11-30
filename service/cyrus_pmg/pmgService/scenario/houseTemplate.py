@@ -70,12 +70,19 @@ SLIDES = ('cover', 'comparing-allocations', 'risk-return', 'implemented-model',
 #: the tables the tool can draw into an area on one of the template's slides
 AREAS = ('comparing-allocations', 'risk-return', 'fee-ladder')
 #: what a slide's presence may turn on
-CONDITIONS = ('fees', 'casp', 'strategic', 'private markets')
+CONDITIONS = ('fees', 'casp', 'product pricing', 'strategic', 'private markets')
 TEMPLATE_ONLY = 'template only'
 #: the figures a field may ask for
 FIELDS = ('weightedCost', 'advisoryFee', 'productCost', 'totalCost', 'initialCost',
           'mandateSize', 'date', 'primaryPwa', 'minimumFee', 'custodyFee',
-          'equityTradeBps', 'fxHighEdge', 'fxLowEdge', 'fxHighBps', 'fxMidBps', 'fxLowBps')
+          'equityTradeBps', 'fxHighEdge', 'fxLowEdge', 'fxHighBps', 'fxMidBps', 'fxLowBps',
+          # Defining the Mandate (D244): the base currency, the risk profile
+          # in words, the benchmark, and each asset group's FX hedging
+          'baseCurrency', 'riskProfile', 'benchmark',
+          'fxFixedIncome', 'fxEquities', 'fxHedgeFunds', 'fxPrivateAssets')
+#: a field's figure for a proposal that has no such line - an asset group
+#: it holds nothing of: the paragraph the field stands in is taken out
+DROP = object()
 
 _PREFIX = 'tool:'
 _FIELD = re.compile(r'\{\{\s*([^{}\s]+)\s*\}\}')
@@ -503,6 +510,15 @@ def _fillParagraph(paragraph, values: dict, number: int) -> None:
             raise TemplateError('Slide {}: the field {{{{{}}}}} is not one the tool fills.'
                                 .format(number, name))
         value = values.get(name)
+        if value is DROP:
+            # the line is not this proposal's: the whole paragraph goes
+            element = paragraph._p
+            if element.getparent() is not None and len(element.getparent().findall(qn('a:p'))) > 1:
+                element.getparent().remove(element)
+            else:
+                for r in runs:
+                    r.text = ''
+            return
         if value is None:
             raise TemplateError('Slide {}: {{{{{}}}}} has no figure for this proposal{}.'.format(
                 number, name, _MISSING.get(name, '')))
@@ -538,6 +554,7 @@ _MISSING = {
     'advisoryFee': ': it is not priced',
     'productCost': ': it is not priced',
     'totalCost': ': it is not priced',
+    'benchmark': ': the MAP Benchmarks table has none for this portfolio',
 }
 
 

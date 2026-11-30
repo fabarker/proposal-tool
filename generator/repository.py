@@ -931,6 +931,9 @@ body.rail-collapsed .rail-admin-btn{width:30px;height:30px}
 .typ-t td.typ-mv .aco-mv+.aco-mv{margin-left:4px}
 .typ-t input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
 .typ-t .btn{padding:4px 10px;font-size:11px;min-height:0}
+.fxh-wrap{max-width:760px}
+.fxh-in{width:64px;text-align:right;font:inherit;font-family:var(--f-num);padding:3px 6px;border:1px solid var(--line-strong);border-radius:3px}
+.fxh-in[aria-invalid="true"]{border-color:#B42318;background:#FDE8E8}
 .typ-warn{display:block;font-size:10.5px;color:#B45309}
 .typ-add{display:flex;align-items:center;gap:8px;margin-top:12px}
 .typ-add label{font-family:var(--f-num);font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}

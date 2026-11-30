@@ -398,8 +398,9 @@ function effectiveFee() {
    The screen's list is not the sheet's and is not meant to be: the sheet
    spells three headers out (D74) and drops Ticker and Minimum Investment
    (D78). Each states its own. */
-/* no Share class or UK rep. on the screen (D237): the sheet keeps both */
-var IMPL_TEXT_COLUMNS = ['ISIN', 'Style', 'Vehicle', 'Income',
+/* no Share class or UK rep. on the screen (D237); the hedging of the class
+   a line holds beside its income (D243) */
+var IMPL_TEXT_COLUMNS = ['ISIN', 'Style', 'Vehicle', 'Income', 'Hedging',
                          'Source', 'Liquidity', 'Exp ccy'];
 
 /* Every column of the screen's table, in order - the thing both spans below
@@ -3793,6 +3794,8 @@ function renderView() {
         + '<td class="txt">' + pillFor(item.style) + '</td>'
         + '<td class="txt">' + pillFor(item.vehicle) + '</td>'
         + '<td class="txt">' + textOrDash(item.income) + '</td>'
+        /* the proportion of the held class hedged, and ISG's tick (D224, D243) */
+        + '<td class="txt">' + textOrDash(item.hedging) + '</td>'
         + '<td class="txt">' + pillFor(item.source) + '</td>'
         + '<td class="txt">' + App.esc(item.liquidity) + '</td>'
         + '<td class="txt tick">' + App.esc(item.exposureCurrency) + '</td>'

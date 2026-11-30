@@ -26,12 +26,13 @@ from pptx.util import Inches, Pt
 from cyrus_pmg.pmgService.scenario import assetEstimates, houseTemplate, pptWriter, rules
 from cyrus_pmg.pmgService.scenario.houseTemplate import TemplateError
 from cyrus_pmg.pmgService.scenario.pptWriter import writeDeck
-from cyrus_pmg.pmgService.scenario.types import BasisInput, MandateInput
+from cyrus_pmg.pmgService.scenario.types import BasisInput, MandateInput, ValidationError
 from cyrus_pmg.pmgService.scenario.workbook import buildImplementationRows, stampedProposalId
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GOLDEN = os.path.join(HERE, 'golden')
 PLACEHOLDER = os.path.join(HERE, '..', '..', 'deckTemplate', 'ProposalDeck_Template.pptx')
+SLIDES_FILE = os.path.join(HERE, '..', '..', 'deckTemplate', 'ProposalDeck_Slides.pptx')
 UID = 'pr_0123456789ab'
 BASIS = BasisInput(currency='USD', hedging='Hedged')
 MANDATE = MandateInput(topAccountSize=10_000_000.0, mandateSize=25_000_000.0,
@@ -51,8 +52,9 @@ def _golden():
     return results, implementation
 
 
-def _deck(includeFees=True, cover=True, charges=CHARGES, schedule=None):
-    results, implementation = _golden()
+def _deck(includeFees=True, cover=True, charges=CHARGES, schedule=None, results=None):
+    golden, implementation = _golden()
+    results = golden if results is None else results
     return writeDeck(BASIS, MANDATE, results, implementation['sleeves'],
                      rules.AUTO_SLEEVE_CATEGORIES, implementation['variant'],
                      implementation['tacticalTilt'], schedule or implementation['feeSchedule'],
@@ -141,6 +143,30 @@ def _dropMarker(prs, mark):
 
 
 @pytest.fixture
+def store(tmp_path, monkeypatch):
+    """A repository of its own, for a test that saves to it."""
+    monkeypatch.setenv('SCENARIO_SLEEVES_DB', str(tmp_path / 'sleeves.db'))
+    monkeypatch.setenv('SCENARIO_REGISTER_DB', str(tmp_path / 'proposals.db'))
+    monkeypatch.setenv('SCENARIO_STORE_DIR', str(tmp_path / 'store'))
+    from cyrus_pmg.pmgService.scenario import products
+    products.reload()
+    yield tmp_path
+    products.reload()
+
+
+BENCHMARK = '40% JPM GBI UK 1-10 year / 60% MSCI All Country World Index (50% GBP hedged)'
+
+
+@pytest.fixture(autouse=True)
+def _benchmarked(monkeypatch):
+    """The MAP Benchmarks table has a benchmark for the golden portfolio:
+    Defining the Mandate asks for it (D244), and a scratch table has none."""
+    from cyrus_pmg.pmgService.scenario import portfolioBenchmarks
+    monkeypatch.setattr(portfolioBenchmarks, 'entryForPortfolio',
+                        lambda keyStr, hedging, table=None: {'benchmark': BENCHMARK})
+
+
+@pytest.fixture
 def placeholder(monkeypatch):
     monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, PLACEHOLDER)
     monkeypatch.delenv(houseTemplate.LAYOUT_SETTING, raising=False)
@@ -158,8 +184,9 @@ def test_the_check_reads_the_placeholder_clean():
     assert found['size'] == (720.0, 540.0)                     # 10 x 7.5 in: 4:3
     assert [s['marker'] for s in found['slides'][1:] if s['marker']] == list(houseTemplate.SLIDES)
     own = [s for s in found['slides'] if not s['marker'] and not s['templateOnly']]
+    # Defining the Mandate; Fees Summary for product pricing; the CASP three (D244)
     assert [(s['conditions'], s['areas']) for s in own] == [
-        (['fees'], []), (['fees'], []), (['casp'], ['fee-ladder'])]
+        ([], []), (['product pricing'], []), (['casp'], []), (['casp'], ['fee-ladder']), (['casp'], [])]
     assert found['slides'][0]['templateOnly']
     assert found['unmarked'] == []
     assert found['theme']['faces'] == {'headings': 'GS Sans', 'body': 'GS Sans'}
@@ -176,11 +203,13 @@ def test_the_deck_is_built_in_the_template_in_the_marks_order(placeholder):
     prs = Presentation(io.BytesIO(data))
     template = Presentation(PLACEHOLDER)
     assert (prs.slide_width, prs.slide_height) == (template.slide_width, template.slide_height)
+    # priced by CASP: the CASP set, and no Fees Summary (D244)
+    # two portfolios: allocation and risk share one slide (D245)
     assert _titles(prs) == [
-        'Investment Proposal', 'Strategic Asset Allocation', 'Strategic Asset Allocation',
-        'Implemented Model', 'Composition of the Implemented Model', 'Fees Summary',
+        'Investment Proposal', 'Defining the Mandate', 'Strategic Asset Allocation & Risk',
+        'Implemented Model', 'Composition of the Implemented Model',
         'Portfolio Fee Structure', 'Fee Summary', 'Advisory Fee Schedule',
-        'Long-Term Capital Market Assumptions']
+        'Portfolio Fee Structure: Notes', 'Long-Term Capital Market Assumptions']
     for slide in prs.slides:
         # every slide from the template's layout; no marker, no style slide
         assert slide.slide_layout.name == 'Content'
@@ -212,9 +241,9 @@ def test_every_slide_has_its_page_number_and_no_uid(placeholder):
 
 def test_a_slide_has_a_short_subtitle_and_its_long_line_opens_the_footnotes(placeholder):
     prs = Presentation(io.BytesIO(_deck()))
-    allocation = prs.slides[1]
+    allocation = prs.slides[2]
     byIdx = {ph.placeholder_format.idx: ph for ph in allocation.placeholders}
-    assert byIdx[10].text_frame.text == 'Comparing Allocations'
+    assert byIdx[10].text_frame.text == 'Allocation and Risk'
     assert byIdx[12].text_frame.paragraphs[0].text.startswith('USD · Hedged — ')
 
 
@@ -281,7 +310,7 @@ def test_the_templates_own_slides_stay_and_the_tool_goes_where_marked(tmp_path, 
     monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, _template(tmp_path, edit))
     prs = Presentation(io.BytesIO(_deck()))
     titles = _titles(prs)
-    assert titles[:3] == ['Investment Proposal', 'About us', 'Strategic Asset Allocation']
+    assert titles[:3] == ['Investment Proposal', 'About us', 'Defining the Mandate']
     assert titles[-1] == 'Closing thoughts'
     about = prs.slides[1]
     assert [s.name for s in about.shapes if s.name == 'Words']
@@ -308,11 +337,11 @@ def test_a_slide_whose_condition_fails_is_taken_out(tmp_path, monkeypatch):
 
 def test_the_marks_order_is_the_decks_order(tmp_path, monkeypatch):
     # the assumptions' marker moved up to sit before the allocation's
-    path = _template(tmp_path, lambda prs: _moveSlide(prs, 10, 2))
+    path = _template(tmp_path, lambda prs: _moveSlide(prs, 12, 2))
     monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, path)
     titles = _titles(Presentation(io.BytesIO(_deck())))
     assert titles[1] == 'Long-Term Capital Market Assumptions'
-    assert titles[2] == 'Strategic Asset Allocation'
+    assert titles[2:4] == ['Defining the Mandate', 'Strategic Asset Allocation & Risk']
 
 
 def test_a_tool_slide_with_no_marker_goes_at_the_end(tmp_path, monkeypatch):
@@ -377,12 +406,13 @@ def test_a_field_with_no_figure_refuses_the_export(placeholder):
     short = dict(CHARGES)
     short.pop('equityTradeBps')
     with pytest.raises(TemplateError) as raised:
-        _deck(charges=short)
-    assert 'Slide 7' in raised.value.message and '{{equityTradeBps}}' in raised.value.message
+        _deck(charges=short, schedule='RDR')         # Fees Summary is product pricing's (D244)
+    assert 'Slide 8' in raised.value.message and '{{equityTradeBps}}' in raised.value.message
+    _deck(charges=short)                              # CASP: no slide quotes it, nothing is asked
     assert 'the PWA has not entered the equity transaction charge' in raised.value.message
     # the custody fee stands at its default, the trade sizes are fixed
-    _deck(charges={k: v for k, v in CHARGES.items()
-                   if k not in ('custodyFee', 'fxHighEdge', 'fxLowEdge')})
+    _deck(schedule='RDR', charges={k: v for k, v in CHARGES.items()
+                                   if k not in ('custodyFee', 'fxHighEdge', 'fxLowEdge')})
     # unpriced, Fees Summary is not delivered and nothing is asked for
     _deck(includeFees=False, charges={})
 
@@ -396,7 +426,7 @@ def test_a_mark_the_tool_does_not_know_is_refused_with_its_slide(tmp_path, monke
                        _template(tmp_path, lambda prs: _ownSlide(prs, 'Odd', notes)))
     with pytest.raises(TemplateError) as raised:
         _deck()
-    assert 'Slide 12' in raised.value.message and words in raised.value.message
+    assert 'Slide 14' in raised.value.message and words in raised.value.message
 
 
 def test_an_unknown_field_or_area_is_refused(tmp_path):
@@ -535,10 +565,10 @@ def _labels(doc):
             if 1 in doc.rows[r].cells]
 
 
-@pytest.mark.parametrize('lineup', ['golden', 'four'])
-def test_each_strategic_slide_is_one_slide_of_its_own(lineup):
+@pytest.mark.parametrize('count', [3, 4])
+def test_three_portfolios_or_more_have_a_strategic_slide_each(count):
     golden, _ = _golden()
-    results = golden if lineup == 'golden' else _four(golden)
+    results = _four(golden)[:count]
     slides = _templatePlan(results)
     strategic = [s for s in slides if s.get('mark') in ('comparing-allocations', 'risk-return')]
     assert [(s['heading'], s['short']) for s in strategic] == [
@@ -548,6 +578,83 @@ def test_each_strategic_slide_is_one_slide_of_its_own(lineup):
         plan, = slide['tables']
         assert plan.font >= pptWriter.MIN_PT
         assert sum(plan.heights) <= plan.box[3] + 1e-6
+
+
+@pytest.mark.parametrize('count', [1, 2])
+def test_one_or_two_portfolios_share_the_combined_slide_in_a_template_too(count):
+    # the rule the deck has without a template (D124), in the template's box:
+    # its whole height, no row padding, the width half and half (D245)
+    golden, _ = _golden()
+    template = houseTemplate.Template(PLACEHOLDER)
+    slides = _templatePlan(golden[:count])
+    strategic = [s for s in slides if s.get('mark') in ('comparing-allocations', 'risk-return')]
+    assert [(s['heading'], s['short'], s['mark']) for s in strategic] == [
+        ('Strategic Asset Allocation & Risk', 'Allocation and Risk', 'comparing-allocations')]
+    allocation, risk = strategic[0]['tables']
+    left, top, width, height = template.box
+    assert allocation.box[1] >= top and allocation.box[3] <= height
+    assert allocation.box[0] < risk.box[0]
+    assert risk.box[0] + risk.box[2] <= left + width + 1e-6
+    for plan in (allocation, risk):
+        assert plan.font >= pptWriter.MIN_PT
+        assert sum(plan.heights) <= plan.box[3] + 1e-6
+    # the two reference tables, styled as on their own slides (D246): the
+    # allocation less its one-year VaR, the risk table from its stress
+    # periods down, and their three header rows level, one size, one pitch
+    assert (allocation.doc.name, risk.doc.name) == ('comparing', 'return_risk')
+    assert _labels(_view(allocation))[-1] == 'Sharpe Ratio'
+    riskLabels = _labels(_view(risk))
+    assert riskLabels[3] == 'Predicted Performance over Stress Periods'
+    assert 'Over 3 Years' in riskLabels and 'Volatility' not in riskLabels
+    assert allocation.box[1] == risk.box[1] and allocation.font == risk.font
+    assert allocation.heights[:3] == risk.heights[:3]
+
+
+def _view(plan):
+    return pptWriter._view(plan.doc, plan.rows)
+
+
+def test_the_combined_slide_takes_the_templates_colours_too(placeholder):
+    prs = Presentation(io.BytesIO(_deck()))
+    assert _titles(prs)[2] == 'Strategic Asset Allocation & Risk'
+    allocation, risk = [shape for shape in prs.slides[2].shapes if shape.has_table]
+    from cyrus_pmg.pmgService.scenario import sheetDoc
+    assert '<a:srgbClr' not in etree.tostring(allocation._element).decode()
+    inks = {e.get('val') for e in risk._element.iter(qn('a:srgbClr'))}
+    assert inks <= {sheetDoc.STRESS_NEG, sheetDoc.STRESS_POS}
+    assert allocation.top == risk.top
+
+
+def test_a_template_area_for_either_table_keeps_them_apart():
+    golden, implementation = _golden()
+    template = houseTemplate.Template(PLACEHOLDER)
+    slides = pptWriter.planDeck(
+        BASIS, MANDATE, golden, _model(), assetEstimates.forSlice('USD', 'Hedged'),
+        True, implementation['variant'], implementation['feeSchedule'],
+        implementation['feeLevel'], UID, box=template.box, restyle=True,
+        areas={'comparing-allocations': template.box})
+    strategic = [(s['kind'], s['mark']) for s in slides
+                 if s.get('mark') in ('comparing-allocations', 'risk-return')]
+    assert strategic == [('area', 'comparing-allocations'), ('table', 'risk-return')]
+
+
+def test_the_delivered_deck_opens_without_a_repair(placeholder):
+    # a shape tree after its extension list is a file PowerPoint repairs, and
+    # the repair takes the layout: every placeholder loses its place (D245)
+    order = ('bg', 'spTree', 'custDataLst', 'controls', 'extLst')
+    for data in (open(PLACEHOLDER, 'rb').read(), open(SLIDES_FILE, 'rb').read(), _deck()):
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for name in archive.namelist():
+                if not name.endswith('.xml') or not name.startswith('ppt/') or '_rels' in name:
+                    continue
+                root = etree.fromstring(archive.read(name))
+                for csld in root.iter(qn('p:cSld')):
+                    kids = [etree.QName(k).localname for k in csld if isinstance(k.tag, str)]
+                    assert kids == sorted(kids, key=order.index), name
+            rels = archive.read('ppt/_rels/presentation.xml.rels').decode()
+            presentation = archive.read('ppt/presentation.xml').decode()
+            if 'relationships/notesMaster"' in rels:
+                assert '<p:notesMasterIdLst>' in presentation
 
 
 def test_the_allocation_is_the_scenarios_own_groups_and_lines():
@@ -619,8 +726,9 @@ def test_the_risk_slide_has_the_groups_metrics_every_period_and_three_horizons()
 
 
 def test_the_strategic_tables_take_the_templates_colours(placeholder):
-    prs = Presentation(io.BytesIO(_deck()))
-    allocation = next(shape for shape in prs.slides[1].shapes if shape.has_table)
+    golden, _ = _golden()
+    prs = Presentation(io.BytesIO(_deck(results=_four(golden))))
+    allocation = next(shape for shape in prs.slides[2].shapes if shape.has_table)
     xml = etree.tostring(allocation._element).decode()
     assert '<a:srgbClr' not in xml                        # every colour the theme's
     assert 'schemeClr val="accent1"><a:lumMod val="20000"/><a:lumOff val="80000"/>' in xml
@@ -639,8 +747,7 @@ def _rows(table):
 
 def test_the_implemented_model_has_no_fee_columns_in_a_template(placeholder):
     prs = Presentation(io.BytesIO(_deck()))
-    model = next(s for s in prs.slides if _titles([s])[0] == 'Implemented Model') \
-        if False else prs.slides[3]
+    model = prs.slides[_titles(prs).index('Implemented Model')]
     table = next(shape for shape in model.shapes if shape.has_table).table
     heads = [cell.text_frame.text for cell in table.rows[0].cells]
     assert 'Product Cost' not in heads and 'Mgmt fee' not in heads
@@ -669,8 +776,8 @@ def test_portfolio_fee_structure_closes_on_100_and_carries_the_fees(placeholder)
     prs = Presentation(io.BytesIO(_deck()))
     titles = _titles(prs)
     assert 'Implemented Portfolio: Initial Allocation' not in titles
-    # at its marker, between the template's own Fees Summary and Fee Summary
-    assert titles.index('Portfolio Fee Structure') == titles.index('Fees Summary') + 1
+    # at its marker, before the template's own CASP slides (D244)
+    assert 'Fees Summary' not in titles
     assert titles.index('Fee Summary') == titles.index('Portfolio Fee Structure') + 1
 
 
@@ -744,7 +851,13 @@ def test_the_fee_slides_follow_the_proposals_pricing(placeholder):
                     implementation['volPremium'], assets=assetEstimates.forSlice('USD', 'Hedged'),
                     proposalId=UID, otherCharges=CHARGES)
     titles = _titles(Presentation(io.BytesIO(rdr)))
-    assert 'Fee Summary' in titles and 'Advisory Fee Schedule' not in titles
+    # priced product by product: Fees Summary, and none of the CASP set (D244)
+    assert titles.index('Portfolio Fee Structure') == titles.index('Fees Summary') + 1
+    assert not {'Fee Summary', 'Advisory Fee Schedule', 'Portfolio Fee Structure: Notes'} & set(titles)
+    casp = _titles(Presentation(io.BytesIO(_deck())))
+    assert 'Fees Summary' not in casp
+    assert casp[casp.index('Portfolio Fee Structure') + 1:][:3] == [
+        'Fee Summary', 'Advisory Fee Schedule', 'Portfolio Fee Structure: Notes']
 
 
 def test_an_area_too_small_for_its_table_is_refused(tmp_path, monkeypatch):
@@ -763,7 +876,7 @@ def test_an_area_too_small_for_its_table_is_refused(tmp_path, monkeypatch):
 # ---- the other charges (step 4 of the plan) ---------------------------------------------
 
 def test_the_fees_summary_quotes_the_charges_the_pwa_entered(placeholder):
-    prs = Presentation(io.BytesIO(_deck()))
+    prs = Presentation(io.BytesIO(_deck(schedule='RDR')))
     titles = _titles(prs)
     summary = prs.slides[titles.index('Fees Summary')]
     text = '\n'.join(f.text for f in houseTemplate._textFrames(summary.shapes))
@@ -771,7 +884,8 @@ def test_the_fees_summary_quotes_the_charges_the_pwa_entered(placeholder):
     assert '▪ Trades between $1M - $5M (or currency equivalent): 10 bps' in text
     assert '▪ Trades under $1M (or currency equivalent): 20 bps' in text
     assert 'we charge 35 bps' in text and 'annual custody fee of $5,000.' in text
-    assert pptWriter.fieldValues(_model(), MANDATE, UID)['weightedCost'] in text
+    import re
+    assert re.search(r'advisory fees\) is \d+\.\d\d%\.', text), 'the weighted cost, as RDR prices it'
 
 
 def test_the_charges_are_checked_on_the_way_in():
@@ -832,7 +946,7 @@ def test_the_charges_go_from_the_scenario_to_the_deck_and_the_register(monkeypat
         chosen.setdefault(under, listSleeves(under, sleeves.VARIANTS[0],
                                              PortfolioKey.fromDict(key))[0]['name'])
     assert client.put('/api/v1/scenario/' + sid, headers=pwa, json={
-        'sleeves': chosen, 'includeFees': True, 'feeSchedule': 'CASP'}).status_code == 200
+        'sleeves': chosen, 'includeFees': True, 'feeSchedule': 'RDR'}).status_code == 200
 
     bad = client.put('/api/v1/scenario/' + sid, headers=pwa,
                      json={'otherCharges': {'custodyFee': -5}})
@@ -874,3 +988,113 @@ def test_the_charges_go_from_the_scenario_to_the_deck_and_the_register(monkeypat
 def test_the_check_takes_a_template_without_a_cover_marker_to_have_its_own(tmp_path):
     _template(tmp_path, lambda prs: _dropMarker(prs, 'cover'))
     assert houseTemplate.report(str(tmp_path / 'template.pptx'))['unmarked'] == []
+
+
+# ---- Defining the Mandate and the pricing sets (D244) -----------------------------
+
+def _mandateSlide(data):
+    prs = Presentation(io.BytesIO(data))
+    slide = prs.slides[_titles(prs).index('Defining the Mandate')]
+    return {shape.name: [p.text for p in shape.text_frame.paragraphs if p.text.strip()]
+            for shape in slide.shapes if shape.has_text_frame}, slide
+
+
+def test_defining_the_mandate_is_filled_from_the_proposal(placeholder):
+    boxes, slide = _mandateSlide(_deck())
+    subtitle = next(ph for ph in slide.placeholders if ph.placeholder_format.idx == 10)
+    assert subtitle.text_frame.text.endswith('we show a portfolio with a Moderate Full risk profile')
+    assert boxes['Base Currency'][-1] == 'The base currency for the mandate will be USD'
+    assert boxes['Time Horizon'][-1].endswith('a minimum of 7 years')
+    # Hedged: everything but the private assets
+    assert boxes['FX Hedging'][-4:] == ['Fixed income : 100%', 'Equities : 100%', 'Hedge funds : 100%',
+                                        'Private assets : 0%']
+    assert boxes['Benchmarks'][-1] == BENCHMARK
+    text = ' '.join(t for lines in boxes.values() for t in lines)
+    assert '{{' not in text
+    # a figure prints as the text around it: white in the navy box, no colour of its own
+    box = next(s for s in slide.shapes if s.name == 'FX Hedging')
+    colours = {r.font.color.theme_color for p in box.text_frame.paragraphs for r in p.runs if r.text.strip()}
+    assert len(colours) == 1
+
+
+def test_the_fx_hedging_follows_the_policy_and_drops_what_is_not_held(store):
+    from cyrus_pmg.pmgService.scenario import fxHedging
+    every = ['Investment Grade Fixed Income', 'Public Equity', 'Hedge Funds', 'Private Equity & Other Private Assets']
+    assert fxHedging.linesFor('ISG Hedged', every) == {
+        'fixedIncome': '100%', 'equities': '50%', 'hedgeFunds': '100%', 'privateAssets': '0%'}
+    assert fxHedging.linesFor('Equity Not Hedged', every)['equities'] == '0%'
+    # unhedged keeps fixed income hedged: only the equities and the hedge funds move
+    assert fxHedging.linesFor('Unhedged', every) == {
+        'fixedIncome': '100%', 'equities': '0%', 'hedgeFunds': '0%', 'privateAssets': '0%'}
+    # an ex-Alts book holds no hedge funds or private assets: no line for them
+    assert fxHedging.linesFor('Hedged', ['Other Fixed Income', 'Public Equity']) == {
+        'fixedIncome': '100%', 'equities': '100%', 'hedgeFunds': None, 'privateAssets': None}
+    model = {'groups': [{'category': 'Other Fixed Income', 'weightPct': 40.0},
+                        {'category': 'Public Equity', 'weightPct': 60.0},
+                        {'category': 'Hedge Funds', 'weightPct': 0.0}]}
+    results, _ = _golden()
+    values = pptWriter.fieldValues(model, MANDATE, UID, priced=False,
+                                   basis=BasisInput(currency='GBP', hedging='Unhedged'), results=results)
+    assert (values['baseCurrency'], values['fxFixedIncome'], values['fxEquities']) == ('GBP', '100%', '0%')
+    assert values['fxHedgeFunds'] is houseTemplate.DROP and values['fxPrivateAssets'] is houseTemplate.DROP
+    # a custom portfolio is a Bespoke Allocation at its profile
+    custom = dict(model, customPortfolio={'profileLabel': 'Moderate'}, benchmark='A custom benchmark')
+    values = pptWriter.fieldValues(custom, MANDATE, UID, priced=False, basis=BASIS, results=results)
+    assert values['riskProfile'] == 'Moderate Bespoke Allocation' and values['benchmark'] == 'A custom benchmark'
+    # the table is the desk's to change, a revision a save
+    saved = fxHedging.save({'ISG Hedged': {'fixedIncome': 100, 'equities': 60, 'hedgeFunds': 100, 'privateAssets': 0}},
+                           base=0, user='alice')
+    assert saved['revision'] == 1 and saved['ratios']['ISG Hedged']['equities'] == 60
+    assert fxHedging.linesFor('ISG Hedged', every)['equities'] == '60%'
+    assert saved['ratios']['Unhedged'] == {'fixedIncome': 100, 'equities': 0, 'hedgeFunds': 0, 'privateAssets': 0}
+    with pytest.raises(ValidationError, match='0 to 100'):
+        fxHedging.save({'Hedged': {'fixedIncome': 120, 'equities': 1, 'hedgeFunds': 1, 'privateAssets': 1}}, base=1)
+    with pytest.raises(ValidationError, match='already in force'):
+        fxHedging.save({'ISG Hedged': saved['ratios']['ISG Hedged']}, base=1)
+    from cyrus_pmg.pmgService.scenario import sleeveRepo
+    with pytest.raises(sleeveRepo.StaleError):
+        fxHedging.save({'Hedged': {'fixedIncome': 90, 'equities': 1, 'hedgeFunds': 1, 'privateAssets': 1}}, base=0)
+
+
+def test_a_line_whose_group_is_not_held_leaves_the_slide(tmp_path, monkeypatch, placeholder):
+    monkeypatch.setattr(pptWriter, '_mandateWords', lambda model, basis, results: {
+        'baseCurrency': 'GBP', 'riskProfile': 'Moderate ex-Alts', 'benchmark': BENCHMARK,
+        'fxFixedIncome': '100%', 'fxEquities': '50%',
+        'fxHedgeFunds': houseTemplate.DROP, 'fxPrivateAssets': houseTemplate.DROP})
+    boxes, _ = _mandateSlide(_deck())
+    assert boxes['FX Hedging'][-2:] == ['Fixed income : 100%', 'Equities : 50%']
+    assert not any('Hedge funds' in line or 'Private assets' in line for line in boxes['FX Hedging'])
+
+
+def test_the_slides_file_holds_the_five_alone():
+    path = SLIDES_FILE
+    found = houseTemplate.report(path)
+    assert [s['conditions'] for s in found['slides']] == [[], ['product pricing'], ['casp'], ['casp'], ['casp']]
+    assert _titles(Presentation(path)) == ['Defining the Mandate', 'Fees Summary', 'Fee Summary',
+                                          'Advisory Fee Schedule', 'Portfolio Fee Structure: Notes']
+    assert not any(s['marker'] or s['templateOnly'] for s in found['slides'])
+    assert [p for p in found['problems'] if 'marker' not in p] == []
+
+
+def test_the_fx_hedging_page_and_routes(store, monkeypatch):
+    from fastapi.testclient import TestClient
+    from cyrus_pmg.pmgService.isgPMGService import app
+    monkeypatch.setenv('PMG_ALLOWED_KERBEROS', 'alice,bob')
+    monkeypatch.setenv('PMG_ADMIN_KERBEROS', 'alice')
+    client, pwa, admin = TestClient(app), {'X-Kerberos': 'bob'}, {'X-Kerberos': 'alice'}
+    assert client.get('/api/v1/scenario/repository/fx-hedging', headers=pwa).status_code == 403
+    got = client.get('/api/v1/scenario/repository/fx-hedging', headers=admin).json()
+    assert got['seeded'] and got['policies'][:4] == ['Hedged', 'ISG Hedged', 'Equity Not Hedged', 'Unhedged']
+    assert [g['label'] for g in got['groups']] == ['Fixed income', 'Equities', 'Hedge funds', 'Private assets']
+    ratios = dict(got['ratios'], Hedged={'fixedIncome': 100, 'equities': 90, 'hedgeFunds': 100, 'privateAssets': 0})
+    r = client.put('/api/v1/scenario/repository/fx-hedging', headers=admin,
+                   json={'ratios': ratios, 'base': 0, 'note': 'a trial'})
+    assert r.status_code == 200 and r.json()['fxHedging']['ratios']['Hedged']['equities'] == 90
+    assert client.put('/api/v1/scenario/repository/fx-hedging', headers=admin,
+                      json={'ratios': ratios, 'base': 0}).status_code == 409
+    feed = client.get('/api/v1/scenario/repository/activity?areas=fxHedging', headers=admin).json()
+    assert feed['entries'] and 'Hedged · Equities 90% (was 100%)' in feed['entries'][0]['changes'][0]
+    with open(os.path.join(HERE, '..', '..', 'generator', 'js', 'repository.js'), encoding='utf-8') as fh:
+        page = fh.read()
+    for words in ("view: 'fxHedging', label: 'FX Hedging'", "'/scenario/repository/fx-hedging'", 'data-fxhsave'):
+        assert words in page

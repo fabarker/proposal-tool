@@ -434,10 +434,10 @@ def test_the_model_has_nothing_not_offered_and_the_sheet_shows_the_listing(store
     assert 'unavailable' not in chf
     line = _line(chf, pid)
     assert (line['issueCurrency'], line['hedging']) == ('GBP', 100.0)
-    # the workbook's sheet names them beside the share class; the deck does not
-    assert IMPL_COLUMNS.index('Issue Currency') == IMPL_COLUMNS.index('Share Class') + 1
-    assert IMPL_COLUMNS.index('Hedging') == IMPL_COLUMNS.index('Issue Currency') + 1
-    assert 'Issue Currency' in implColumns(True) and 'Hedging' in implColumns(False)
+    # the workbook's sheet names the issue currency beside the income, and no
+    # longer the class letter or the hedging (D242); the deck neither
+    assert IMPL_COLUMNS.index('Issue Currency') == IMPL_COLUMNS.index('Income') + 1
+    assert 'Issue Currency' in implColumns(True) and 'Hedging' not in implColumns(False)
     assert 'Issue Currency' not in implColumns(True, deck=True)
     assert 'Hedging' not in implColumns(False, deck=True)
 

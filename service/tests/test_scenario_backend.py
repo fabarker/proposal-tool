@@ -1123,7 +1123,7 @@ def test_a_missing_extract_does_not_break_the_import(tmp_path, monkeypatch):
                           text=True, env=environment)
     assert done.returncode == 0, done.stderr[-600:]
     routes, asked = done.stdout.split()
-    assert int(routes) == 101, 'the whole block registered without the extract'
+    assert int(routes) == 103, 'the whole block registered without the extract'
     assert asked == 'raised', 'and the data is still required when it is wanted'
 
 
@@ -1327,7 +1327,9 @@ def test_excluding_fees_takes_the_columns_off_the_sheet():
     assert implColumns(True) == IMPL_COLUMNS
     # the deck has none of the share class's or the listing's columns but
     # the income (D208, D218)
-    LISTING = ('ISIN', 'Share Class', 'Issue Currency', 'Hedging', 'UK Reporting')
+    LISTING = ('ISIN', 'Issue Currency')
+    # no class letter, hedging or UK reporting on the sheet either (D242)
+    assert not {'Share Class', 'Hedging', 'UK Reporting'} & set(IMPL_COLUMNS)
     # the workbook keeps the product cost and weights it alone; the deck
     # carries no cost column at all (D152)
     assert implColumns(False) == [c for c in IMPL_COLUMNS if c not in FEE_COLUMNS] + [COST_COLUMN]
@@ -1563,9 +1565,9 @@ def test_js_implementation_table_rows_are_all_the_same_width():
     # and its UK reporting status (D218) - and its income alone on the
     # screen (D237)
     at = priced['columns'].index('Income')
-    assert priced['columns'][at:at + 2] == ['Income', 'Source']
+    assert priced['columns'][at:at + 3] == ['Income', 'Hedging', 'Source']     # the hedging back (D243)
     assert priced['columns'].index('ISIN') == priced['columns'].index('Notional') + 1
-    assert {'Income', 'Share Class', 'UK Reporting'} <= set(IMPL_COLUMNS)
+    assert 'Income' in IMPL_COLUMNS and not {'Share Class', 'UK Reporting', 'Hedging'} & set(IMPL_COLUMNS)
 
 def test_js_price_build_up_mirror_agrees_with_python():
     """D84. The card that shows HOW a marginal blend was reached must reach
@@ -2755,7 +2757,7 @@ def test_the_fee_group_column_is_gone_but_still_prices_the_row():
 def test_the_cost_column_is_named_product_cost():
     """Item 2. Header text only - the field behind it is unchanged."""
     assert 'Product Cost' in IMPL_COLUMNS and 'Cost' not in IMPL_COLUMNS
-    assert IMPL_COLUMNS.index('Product Cost') == 14          # after the class's and the listing's (D208, D218)
+    assert IMPL_COLUMNS.index('Product Cost') == 11          # after the class's and the listing's (D208, D218), three fewer (D242)
     result = PORT.resolve_portfolio(BASIS, PortfolioKey('USD', 'Moderate', 'Full', False))
     chosen = _sleeveMap(result['categories'], sleeves.VARIANTS[0])
     model = buildImplementationRows(result, chosen, rules.AUTO_SLEEVE_CATEGORIES,
@@ -2805,7 +2807,7 @@ def test_the_share_class_rides_from_the_catalogue_to_the_sheet():
     from openpyxl import load_workbook
     from cyrus_pmg.pmgService.scenario import products
     assert IMPL_COLUMNS.index('Income') == IMPL_COLUMNS.index('Vehicle') + 1
-    assert IMPL_COLUMNS.index('Share Class') == IMPL_COLUMNS.index('Income') + 1
+    assert IMPL_COLUMNS.index('Issue Currency') == IMPL_COLUMNS.index('Income') + 1      # no Share Class (D242)
     result = PORT.resolve_portfolio(BASIS, PortfolioKey('USD', 'Moderate', 'Full', False))
     chosen = _sleeveMap(result['categories'], sleeves.VARIANTS[0])
     model = buildImplementationRows(result, chosen, rules.AUTO_SLEEVE_CATEGORIES,

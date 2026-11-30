@@ -24,7 +24,15 @@ It is 4:3 and carries:
 | Embedded fonts | GS Sans, regular and bold, whole |
 | Slide 1 | every style as a named sample (`Style · ...`), and the placeholders filled in; its speaker notes read `tool: template only`, so no deck delivers it |
 | Marker slides | one for each slide the tool builds, in the deck's order: `cover`, `comparing-allocations`, `risk-return`, `implemented-model`, `composition`, `fee-structure`, `assumptions` |
-| Its own slides | Fees Summary (`tool: when fees`; the weighted cost and the other charges as fields) before `fee-structure`; Fee Summary (`when fees`; the navy box's figures as fields) and Advisory Fee Schedule (`when casp`; the tier table's area, `tool: fee-ladder`) after it - as a house template would carry them, wording and all, with stand-in wording here. Each has its own slide-number field |
+| Its own slides | The five the tool fills in (D244), worded as the house's: Defining the Mandate (every proposal; the risk profile, base currency, FX hedging and benchmark as fields) after the cover; Fees Summary (`tool: when product pricing`; the weighted cost and the other charges as fields) before `fee-structure`; and after it the CASP set, each `tool: when casp` - Fee Summary (the navy box's figures as fields), Advisory Fee Schedule (the tier table's area, `tool: fee-ladder`) and Portfolio Fee Structure: Notes. Each has its own slide-number field |
+
+`ProposalDeck_Slides.pptx` holds those five slides alone, on the same layout:
+the file to open beside the house template on Poros and copy the slides
+across from (select them in the thumbnail pane, copy, paste into the house
+template with *Use Destination Theme*). A pasted slide keeps its fields, its
+speaker notes and its area, so the deck fills it wherever it is put. Change
+the wording, the look or the places of things freely afterwards: the tool
+reads only the marks.
 
 ## What a deck asks for
 
@@ -140,7 +148,8 @@ Add a line to the speaker notes of your own slide:
 | Line | The slide is kept |
 |---|---|
 | `tool: when fees` | for a priced proposal |
-| `tool: when casp` | when the proposal is priced by CASP: Advisory Fee Schedule, say |
+| `tool: when casp` | when the proposal is priced by CASP: Fee Summary, Advisory Fee Schedule and the notes |
+| `tool: when product pricing` | when the proposal is priced product by product, not by CASP: Fees Summary |
 | `tool: when strategic` | when the proposal keeps the strategic allocation (not a custom portfolio, nor custom sleeves that move a weight) |
 | `tool: when private markets` | when the proposal holds private markets |
 | `tool: template only` | never: for notes to yourself, as on this placeholder's style slide |
@@ -153,8 +162,8 @@ besides. Notes that do not start with `tool:` are the slide's own.
 | Mark | Kind | The tool's slide or figure |
 |---|---|---|
 | `cover` | marker | The cover: Investment Proposal, the basis, the mandate, the PWA and the date |
-| `comparing-allocations` | marker or area | Strategic Asset Allocation · Comparing Allocations, or just its table |
-| `risk-return` | marker or area | Risk and Return Analysis, or just its table |
+| `comparing-allocations` | marker or area | Strategic Asset Allocation · Comparing Allocations, or just its table. With one portfolio or two, Strategic Asset Allocation & Risk: the two tables side by side on one slide, here, styled as on their own slides |
+| `risk-return` | marker or area | Risk and Return Analysis, or just its table. With one portfolio or two this marker gives way: its table is on the combined slide |
 | `implemented-model` | marker | Implemented Model |
 | `composition` | marker | Composition of the Implemented Model |
 | `fee-structure` | marker | Portfolio Fee Structure |
@@ -166,6 +175,8 @@ besides. Notes that do not start with `tool:` are the slide's own.
 | `{{mandateSize}}` `{{date}}` `{{primaryPwa}}` | fields | The mandate, the export's date, the PWA, as the register has them |
 | `{{minimumFee}}` `{{custodyFee}}` `{{equityTradeBps}}` | fields | The minimum advisory fee, the annual custody fee, the equity and ETF transaction charge |
 | `{{fxHighEdge}}` `{{fxLowEdge}}` `{{fxHighBps}}` `{{fxMidBps}}` `{{fxLowBps}}` | fields | The foreign exchange bands: the two trade-size edges and the rate in each band |
+| `{{baseCurrency}}` `{{riskProfile}}` `{{benchmark}}` | fields | Defining the Mandate: the base currency; the risk profile in words (*Moderate-Aggressive Full*, *Moderate ex-Alts*; a custom portfolio's profile and *Bespoke Allocation*); the portfolio's benchmark from the MAP Benchmarks table (a custom portfolio's own) |
+| `{{fxFixedIncome}}` `{{fxEquities}}` `{{fxHedgeFunds}}` `{{fxPrivateAssets}}` | fields | The share of each asset group's currency exposure hedged under the proposal's hedging policy, from the repository's Proposals › FX Hedging table. Put each on a line of its own: the line of a group the proposal holds nothing of is taken out |
 
 The commissions are entered per proposal by the PWA, on the scenario (the
 plan, decision 4). The FX trade sizes are fixed at $5M and $1M, and the custody
@@ -194,9 +205,9 @@ The read-only check lists every mark it finds and on which slide, any name it
 does not know, and any tool slide with no marker yet. Run it on Poros once the
 house template is marked.
 
-This placeholder carries one mark, `tool: template only`, on its style slide.
-The marks are the plan's proposal (decision 2) and the deck code that reads
-them is not written yet: marks placed now wait for it.
+A proposal with no benchmark in the MAP Benchmarks table cannot fill
+`{{benchmark}}`, so its export stops and says so, as for any other figure it
+cannot work out.
 
 macOS Quick Look cannot preview a file whose notes were written by python-pptx;
 PowerPoint opens it as usual.

@@ -720,14 +720,14 @@ def test_a_line_holds_the_class_its_rule_chooses_and_the_sheet_names_it(store):
     rows = list(book['Implementation'].iter_rows(values_only=True))
     head = next(r for r in rows if r and 'ISIN' in r)
     row = next(r for r in rows if r and r[head.index('Products')] == line['name'])
-    got = {c: row[head.index(c)] for c in ('ISIN', 'Income', 'Share Class', 'Issue Currency', 'Hedging',
-                                           'UK Reporting')}
-    assert got == {'ISIN': 'LU0000000011', 'Income': 'Accumulating', 'Share Class': 'I',
-                   'Issue Currency': 'GBP', 'Hedging': '100%', 'UK Reporting': 'Yes'}
+    got = {c: row[head.index(c)] for c in ('ISIN', 'Income', 'Issue Currency')}
+    assert got == {'ISIN': 'LU0000000011', 'Income': 'Accumulating', 'Issue Currency': 'GBP'}
+    # no class letter, hedging or UK reporting on the sheet (D242)
+    assert not {'Share Class', 'Hedging', 'UK Reporting'} & set(head)
     # an SMA's line has no ISIN, nor a code: the code is the account opening's
     sma = next(i for g in model['groups'] for i in g['items'] if products.isSma(i))
     smaRow = next(r for r in rows if r and r[head.index('Products')] == sma['name'])
-    assert smaRow[head.index('ISIN')] is None and smaRow[head.index('Share Class')] is None
+    assert smaRow[head.index('ISIN')] is None
 
 
 def test_the_register_keeps_the_class_and_reads_a_line_from_before_as_now(store):
@@ -786,6 +786,7 @@ def test_the_screens_isin_column_shows_the_isin_alone(store):
     row = row[:row.index('</td></tr>')]
     assert "App.esc(heldIdent(item)) + '</td>'" in row
     assert 'item.income' in row and 'item.shareClass' not in row and 'item.ukReporting' not in row
+    assert row.index('item.income') < row.index('textOrDash(item.hedging)'), 'the hedging beside the income (D243)'
 
 
 # ---------------------------------------------- an SMA's mandates by name ---

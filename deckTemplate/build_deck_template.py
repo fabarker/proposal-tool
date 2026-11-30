@@ -540,15 +540,28 @@ def _navy(slide, name, left, top, width, height, lines):
     return box
 
 
-_STANDIN = ['The house template’s own wording goes here, as it is on the reference.',
-            'The deck leaves it as it is and fills in only the figures.']
+_ESTIMATED = ('Estimated fees assume the product and amount will be invested as indicated and do not account '
+              'for any decrease or increase in value. Such fees are as of the date indicated and subject to '
+              'change. Goldman Sachs reserves the right to modify its fees and calculation methodology at its '
+              'discretion.')
 
 
-def _block(slide, name, left, top, width, heading, lines):
+def _footnotes(slide, lines, top=6.25, height=0.75):
+    """The slide's own small print, under its content."""
+    box, frame = _textbox(slide, 'Footnotes', MARGIN, top, WIDTH, height)
+    for n, line in enumerate(lines):
+        p = frame.paragraphs[0] if n == 0 else frame.add_paragraph()
+        if n:
+            p.space_before = Pt(2)
+        _say(p, line, 6.5, rgb=NOTE_INK)
+    return box
+
+
+def _block(slide, name, left, top, width, heading, lines, height=2.1):
     """One of Fees Summary's blocks: a heading under a rule, and its lines,
     figures as fields."""
     _rule(slide, name + ' rule', left, top, width, MSO_THEME_COLOR.ACCENT_1, 1.0)
-    box, frame = _textbox(slide, name, left, top + 0.1, width, 2.1)
+    box, frame = _textbox(slide, name, left, top + 0.1, width, height)
     _say(frame.paragraphs[0], heading, 12, MSO_THEME_COLOR.ACCENT_3, bold=True)
     for line in lines:
         p = frame.add_paragraph()
@@ -557,65 +570,276 @@ def _block(slide, name, left, top, width, heading, lines):
     return box
 
 
+def _mandateBox(slide, name, left, width, heading, lines):
+    """One of Defining the Mandate's four navy boxes: its heading over a
+    short rule, then its lines - white, every figure a field."""
+    box = _navy(slide, name, left, 1.75, width, 2.75,
+                [(heading, 13, True, False), ('', 4, False, False)]
+                + [(line, 10.5, False, False) for line in lines])
+    _rule(slide, name + ' rule', left + 0.2, 2.2, 0.5, MSO_THEME_COLOR.BACKGROUND_1, 0.75)
+    return box
+
+
+def _definingMandate(presentation, layout):
+    """Defining the Mandate: the base currency, the time horizon, the FX
+    hedging by asset group and the benchmark, each in a navy box. The
+    figures are fields; a group the proposal holds nothing of loses its line."""
+    slide = _ownSlide(presentation, layout, 'Defining the Mandate', '',
+                      'Based on our understanding of your requirements, we show a portfolio with a '
+                      '{{riskProfile}} risk profile')
+    gap = 0.2
+    width = (WIDTH - 3 * gap) / 4
+    at = lambda n: MARGIN + n * (width + gap)
+    _mandateBox(slide, 'Base Currency', at(0), width, 'Base Currency',
+                ['The base currency for the mandate will be {{baseCurrency}}'])
+    _mandateBox(slide, 'Time Horizon', at(1), width, 'Time Horizon',
+                ['The investment horizon for the recommended portfolio is a minimum of 7 years'])
+    _mandateBox(slide, 'FX Hedging', at(2), width, 'FX Hedging',
+                ['We recommend that you hedge your currency exposure as follows¹:', '',
+                 'Fixed income : {{fxFixedIncome}}', 'Equities : {{fxEquities}}',
+                 'Hedge funds : {{fxHedgeFunds}}', 'Private assets : {{fxPrivateAssets}}'])
+    _mandateBox(slide, 'Benchmarks', at(3), width, 'Benchmarks',
+                ['Risk-equivalent reference:', '', '{{benchmark}}'])
+    _footnotes(slide, [
+        '¹ The strategic hedging ratios are currently 100% of foreign investment grade and high yield '
+        'corporate fixed income and hedge funds, while for global developed equity the figure is 50%. '
+        'Assets not included are private assets and emerging market equity. The non-base currencies we '
+        'hedge is a subset of the G10 developed currencies. The subset is USD, EUR, JPY and GBP, and '
+        'excludes the relatively minor portfolio exposures to CHF, CAD, AUD, NZD, SEK and NOK. We do not '
+        'strategically hedge emerging market currency exposure.',
+        'Goldman Sachs does not provide legal, tax or accounting advice, unless explicitly agreed between '
+        'the client and Goldman Sachs, and all clients are advised to consult with their own advisers '
+        'before investing.'], top=5.9, height=1.0)
+    return slide
+
+
 def _feesSummary(presentation, layout):
-    """Fees Summary, as the reference words it: the weighted cost and the
-    three charges the PWA enters on the scenario, each a field."""
-    slide = _ownSlide(presentation, layout, 'Fees Summary', 'tool: when fees')
+    """Fees Summary, for a proposal priced product by product: the weighted
+    cost and the three charges the PWA enters on the scenario, each a field."""
+    slide = _ownSlide(presentation, layout, 'Fees Summary', 'tool: when product pricing')
     half = (WIDTH - 0.4) / 2
     _block(slide, 'Annual Management Fees', MARGIN, 1.45, half, 'Annual Management Fees', [
-        _STANDIN[0],
-        'The weighted average cost of our proposal (taking into account both the product costs '
+        '▪ We show a high level of transparency. For example, the fees quoted on long-only mutual funds '
+        'and exchange traded funds (ETFs) are based on total expense ratios, not just the built-in '
+        'management fees.',
+        '▪ The weighted average cost of our proposal (taking into account both the product costs '
         'and advisory fees) is {{weightedCost}}.'])
     _block(slide, 'Foreign Exchange Commissions', MARGIN + half + 0.4, 1.45, half,
-           'Foreign Exchange Commissions', [
+           'Foreign Exchange Commissions¹', [
                '▪ Trades over {{fxHighEdge}} (or currency equivalent): {{fxHighBps}} bps',
                '▪ Trades between {{fxLowEdge}} - {{fxHighEdge}} (or currency equivalent): '
                '{{fxMidBps}} bps',
                '▪ Trades under {{fxLowEdge}} (or currency equivalent): {{fxLowBps}} bps'])
-    _block(slide, 'Transaction Fees', MARGIN, 3.95, half, 'Transaction Fees', [
+    _block(slide, 'Transaction Fees', MARGIN, 3.85, half, 'Transaction Fees', [
+        '▪ We charge no transaction fees on mutual funds or alternative investments.',
+        '▪ We charge no transaction fees on directly-held bonds.',
         '▪ When we buy or sell equities (including ETFs), we charge {{equityTradeBps}} bps, '
         'levied as a percentage of the total value of the transaction.'])
-    _block(slide, 'Custody Fees', MARGIN + half + 0.4, 3.95, half, 'Custody Fees', [
+    _block(slide, 'Custody Fees', MARGIN + half + 0.4, 3.85, half, 'Custody Fees', [
         '▪ We charge an annual custody fee of {{custodyFee}}.'])
+    _footnotes(slide, [
+        'Note: Estimated fees are provided at your request and should only be used as a general guide as '
+        'actual fees charged may differ. Estimated fees assume the product and amount will be invested as '
+        'indicated and do not account for any decrease or increase in value. A custody fee may also be '
+        'assessed. Such fees are as of the date indicated and subject to change. Goldman Sachs reserves '
+        'the right to modify its fees and calculation methodology at its discretion.',
+        '¹ Please note that these fees are indicative.'])
+    return slide
 
 
-def _feeSlides(presentation, layout):
-    """The template's own fee slides, as a house template would carry them:
-    its wording, with fields for the figures and an area for the tier table
-    (decision 11 of the plan)."""
-    slide = _ownSlide(presentation, layout, 'Fee Summary', 'tool: when fees')
-    _wording(slide, 'Wording · Comprehensive Advisory Fee', MARGIN, 1.45, 2.9, 4.6,
-             'Comprehensive Advisory Fee', _STANDIN)
-    _wording(slide, 'Wording · Fee Structure', 3.5, 1.45, 2.9, 4.6, 'Fee Structure', _STANDIN)
-    _navy(slide, 'Fee summary box', 6.6, 1.45, 3.0, 3.6, [
+def _column(slide, name, left, top, width, height, heading, lead, lines):
+    """A column of Fee Summary's wording, between hairlines: its heading, a
+    lead paragraph and the lines under it."""
+    box, frame = _textbox(slide, name, left, top, width, height)
+    _say(frame.paragraphs[0], heading, 12, MSO_THEME_COLOR.ACCENT_3, bold=True)
+    p = frame.add_paragraph()
+    p.space_before = Pt(10)
+    _say(p, lead, 10.5, rgb=SUBTITLE_INK)
+    for line in lines:
+        p = frame.add_paragraph()
+        p.space_before = Pt(6)
+        _say(p, line, 9, MSO_THEME_COLOR.TEXT_1)
+    return box
+
+
+def _feeSummary(presentation, layout):
+    """Fee Summary, for a proposal priced by CASP: the house's wording on
+    the advisory fee, and the navy box's three figures and the mandate."""
+    slide = _ownSlide(presentation, layout, 'Fee Summary', 'tool: when casp')
+    _column(slide, 'Comprehensive Advisory Fee', MARGIN + 0.1, 1.5, 2.75, 4.3, 'Comprehensive Advisory Fee',
+            'Our fee structure provides transparency and a clear separation between the advisory fee and '
+            'product cost.',
+            ['The advisory fee for the development and implementation of your investment plan is '
+             'independent of the asset allocation and manager implementation.',
+             'The advisory fee is based on the billable assets¹ you hold in your Goldman Sachs advisory '
+             'accounts and on the agreed tiered fee schedule.'])
+    _column(slide, 'Fee Structure', 3.45, 1.5, 2.75, 4.3, 'Fee Structure',
+            'Clients receive the full benefit of the purchasing power, scale and institutional execution '
+            'costs of Goldman Sachs PWM as:',
+            ['Any discounts GS PWM has negotiated with managers are passed on in full and are reflected in '
+             'the manager costs that you pay',
+             'We charge only the cost of execution from the broker/dealer for execution services – we do '
+             'not make any additional transaction or commission related charges.'])
+    _navy(slide, 'Fee summary box', 6.6, 1.5, 3.0, 4.1, [
         ('Estimated weighted average cost', 14, False, False),
-        ('Advisory Fee', 11, False, False), ('{{advisoryFee}}', 24, True, True),
-        ('Product Cost', 11, False, False), ('{{productCost}}', 24, True, True),
-        ('Total Cost', 11, False, False), ('{{totalCost}}', 24, True, True),
+        ('Advisory Fee', 11, False, False), ('{{advisoryFee}}', 26, True, True),
+        ('Product Cost', 11, False, False), ('{{productCost}}', 26, True, True),
+        ('Total Cost²', 11, False, False), ('{{totalCost}}', 26, True, True),
         ('Based on a {{mandateSize}} portfolio', 11, False, False)])
+    _footnotes(slide, [
+        '¹ Billable assets are generally equal to the market value of a specific product. However, for '
+        'certain private investment funds and option strategies, the billable asset value represents '
+        'committed capital (actual or discounted), invested capital, or notional market values, rather '
+        'than market values.',
+        '² This excludes execution costs and incentive fees, where applicable. Minimum advisory fee is '
+        '$50,000 per annum.', _ESTIMATED], top=6.1, height=0.9)
+    return slide
+
+
+def _feeSchedule(presentation, layout):
+    """Advisory Fee Schedule, CASP pricing only: what the fee covers, and
+    the tier table the tool draws in the marked area."""
     slide = _ownSlide(presentation, layout, 'Advisory Fee Schedule', 'tool: when casp',
                       'Our Comprehensive Advisory Fee covers all of the following services:')
-    for n, heading in enumerate(('Planning and Investment Management',
-                                 'Monitoring, Evaluation and Reporting',
-                                 'Ongoing Education and Research')):
-        _wording(slide, 'Wording · ' + heading, MARGIN + n * 3.1, 1.45, 2.9, 2.3, heading,
-                 _STANDIN)
-    _navy(slide, 'Fee schedule box', MARGIN, 4.1, 3.6, 1.0,
-          [('Comprehensive Advisory Fee Schedule', 14, False, False)])
-    area = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(4.4), Inches(4.0), Inches(5.2),
-                                  Inches(2.2))
+    lists = (
+        ('Planning and Investment Management', [
+            'Client profile / investment objective review', 'Spending and liquidity analysis',
+            'Strategic and tactical asset allocation', 'Manager search and selection',
+            'Portfolio construction and risk management', 'Custody of assets and cash management',
+            'Transition management']),
+        ('Monitoring, Evaluation and Reporting', [
+            'Customized benchmarking', 'Implementation of your investment plan',
+            'Regular portfolio review meetings', 'Monthly, quarterly and ad-hoc reporting',
+            'Web-based reporting', 'Ongoing portfolio rebalancing']),
+        ('Ongoing Education and Research', [
+            'Exclusive events and educational opportunities',
+            'Investment insights, market commentary and research',
+            'White papers on governance, investment and fiduciary issues', 'Ongoing manager evaluation',
+            'Trends and best practices for families', 'Ongoing education']))
+    for n, (heading, lines) in enumerate(lists):
+        _block(slide, heading, MARGIN + n * 3.1, 1.45, 2.9, heading, ['▪ ' + line for line in lines],
+               height=2.5)
+    _rule(slide, 'Schedule rule', MARGIN + 0.3, 4.2, WIDTH - 0.6, MSO_THEME_COLOR.TEXT_1, 0.75)
+    _navy(slide, 'Fee schedule box', MARGIN + 0.4, 4.6, 2.5, 1.0,
+          [('Comprehensive Advisory Fee Schedule', 13, False, False)])
+    area = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(4.0), Inches(4.4), Inches(4.2),
+                                  Inches(1.7))
     area.name = 'tool: fee-ladder'
     area.fill.background()
     area.line.color.theme_color = MSO_THEME_COLOR.ACCENT_1
     area.line.dash_style = 4                      # dashed: the area, not the slide's art
     area.shadow.inherit = False
     area.text_frame.text = 'tool: fee-ladder · the tier table is drawn here'
-    notes, frame = _textbox(slide, 'Footnote', MARGIN, 6.45, WIDTH, 0.4)
-    _say(frame.paragraphs[0], '¹ The house template’s footnote on the tiers goes here.', 7,
-         rgb=NOTE_INK)
+    _footnotes(slide, [
+        '¹ For non-USD base currency mandates, these USD asset tiers still apply. Minimum advisory fee is '
+        '$50,000 per annum.', _ESTIMATED], top=6.3, height=0.7)
+    return slide
 
 
-def build(path=OUT):
+def _feeNotes(presentation, layout):
+    """Portfolio Fee Structure: Notes, with the CASP slides: the house's
+    notes on what a product's cost holds, by kind of product."""
+    slide = _ownSlide(presentation, layout, 'Portfolio Fee Structure: Notes', 'tool: when casp')
+    box, frame = _textbox(slide, 'Notes', MARGIN, 1.45, WIDTH, 4.4)
+    sections = (
+        ('1 General', [
+            'The cost quoted on all funds is indicative only. We show the ongoing charges figure (OCF) for '
+            'long-only mutual funds and the total expense ratio (TER) for ETFs. The Portfolio Management Fee '
+            'comprises discretionary management fees and ongoing adviser charges.']),
+        ('2 Hedge Funds', [
+            'GMMAP: In addition to the Product Cost, there is a 10% performance fee, which is applied to net '
+            'excess returns.',
+            'Aptitude: The product cost includes the fund-of-funds fees and an estimate of the weighted '
+            'average management fees of the underlying hedge fund managers. It excludes operating expenses '
+            'and incentive fees of the underlying hedge fund managers. Please note that the average '
+            'underlying manager fees will vary over time (due to changes in the manager line-up, for '
+            'example). A full costs & charges disclosure is provided annually.',
+            'HFO/HFM: The product cost includes the fund-of-funds fees, an estimate of the weighted average '
+            'management fees of the underlying hedge fund managers and the operating expenses for the '
+            'vehicle. It excludes incentive fees of the underlying hedge fund managers.']),
+        ('3 Private Equity', [
+            'PEM: We show the average GS fee. For first four years’ commitments, 50bps product fee plus '
+            '50bps ongoing adviser charge. Thereafter the product fee will step down to 75% of prior year’s '
+            'fee. The product cost also includes an estimate of the weighted average management fees of the '
+            'underlying private equity managers (200 bps) but excludes incentive fees of the underlying '
+            'private equity managers. Please note that the actual weighted average product cost will vary '
+            'over time and is not knowable in advance. A full costs & charges disclosure is provided '
+            'annually.',
+            'APS: Goldman Sachs Alternatives Portfolio Services (GS APS): The product cost excludes '
+            'incentive fees of the underlying private equity managers and is based on a simplifying '
+            'assumption of 2% management fee for the typical private equity manager. Please note that the '
+            'actual weighted average product cost will vary over time and is not knowable in advance. The '
+            'portfolio management fee of the APS portfolio will be charged on committed capital for the '
+            'first five years and thereafter on market value. Any rebates that we are able to negotiate '
+            'with the underlying managers will be passed on and we expect these rebates to reduce the '
+            'stated portfolio management fee up to 0.18-0.25%. A full costs & charges disclosure is '
+            'provided annually.']))
+    first = True
+    for heading, paragraphs in sections:
+        p = frame.paragraphs[0] if first else frame.add_paragraph()
+        if not first:
+            p.space_before = Pt(9)
+        first = False
+        _say(p, heading, 9.5, MSO_THEME_COLOR.TEXT_1, bold=True)
+        for n, text in enumerate(paragraphs):
+            q = frame.add_paragraph()
+            if n:
+                q.space_before = Pt(6)
+            _say(q, text, 9, MSO_THEME_COLOR.TEXT_1)
+    _footnotes(slide, [
+        'Naming any of the funds, securities and/or asset managers does not constitute marketing of these '
+        'funds. The managers in this sample portfolio may be changed or eliminated at any point in time at '
+        'our sole discretion. Alternative investments such as hedge funds are subject to less regulation '
+        'than other types of pooled investment vehicles such as mutual funds and involve a substantial '
+        'degree of risk, including the risk of total loss of an investor’s capital. Fund performance can '
+        'be volatile. Estimated weighted average fee is based upon the assumption that the client will '
+        'invest in each asset class or specific product in the corresponding investment amount as '
+        'indicated. This estimated fee represents the proportionate fee allocation to each asset class or '
+        'specific product as of the date indicated.'], top=6.15, height=0.85)
+    return slide
+
+
+def _caspSlides(presentation, layout):
+    """The CASP set after Portfolio Fee Structure: Fee Summary, Advisory Fee
+    Schedule and the notes."""
+    _feeSummary(presentation, layout)
+    _feeSchedule(presentation, layout)
+    _feeNotes(presentation, layout)
+
+
+#: the house's own slides the tool fills (D244), for a file of them alone
+OWN_SLIDES = (_definingMandate, _feesSummary, _feeSummary, _feeSchedule, _feeNotes)
+SLIDES_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ProposalDeck_Slides.pptx')
+
+
+def _swapTree(csld, tree):
+    """Put *tree* in place of *csld*'s shape tree, where the old one stood:
+    the schema wants it after the background and before the extension list,
+    and PowerPoint repairs a file whose shape tree follows its extLst -
+    dropping the layout, so every placeholder loses its place."""
+    old = csld.find(qn('p:spTree'))
+    old.addprevious(tree)
+    csld.remove(old)
+
+
+def _listNotesMaster(presentation):
+    """Name the notes master in the presentation's own list, as PowerPoint
+    does: python-pptx relates the one it makes for the first notes page
+    but leaves ``notesMasterIdLst`` out."""
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+    root = presentation.part._element
+    if root.find(qn('p:notesMasterIdLst')) is not None:
+        return
+    rId = next((r.rId for r in presentation.part.rels.values() if r.reltype == RT.NOTES_MASTER), None)
+    if rId is None:
+        return
+    listed = parse_xml('<p:notesMasterIdLst {}><p:notesMasterId r:id="{}"/></p:notesMasterIdLst>'.format(
+        _NS, rId))
+    root.find(qn('p:sldMasterIdLst')).addnext(listed)
+
+
+def _start():
+    """A presentation with the layout, the master and the theme in place."""
     presentation = Presentation()
     presentation.slide_width = Emu(emu(SLIDE_W))
     presentation.slide_height = Emu(emu(SLIDE_H))
@@ -630,18 +854,17 @@ def build(path=OUT):
     element.set('preserve', '1')
     csld = element.find(qn('p:cSld'))
     csld.set('name', LAYOUT_NAME)
-    csld.remove(csld.find(qn('p:spTree')))
-    csld.append(_layoutTree())
+    _swapTree(csld, _layoutTree())
     # the master: the rule, the placeholders' places and the text styles
-    mcsld = master._element.find(qn('p:cSld'))
-    mcsld.remove(mcsld.find(qn('p:spTree')))
-    mcsld.append(_masterTree())
+    _swapTree(master._element.find(qn('p:cSld')), _masterTree())
     styles = master._element.find(qn('p:txStyles'))
     styles.addprevious(_txStyles())
     master._element.remove(styles)
     _theme(presentation)
-    _samples(presentation, keep)
-    _markers(presentation, keep, {'fee-structure': _feesSummary, 'assumptions': _feeSlides})
+    return presentation, keep
+
+
+def _finish(presentation, path, title, subject):
     _everyTheme(presentation)
     # GS Sans alone: the template sets nothing in another face
     faces = houseFonts.FACES
@@ -650,14 +873,35 @@ def build(path=OUT):
         pptWriter._embedFonts(presentation)
     finally:
         houseFonts.FACES = faces
+    _listNotesMaster(presentation)
     props = presentation.core_properties
-    props.title = 'Proposal deck template'
-    props.subject = 'The house slide style every proposal deck is built from'
+    props.title = title
+    props.subject = subject
     props.author = 'Proposal Tool'
     props.keywords = 'template'
     presentation.save(path)
     return path
 
 
+def buildSlides(path=SLIDES_OUT):
+    """The five slides the tool fills, alone in a file: to paste into a
+    house template, fields, notes and all."""
+    presentation, keep = _start()
+    for make in OWN_SLIDES:
+        make(presentation, keep)
+    return _finish(presentation, path, 'Proposal deck slides',
+                   'The slides a proposal deck fills in, to paste into the house template')
+
+
+def build(path=OUT):
+    presentation, keep = _start()
+    _samples(presentation, keep)
+    _markers(presentation, keep, {'comparing-allocations': _definingMandate,
+                                  'fee-structure': _feesSummary, 'assumptions': _caspSlides})
+    return _finish(presentation, path, 'Proposal deck template',
+                   'The house slide style every proposal deck is built from')
+
+
 if __name__ == '__main__':
     print('wrote', build())
+    print('wrote', buildSlides())

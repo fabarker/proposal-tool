@@ -49,6 +49,7 @@ from cyrus_pmg.pmgService.scenario.types import (
     ValidationError,
 )
 from cyrus_pmg.pmgService.scenario import assetClassOrder, implementationTypes
+from cyrus_pmg.pmgService.scenario import fxHedging
 
 router = APIRouter(dependencies=[Depends(requireAuth)])
 
@@ -1007,6 +1008,24 @@ def revertRepositorySleeve(sleeveId: int, payload: dict = Body(...),
 # split for every implementation type and, optionally, a type's own override.
 # Admin only, like every repository write; every change carries a note and
 # adds a revision (fundingSplit.py).
+
+@router.get('/scenario/repository/fx-hedging')
+def getFxHedging(caller=Depends(requireAdmin)):
+    """The FX hedging the deck states for each hedging policy and asset
+    group (D244), and the revision."""
+    return fxHedging.describe()
+
+
+@router.put('/scenario/repository/fx-hedging')
+def saveFxHedging(payload: dict = Body(...), caller=Depends(requireAdmin)):
+    """Put the table in force: {ratios: {policy: {fixedIncome, equities,
+    hedgeFunds, privateAssets}}, base, note}, each a percentage."""
+    try:
+        return {'fxHedging': fxHedging.save(payload.get('ratios'), payload.get('base'),
+                                            user=caller.kerberos, note=payload.get('note') or '')}
+    except ValidationError as exc:
+        return _validationError(exc)
+
 
 @router.get('/scenario/repository/implementation-types')
 def getImplementationTypes(caller=Depends(requireAdmin)):

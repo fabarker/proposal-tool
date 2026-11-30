@@ -79,6 +79,12 @@ _COMBINED_INSET = 12.0                # each side
 _COMBINED_VINSET = 8.0                # top and bottom
 _COMBINED_GUTTER = 36.0               # between the two tables
 _COMBINED_SPLIT = 0.46                # the allocation's share of the width
+#: in a template the pair takes the content box's whole height, rows with no
+#: padding as the reference's, and the width half and half: a 4:3 box is
+#: shorter and narrower than the deck's own (D245)
+_TEMPLATE_PAIR = {'vinset': 0.0, 'split': 0.5}
+#: the step the template's pair sets down by to level its headers (D246)
+_PAIR_STEP = 0.25
 #: the deck's own chrome inks - slide furniture, not report styling
 _HEAD_INK = '0F243E'
 _SUB_INK = '4B5A6A'
@@ -848,15 +854,48 @@ def shareSlide(plans) -> None:
         strategicRows([plan])
 
 
-def combinedBoxes(box=None):
+def pairRows(plans) -> bool:
+    """The combined slide in a template (D246): the two reference tables at
+    one size, each header row as tall as the taller of the two - their
+    headers are the same three rows, and stay level - their rows opened by
+    the same amount, and both moved down together by half what the taller
+    leaves. False, and the pair is not made, where the levelled headers no
+    longer fit."""
+    size = min(plan.font for plan in plans)
+    while True:
+        for plan in plans:
+            plan.font = size
+            plan.heights, _ = _measure(plan, size)
+        for i in range(3):
+            level = max(plan.heights[i] for plan in plans)
+            for plan in plans:
+                plan.heights[i] = level
+        if all(sum(plan.heights) <= plan.box[3] + 1e-6 for plan in plans):
+            break
+        # a header that wraps on one side only costs the other its line:
+        # the pair sets a step smaller, down to the floor, to have it
+        if size - _PAIR_STEP < MIN_PT - 1e-9:
+            return False
+        size -= _PAIR_STEP
+    openRows(plans, _PAD_STRATEGIC_EM)
+    room = min(plan.box[3] - sum(plan.heights) for plan in plans)
+    if room > 0:
+        for plan in plans:
+            plan.box = _dropped(plan.box, room / 2.0)
+    return True
+
+
+def combinedBoxes(box=None, vinset=None, split=None):
     """The combined slide's two boxes: allocation left, risk right."""
+    vinset = _COMBINED_VINSET if vinset is None else vinset
+    split = _COMBINED_SPLIT if split is None else split
     left, top, width, height = box or FULL_BOX
     left += _COMBINED_INSET
     width -= 2 * _COMBINED_INSET
-    top += _COMBINED_VINSET
-    height -= 2 * _COMBINED_VINSET
+    top += vinset
+    height -= 2 * vinset
     usable = width - _COMBINED_GUTTER
-    leftWidth = usable * _COMBINED_SPLIT
+    leftWidth = usable * split
     return ((left, top, leftWidth, height),
             (left + leftWidth + _COMBINED_GUTTER, top, usable - leftWidth, height))
 
@@ -890,6 +929,26 @@ def headedRisk(doc: SheetDoc):
     view = _view(doc, rows)
     view.rows[1] = top
     return view, rows
+
+
+def comparingBeside(doc: SheetDoc):
+    """Comparing Allocations for the combined slide in a template, as a view
+    Doc and its rows: the table whole but its one-year value at risk, which
+    the risk table beside it carries with the other horizons (D246)."""
+    def label(r):
+        return str((doc.rows[r].cells.get(1) or sheetDoc.Cell()).value or '').strip()
+    rows = [r for r in sorted(doc.rows) if label(r) != sheetDoc.VAR_YEAR_LABEL]
+    return _view(doc, rows), rows
+
+
+def returnRiskBeside(doc: SheetDoc):
+    """Risk and Return Analysis for the combined slide in a template, as a
+    view Doc and its rows: its three header rows - the allocation's beside
+    it, so the two line up - and everything from the stress periods down.
+    Its group weights and the three metrics are the allocation's (D246)."""
+    stress = sorted(doc.sections)[1]
+    rows = [r for r in sorted(doc.rows) if r <= 3 or r >= stress]
+    return _view(doc, rows), rows
 
 
 # ---- rendering a planned table ---------------------------------------------
@@ -1491,9 +1550,11 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
 
     *restyle*, for a deck built in a template (D174), lays the strategic
     slides out as the reference slides do - Comparing Allocations and Risk
-    and Return Analysis, always a slide each (``buildComparingDoc``,
-    ``buildReturnRiskDoc``) - and there is no combined slide; the
-    Implemented Model has no fee columns, and Portfolio Fee Structure
+    and Return Analysis, a slide each (``buildComparingDoc``,
+    ``buildReturnRiskDoc``) - where there are three portfolios or more, or
+    the pair does not fit one slide; one or two have the combined slide, as
+    without a template (D245), unless the template draws either table in an
+    area of its own. The Implemented Model has no fee columns, and Portfolio Fee Structure
     carries them, with a private-markets book's initial allocation, in place
     of the initial allocation slide (D176). A table the template draws in an
     area of its own slide - *areas*, name -> box - is planned in that box,
@@ -1558,7 +1619,35 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
                '{} Risk Profile'.format(model['customPortfolio']['profileLabel']))
 
     together = None
-    if restyle and strategic:
+    # one portfolio or two, and both tables on one slide at the floor: the
+    # combined slide - in a template too, unless the template draws either
+    # table in an area of its own slide (D245)
+    if strategic and count <= 2 and not ({'comparing-allocations', 'risk-return'} & set(areas)):
+        leftBox, rightBox = combinedBoxes(box, **(_TEMPLATE_PAIR if restyle else {}))
+        if restyle:
+            # the two reference tables, side by side and styled as on their
+            # own slides; their rows with no padding (D246)
+            leftDoc, leftRows = comparingBeside(sheetDoc.buildComparingDoc(results))
+            rightDoc, rightRows = returnRiskBeside(sheetDoc.buildReturnRiskDoc(results))
+            left = planTable(leftDoc, leftBox, _shares(_PORT_LABEL.get(count, 30.0),
+                                                       _docColumns(leftDoc)),
+                             header=(1, 2, 3), rows=leftRows, fitLabel=True, pad=_PAD_REFERENCE_EM)
+            right = planTable(rightDoc, rightBox, _shares(_RISK_LABEL.get(count, 20.0),
+                                                          _docColumns(rightDoc)),
+                              header=(1, 2, 3), rows=rightRows, fitLabel=True,
+                              pad=_PAD_REFERENCE_EM)
+        else:
+            # the pair keeps a little padding on every row, and sets smaller
+            # where its rows need the height to have it (D140)
+            left = planTable(portDoc, leftBox, portShares, fitLabel=True, pad=_PAD_PAIR_EM)
+            headed, headedRows = headedRisk(riskDoc)
+            right = planTable(headed, rightBox, riskShares, rows=headedRows, fitLabel=True,
+                              pad=_PAD_PAIR_EM)
+        if len(left) == 1 and len(right) == 1 and (not restyle or pairRows(left + right)):
+            together = left + right
+            if not restyle:
+                shareSlide(together)
+    if restyle and strategic and not together:
         names2 = '{} — {}'.format(basisLine, names)
         compDoc = sheetDoc.buildComparingDoc(results)
         compPlans = planTable(compDoc, box, _shares(_PORT_LABEL.get(count, 30.0),
@@ -1581,23 +1670,13 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
         else:
             tables(riskPlans2, 'Strategic Asset Allocation', names2,
                    [_NOTE_STRESS, _NOTE_VAR], 'risk-return', 'Risk and Return Analysis')
-    elif strategic and count <= 2:
-        leftBox, rightBox = combinedBoxes(box)
-        # the pair keeps a little padding on every row, and sets smaller
-        # where its rows need the height to have it (D140)
-        left = planTable(portDoc, leftBox, portShares, fitLabel=True, pad=_PAD_PAIR_EM)
-        headed, headedRows = headedRisk(riskDoc)
-        right = planTable(headed, rightBox, riskShares, rows=headedRows, fitLabel=True,
-                          pad=_PAD_PAIR_EM)
-        if len(left) == 1 and len(right) == 1:
-            together = left + right
-            shareSlide(together)
     if together:
         slides.append({
             'kind': 'table', 'heading': 'Strategic Asset Allocation & Risk',
             'sub': '{} — {} — allocation per asset category, risk per portfolio, '
                    'nominal and real'.format(basisLine, names),
-            'notes': [_NOTE_ALLOC, _NOTE_RISK + ' ' + _NOTE_TAIL],
+            'notes': ([_NOTE_GROUPS + ' ' + _NOTE_ESTIMATES, _NOTE_STRESS + ' ' + _NOTE_VAR]
+                      if restyle else [_NOTE_ALLOC, _NOTE_RISK + ' ' + _NOTE_TAIL]),
             'tables': together, 'mark': 'comparing-allocations', 'short': 'Allocation and Risk'})
     if strategic and not restyle and not together:
         # each on a slide of its own, rows opened a little and centred (D139)
@@ -1835,8 +1914,38 @@ def _millions(amount: float) -> str:
     return '${}m'.format('{:,.2f}'.format(amount / 1e6).rstrip('0').rstrip('.'))
 
 
+def _mandateWords(model: dict, basis, results) -> dict:
+    """The Defining the Mandate slide's figures (D244): the base currency,
+    the risk profile in words - the risk level and the allocation, Moderate
+    ex-Alts, or a custom portfolio's profile and Bespoke Allocation - the
+    portfolio's benchmark, and each asset group's FX hedging under the
+    proposal's policy, a group it holds nothing of dropped."""
+    from . import fxHedging, mandateCodes, portfolioBenchmarks, rules
+    from .types import PortfolioKey
+    values = {'baseCurrency': basis.currency}
+    custom = model.get('customPortfolio')
+    keyStr = (results[0] or {}).get('keyStr') if results else None
+    if custom:
+        values['riskProfile'] = '{} Bespoke Allocation'.format(custom['profileLabel'])
+    elif keyStr:
+        key = PortfolioKey.fromStr(keyStr)
+        form = mandateCodes.formOf(key.allocationType, key.excludeRealAssets) if key.allocationType else ''
+        values['riskProfile'] = ' '.join(
+            w for w in (rules.RISK_LEVEL_LABELS.get(key.riskLevel, key.riskLevel), form) if w)
+    benchmark = model.get('benchmark') or (
+        (portfolioBenchmarks.entryForPortfolio(keyStr, basis.hedging) or {}).get('benchmark') if keyStr else '')
+    if benchmark:
+        values['benchmark'] = benchmark
+    held = [g['category'] for g in model.get('groups', []) if (g.get('weightPct') or 0) > 0]
+    lines = fxHedging.linesFor(basis.hedging, held)
+    for key, field in (('fixedIncome', 'fxFixedIncome'), ('equities', 'fxEquities'),
+                       ('hedgeFunds', 'fxHedgeFunds'), ('privateAssets', 'fxPrivateAssets')):
+        values[field] = lines[key] if lines[key] is not None else houseTemplate.DROP
+    return values
+
+
 def fieldValues(model: dict, mandate, proposalId: str = None, priced: bool = True,
-                charges: dict = None) -> dict:
+                charges: dict = None, basis=None, results=None) -> dict:
     """The figure each template field is filled with, for one proposal, as
     text (D174). A field with no figure is absent, and a template slide that
     asks for it is refused rather than delivered half-filled.
@@ -1866,6 +1975,8 @@ def fieldValues(model: dict, mandate, proposalId: str = None, priced: bool = Tru
             values['initialCost'] = _percent(initial['wtdFeeBp'] / 100.0)
     if priced:
         values.update(_charges.fieldValues(charges))
+    if basis is not None:
+        values.update(_mandateWords(model, basis, results))
     return values
 
 
@@ -1876,6 +1987,8 @@ def deckContext(model: dict, feeSchedule: str = None) -> dict:
     priced = feeSchedule is not None
     return {'fees': priced,
             'casp': priced and fees.isMarginal(feeSchedule),
+            # priced product by product, not by the CASP ladder (D244)
+            'product pricing': priced and not fees.isMarginal(feeSchedule),
             'strategic': not model.get('departs') and not model.get('customPortfolio'),
             'private markets': bool(model.get('initial'))}
 
@@ -1932,7 +2045,8 @@ def _writeOnTemplate(path, basis, mandate, results, model, assets, includeFees, 
         return True
 
     template.place(built, order, deckContext(model, feeSchedule),
-                   fieldValues(model, mandate, proposalId, includeFees, otherCharges), drawArea)
+                   fieldValues(model, mandate, proposalId, includeFees, otherCharges,
+                               basis=basis, results=results), drawArea)
     presentation = template.presentation
     _describe(presentation, basis, proposalId, model)
     # the template's own history is not the deck's

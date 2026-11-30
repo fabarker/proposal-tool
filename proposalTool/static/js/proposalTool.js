@@ -6231,8 +6231,9 @@ function effectiveFee() {
    The screen's list is not the sheet's and is not meant to be: the sheet
    spells three headers out (D74) and drops Ticker and Minimum Investment
    (D78). Each states its own. */
-/* no Share class or UK rep. on the screen (D237): the sheet keeps both */
-var IMPL_TEXT_COLUMNS = ['ISIN', 'Style', 'Vehicle', 'Income',
+/* no Share class or UK rep. on the screen (D237); the hedging of the class
+   a line holds beside its income (D243) */
+var IMPL_TEXT_COLUMNS = ['ISIN', 'Style', 'Vehicle', 'Income', 'Hedging',
                          'Source', 'Liquidity', 'Exp ccy'];
 
 /* Every column of the screen's table, in order - the thing both spans below
@@ -9626,6 +9627,8 @@ function renderView() {
         + '<td class="txt">' + pillFor(item.style) + '</td>'
         + '<td class="txt">' + pillFor(item.vehicle) + '</td>'
         + '<td class="txt">' + textOrDash(item.income) + '</td>'
+        /* the proportion of the held class hedged, and ISG's tick (D224, D243) */
+        + '<td class="txt">' + textOrDash(item.hedging) + '</td>'
         + '<td class="txt">' + pillFor(item.source) + '</td>'
         + '<td class="txt">' + App.esc(item.liquidity) + '</td>'
         + '<td class="txt tick">' + App.esc(item.exposureCurrency) + '</td>'
@@ -13254,6 +13257,7 @@ function hashFor(view) {
   if (view === 'minimums') return '#minimums';
   if (view === 'classOrder') return '#classOrder';
   if (view === 'types') return '#types';
+  if (view === 'fxHedging') return '#fxHedging';
   /* the account opening lists (D203) */
   if (view === 'accountOpening') return ao.view === 'benchmarks' ? '#map-benchmarks' : '#account-opening';
   return '#repository';
@@ -13268,7 +13272,8 @@ function repoNavGroups(d) {
                                  { view: 'fees', label: 'Fees' }] },
     { label: 'Proposals', items: [{ view: 'minimums', label: 'Private Market Minimums' },
                                   { view: 'uncalled', label: 'Uncalled Capital Allocation' },
-                                  { view: 'overlays', label: 'Overlay Funding' }, { view: 'notices', label: 'Notices' }] },
+                                  { view: 'overlays', label: 'Overlay Funding' }, { view: 'notices', label: 'Notices' },
+                                 { view: 'fxHedging', label: 'FX Hedging' }] },
     { label: 'Account Opening', items: [{ view: 'accountOpening', sub: 'restrictions', label: 'Investment Restrictions' },
                                         { view: 'accountOpening', sub: 'codes', label: 'Mandate Codes' },
                                         { view: 'accountOpening', sub: 'benchmarks', label: 'MAP Benchmarks' }] },
@@ -13278,7 +13283,7 @@ function repoNavGroups(d) {
   ];
 }
 function repoNavOn(item) {
-  var view = ['catalogue', 'classOrder', 'types', 'fees', 'notices', 'minimums', 'accountOpening', 'archive', 'activity', 'proposals', 'uncalled', 'overlays']
+  var view = ['catalogue', 'classOrder', 'types', 'fxHedging', 'fees', 'notices', 'minimums', 'accountOpening', 'archive', 'activity', 'proposals', 'uncalled', 'overlays']
     .indexOf(repo.view) !== -1 ? repo.view : 'sleeves';
   return item.view === view && (!item.sub || ao.view === item.sub);
 }
@@ -13364,7 +13369,7 @@ function openRepository(trigger, view, at) {
   if (!canAdmin()) return;
   repo.open = true; repo.error = null; repo.trigger = trigger || document.activeElement;
   repo.view = view === 'marketing' ? 'notices' : view;
-  repo.view = ['catalogue', 'classOrder', 'types', 'fees', 'notices', 'minimums', 'accountOpening', 'archive', 'activity', 'proposals', 'uncalled', 'overlays'].indexOf(repo.view) !== -1 ? repo.view : 'sleeves';
+  repo.view = ['catalogue', 'classOrder', 'types', 'fxHedging', 'fees', 'notices', 'minimums', 'accountOpening', 'archive', 'activity', 'proposals', 'uncalled', 'overlays'].indexOf(repo.view) !== -1 ? repo.view : 'sleeves';
   /* where to land, when the caller knows: the sleeve tier's shortcut opens on
      the implementation type the proposal is already using (D62) */
   repo.pending = at || null;
@@ -13403,6 +13408,7 @@ function switchView(view) {
   if (view === 'uncalled' && !fund.loaded) loadFunding();
   if (view === 'classOrder' && !aco.loaded) loadClassOrder();
   if (view === 'types' && !typ.loaded) loadTypes();
+  if (view === 'fxHedging' && !fxh.loaded) loadFxHedging();
   if (view === 'overlays' && !ovl.loaded) loadOverlays();
   if (view === 'fees' && !fct.loaded) loadFeeCard();
   if (view === 'notices' && !ntc.history) loadNoticesHistory();
@@ -13443,6 +13449,7 @@ async function loadRepository() {
     if (repo.view === 'uncalled') loadFunding();
     if (repo.view === 'classOrder') loadClassOrder();
     if (repo.view === 'types' && !typ.loaded) loadTypes();
+    if (repo.view === 'fxHedging' && !fxh.loaded) loadFxHedging();
     if (repo.view === 'overlays') loadOverlays();
     if (repo.view === 'fees') loadFeeCard();
   } catch (err) { repo.error = err.message; }
@@ -17740,11 +17747,11 @@ var ACT_AREAS = [['sleeves', 'Sleeves'], ['products', 'Products'], ['fees', 'Fee
                  ['overlays', 'Overlay rules'], ['funding', 'Funding split'], ['availability', 'Sleeves offered'],
                  ['access', 'Custom workflows for PWAs'], ['minimums', 'Private markets minimums'],
                  ['restrictions', 'Investment restrictions'], ['types', 'Implementation types'],
-                 ['classOrder', 'Asset class order']];
+                 ['classOrder', 'Asset class order'], ['fxHedging', 'FX hedging']];
 var ACT_AREA_WORDS = { products: 'Products', fees: 'Fee card', overlays: 'Overlay rules', funding: 'Funding split',
                        availability: 'Sleeves offered', access: 'Custom workflows for PWAs',
                        minimums: 'Private markets minimums', restrictions: 'Investment restrictions',
-                       types: 'Implementation types', classOrder: 'Asset class order' };
+                       types: 'Implementation types', classOrder: 'Asset class order', fxHedging: 'FX hedging' };
 function actOtherHtml(e) {
   var label = ACTION_LABELS[e.action] || e.action;
   var who = e.actor === 'seed' || e.actor === 'system' ? '' : e.actor;
@@ -17775,6 +17782,8 @@ function actOtherHtml(e) {
     button = '<button type="button" class="btn act-btn" data-actopen="sleeves">Open Models</button>';
   } else if (e.area === 'types') {
     button = '<button type="button" class="btn act-btn" data-actopen="types">Open Implementation Types</button>';
+  } else if (e.area === 'fxHedging') {
+    button = '<button type="button" class="btn act-btn" data-actopen="fxHedging">Open FX Hedging</button>';
   } else if (e.area === 'classOrder') {
     button = '<button type="button" class="btn act-btn" data-actopen="classOrder">Open Asset Class Order</button>';
   } else if (e.area === 'minimums') {
@@ -17810,7 +17819,7 @@ function actOpen(area, id) {
     render(); return;
   }
   switchView(area === 'fees' ? 'fees' : area === 'overlays' ? 'overlays' : area === 'sleeves' ? 'sleeves'
-             : area === 'types' ? 'types' : area === 'classOrder' ? 'classOrder'
+             : area === 'types' ? 'types' : area === 'classOrder' ? 'classOrder' : area === 'fxHedging' ? 'fxHedging'
              : area === 'minimums' ? 'minimums' : area === 'accountOpening' || area === 'mapBenchmarks' ? 'accountOpening'
              : 'uncalled');
 }
@@ -20397,8 +20406,8 @@ function render() {
   var onRegister = repo.view === 'proposals', onUncalled = repo.view === 'uncalled';
   var onOverlays = repo.view === 'overlays', onFees = repo.view === 'fees';
   var onNotices = repo.view === 'notices', onMinimums = repo.view === 'minimums';
-  var onAccount = repo.view === 'accountOpening', onClassOrder = repo.view === 'classOrder', onTypes = repo.view === 'types';
-  var onSleeves = !onCatalogue && !onArchive && !onActivity && !onRegister && !onUncalled && !onOverlays && !onFees && !onNotices && !onMinimums && !onAccount && !onClassOrder && !onTypes;
+  var onAccount = repo.view === 'accountOpening', onClassOrder = repo.view === 'classOrder', onTypes = repo.view === 'types', onFxh = repo.view === 'fxHedging';
+  var onSleeves = !onCatalogue && !onArchive && !onActivity && !onRegister && !onUncalled && !onOverlays && !onFees && !onNotices && !onMinimums && !onAccount && !onClassOrder && !onTypes && !onFxh;
 
   /* The header's navigation (D212): five places, the plain ones a button
      and the rest a menu that opens on hover (or on focus, for the keyboard
@@ -20441,6 +20450,8 @@ function render() {
     body = classOrderViewHtml();
   } else if (onTypes) {
     body = typesViewHtml();
+  } else if (onFxh) {
+    body = fxHedgingViewHtml();
   } else {
     body = sleevesViewHtml();
   }
@@ -20468,6 +20479,8 @@ function render() {
     footer = classOrderFooterHtml();
   } else if (onTypes) {
     footer = typesFooterHtml();
+  } else if (onFxh) {
+    footer = fxHedgingFooterHtml();
   } else if (onOverlays) {
     footer = overlaysFooterHtml();
   } else if (onFees) {
@@ -20498,7 +20511,7 @@ function render() {
 
   host.innerHTML = '<div class="scrim" data-reposcrim></div>'
     + '<div class="dialog repo' + (onCatalogue ? ' catalogue' : '') + (onArchive ? ' archive' : '') + (onActivity ? ' activity' : '') + (onRegister ? ' register' : '')
-    + (onUncalled ? ' uncalled' : '') + (onClassOrder ? ' uncalled classorder' : '') + (onTypes ? ' uncalled types' : '') + (onOverlays ? ' uncalled overlays' : '') + (onFees ? ' uncalled fees' : '') + (onSleeves ? ' sleeves' : '') + '" role="dialog" aria-modal="true" aria-labelledby="repoTitle">'
+    + (onUncalled ? ' uncalled' : '') + (onClassOrder ? ' uncalled classorder' : '') + (onTypes ? ' uncalled types' : '') + (onFxh ? ' uncalled fxh' : '') + (onOverlays ? ' uncalled overlays' : '') + (onFees ? ' uncalled fees' : '') + (onSleeves ? ' sleeves' : '') + '" role="dialog" aria-modal="true" aria-labelledby="repoTitle">'
     + header + leaving + body + footer
     + '<div class="repo-grip" data-repogrip title="Drag to resize. Double-click for the usual size." aria-hidden="true"></div></div>';
   applyRepoSize();
@@ -20662,6 +20675,7 @@ function renderEntryLinks() {
     if (show && window.location.hash.indexOf('#minimums') === 0) openRepository(null, 'minimums');
     if (show && window.location.hash.indexOf('#classOrder') === 0) openRepository(null, 'classOrder');
     if (show && window.location.hash.indexOf('#types') === 0) openRepository(null, 'types');
+    if (show && window.location.hash.indexOf('#fxHedging') === 0) openRepository(null, 'fxHedging');
     if (show && window.location.hash.indexOf('#account-opening') === 0) openRepository(null, 'accountOpening');
     /* straight onto the MAP benchmarks (D211) */
     if (show && window.location.hash.indexOf('#map-benchmarks') === 0) { ao.view = 'benchmarks'; openRepository(null, 'accountOpening'); }
@@ -23599,6 +23613,119 @@ document.addEventListener('keydown', function (e) {
   if (repo.open && repo.view === 'types' && e.key === 'Enter' && e.target.id === 'typNew') { e.preventDefault(); typAdd(); }
 });
 
+/* ---- FX Hedging (D244) ----------------------------------------------------
+   What the deck's Defining the Mandate slide says is hedged of each asset
+   group, for each hedging policy: a percentage a cell, saved whole as a new
+   revision. */
+var fxh = { data: null, loaded: false, error: null, draft: null, note: '', saving: false, flash: '' };
+
+async function loadFxHedging() {
+  fxh.error = null; render();
+  try {
+    var r = await api('GET', '/scenario/repository/fx-hedging');
+    if (!r) return;
+    if (!r.ok) throw new Error(r.body.error || ('Could not load the FX hedging table (' + r.status + ')'));
+    fxh.data = r.body; fxh.loaded = true;
+  } catch (err) { fxh.error = err.message; }
+  render();
+}
+/* a cell as typed: its number from 0 to 100, or null */
+function fxhNumber(text) {
+  var t = String(text).replace(/%/g, '').trim();
+  if (!/^\d+(\.\d+)?$/.test(t)) return null;
+  var n = parseFloat(t);
+  return n >= 0 && n <= 100 ? n : null;
+}
+function fxhCell(policy, key) {
+  if (fxh.draft && fxh.draft[policy] && fxh.draft[policy][key] !== undefined) return fxh.draft[policy][key];
+  return String(fxh.data.ratios[policy][key]);
+}
+function fxhBad() {
+  var bad = [];
+  fxh.data.policies.forEach(function (p) {
+    fxh.data.groups.forEach(function (g) { if (fxhNumber(fxhCell(p, g.key)) === null) bad.push(p + ' · ' + g.label); });
+  });
+  return bad;
+}
+function fxhDirty() {
+  return fxh.data.policies.some(function (p) {
+    return fxh.data.groups.some(function (g) { return fxhNumber(fxhCell(p, g.key)) !== fxh.data.ratios[p][g.key]; });
+  });
+}
+function fxHedgingViewHtml() {
+  if (!fxh.data) {
+    return '<div class="aco-b"><p class="repo-loading">' + (fxh.error ? esc(fxh.error) : 'Loading the FX hedging table…') + '</p></div>';
+  }
+  var d = fxh.data;
+  var who = d.seeded ? 'The desk’s starting table: nobody has changed it here yet.'
+    : 'Last saved by ' + esc(d.updatedBy || '—') + ' on ' + esc(shortDate(d.updatedAt)) + ' · version ' + d.revision + '.';
+  var bad = fxh.draft ? fxhBad() : [];
+  return '<div class="aco-b"><div class="aco-head"><h3>FX hedging</h3>'
+    + '<p>What a proposal’s deck says is hedged of each asset group’s currency exposure, on its Defining the Mandate slide, '
+    + 'by the proposal’s hedging policy. A group the proposal holds nothing of is left off its slide.</p>'
+    + '<p class="aco-who">' + who + (fxh.flash ? ' <b>' + esc(fxh.flash) + '</b>' : '') + '</p></div>'
+    + '<div class="typ-wrap fxh-wrap"><table class="typ-t"><thead><tr><th scope="col">Hedging policy</th>'
+    + d.groups.map(function (g) { return '<th scope="col" class="c">' + esc(g.label) + '</th>'; }).join('') + '</tr></thead><tbody>'
+    + d.policies.map(function (p) {
+        return '<tr><th scope="row"><b>' + esc(p) + '</b></th>' + d.groups.map(function (g) {
+          var v = fxhCell(p, g.key), wrong = fxhNumber(v) === null;
+          return '<td class="c"><span class="fund-w"><input class="fxh-in" data-fxh="' + esc(p) + '|' + g.key + '" inputmode="decimal" autocomplete="off"'
+            + ' value="' + esc(v) + '"' + (wrong ? ' aria-invalid="true"' : '') + ' aria-label="' + esc(p + ', ' + g.label + ', percent hedged') + '"><span>%</span></span></td>';
+        }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div>'
+    + (bad.length ? '<ul class="typ-problems"><li>A percentage from 0 to 100: ' + esc(bad.join('; ')) + '.</li></ul>' : '') + '</div>';
+}
+function fxHedgingFooterHtml() {
+  var ok = !!fxh.data && !!fxh.draft && !fxh.saving && !fxhBad().length && fxhDirty();
+  return '<div class="repo-f">'
+    + '<label class="fund-note" for="fxhNote">Note</label>'
+    + '<input id="fxhNote" class="fund-note-in" type="text" autocomplete="off" value="' + esc(fxh.note) + '"'
+    + ' placeholder="Why the table is changing (optional)">'
+    + '<span class="spacer"></span>'
+    + (fxh.error && fxh.data ? '<span class="md-err" role="alert">' + esc(fxh.error) + '</span>' : '')
+    + (fxh.draft ? '<button type="button" class="btn" data-fxhdiscard>Discard</button>' : '')
+    + '<button type="button" class="btn btn-primary" id="fxhSave" data-fxhsave' + (ok ? '' : ' disabled') + '>'
+    + (fxh.saving ? 'Saving…' : 'Save table') + '</button></div>';
+}
+async function fxhSave() {
+  var ratios = {};
+  fxh.data.policies.forEach(function (p) {
+    ratios[p] = {};
+    fxh.data.groups.forEach(function (g) { ratios[p][g.key] = fxhNumber(fxhCell(p, g.key)); });
+  });
+  fxh.saving = true; fxh.error = null; render();
+  try {
+    var r = await api('PUT', '/scenario/repository/fx-hedging', { ratios: ratios, base: fxh.data.revision, note: fxh.note });
+    if (!r) return;
+    if (!r.ok) { fxh.error = r.body.error || ('Could not save (' + r.status + ')'); return; }
+    fxh.data = r.body.fxHedging; fxh.draft = null; fxh.note = '';
+    fxh.flash = 'Saved · version ' + fxh.data.revision + '.';
+  } catch (err) { fxh.error = err.message; }
+  finally { fxh.saving = false; render(); }
+}
+function fxhClick(ds) {
+  if (ds.fxhdiscard !== undefined) { fxh.draft = null; fxh.note = ''; fxh.error = null; render(); return true; }
+  if (ds.fxhsave !== undefined) { fxhSave(); return true; }
+  return false;
+}
+document.addEventListener('input', function (e) {
+  if (!repo.open || repo.view !== 'fxHedging') return;
+  var el = e.target;
+  if (el.id === 'fxhNote') { fxh.note = el.value; return; }
+  if (el.dataset && el.dataset.fxh !== undefined) {
+    var at = el.dataset.fxh.lastIndexOf('|'), policy = el.dataset.fxh.slice(0, at), key = el.dataset.fxh.slice(at + 1);
+    fxh.draft = fxh.draft || {}; fxh.draft[policy] = fxh.draft[policy] || {};
+    fxh.draft[policy][key] = el.value; fxh.flash = '';
+    if (fxhNumber(el.value) === null) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
+    /* the footer follows without redrawing the boxes, so the caret stays */
+    var save = document.getElementById('fxhSave');
+    if (save) save.disabled = !(!fxh.saving && !fxhBad().length && fxhDirty());
+  }
+});
+document.addEventListener('change', function (e) {
+  if (repo.open && repo.view === 'fxHedging' && e.target.dataset && e.target.dataset.fxh !== undefined) render();
+});
+
 function fundClick(ds) {
   if (ds.fundadd !== undefined) {
     fundStartDraft();
@@ -25468,7 +25595,7 @@ document.addEventListener('click', function (e) {
     + '[data-repokeptrestore],[data-repokeptdrop],'
     + '[data-catcols],[data-catshowall],[data-catdensity],[data-catclearall],[data-catsort],[data-catcsv],'
     + '[data-catpin],[data-catunpin],[data-catclearpins],[data-catcompare],[data-catdetailclose],[data-catpinall],[data-catbulk],[data-catbulkgo],[data-catbulkno],'
-    + '[data-acomove],[data-acocat],[data-acodiscard],[data-acosave],[data-typmove],[data-typrm],[data-typback],[data-typadd],[data-typdiscard],[data-typsave],'
+    + '[data-fxhdiscard],[data-fxhsave],[data-acomove],[data-acocat],[data-acodiscard],[data-acosave],[data-typmove],[data-typrm],[data-typback],[data-typadd],[data-typdiscard],[data-typsave],'
     + '[data-catrow],[data-catopen],[data-catorphans],[data-catgroup],[data-catfold],[data-catfoldall],[data-catlst],'
     + '[data-repocopy],[data-reporemove],[data-repoedition],[data-reporuleadd],[data-reporulerm],'
     + '[data-repohistory],[data-reporev],[data-reporevert],'
@@ -25513,6 +25640,7 @@ document.addEventListener('click', function (e) {
   if (fundClick(ds)) return;
   if (acoClick(ds)) return;
   if (typClick(ds)) return;
+  if (fxhClick(ds)) return;
   if (ntcClick(ds)) return;
   /* the PM Minimums tab (D200) */
   if (pmmClick(ds)) return;
