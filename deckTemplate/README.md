@@ -24,7 +24,7 @@ It is 4:3 and carries:
 | Embedded fonts | GS Sans, regular and bold, whole |
 | Slide 1 | every style as a named sample (`Style · ...`), and the placeholders filled in; its speaker notes read `tool: template only`, so no deck delivers it |
 | Marker slides | one for each slide the tool builds, in the deck's order: `cover`, `comparing-allocations`, `risk-return`, `implemented-model`, `composition`, `fee-structure`, `assumptions` |
-| Its own slides | The five the tool fills in (D244), worded as the house's: Defining the Mandate (every proposal; the risk profile, base currency, FX hedging and benchmark as fields) after the cover; Fees Summary (`tool: when product pricing`; the weighted cost and the other charges as fields) before `fee-structure`; and after it the CASP set, each `tool: when casp` - Fee Summary (the navy box's figures as fields), Advisory Fee Schedule (the tier table's area, `tool: fee-ladder`) and Portfolio Fee Structure: Notes. Each has its own slide-number field |
+| Its own slides | The five the tool fills in (D244), worded as the house's: Defining the Mandate (every proposal; the risk profile, base currency, FX hedging and benchmark as fields) after the cover; Fees Summary (`tool: when fees`, every priced proposal, CASP or product pricing (D247); the weighted cost and the other charges as fields) before `fee-structure`; and after it the CASP set, each `tool: when casp` - Fee Summary (the navy box's figures as fields), Advisory Fee Schedule (the tier table's area, `tool: fee-ladder`) and Portfolio Fee Structure: Notes. Each has its own slide-number field |
 
 `ProposalDeck_Slides.pptx` holds those five slides alone, on the same layout:
 the file to open beside the house template on Poros and copy the slides
@@ -147,9 +147,9 @@ Add a line to the speaker notes of your own slide:
 
 | Line | The slide is kept |
 |---|---|
-| `tool: when fees` | for a priced proposal |
+| `tool: when fees` | for a priced proposal, CASP or product by product: Fees Summary |
 | `tool: when casp` | when the proposal is priced by CASP: Fee Summary, Advisory Fee Schedule and the notes |
-| `tool: when product pricing` | when the proposal is priced product by product, not by CASP: Fees Summary |
+| `tool: when product pricing` | when the proposal is priced product by product, not by CASP |
 | `tool: when strategic` | when the proposal keeps the strategic allocation (not a custom portfolio, nor custom sleeves that move a weight) |
 | `tool: when private markets` | when the proposal holds private markets |
 | `tool: template only` | never: for notes to yourself, as on this placeholder's style slide |
@@ -162,17 +162,18 @@ besides. Notes that do not start with `tool:` are the slide's own.
 | Mark | Kind | The tool's slide or figure |
 |---|---|---|
 | `cover` | marker | The cover: Investment Proposal, the basis, the mandate, the PWA and the date |
-| `comparing-allocations` | marker or area | Strategic Asset Allocation · Comparing Allocations, or just its table. With one portfolio or two, Strategic Asset Allocation & Risk: the two tables side by side on one slide, here, styled as on their own slides |
-| `risk-return` | marker or area | Risk and Return Analysis, or just its table. With one portfolio or two this marker gives way: its table is on the combined slide |
-| `implemented-model` | marker | Implemented Model |
-| `composition` | marker | Composition of the Implemented Model |
-| `fee-structure` | marker | Portfolio Fee Structure |
+| `comparing-allocations` | marker or area | Strategic Asset Allocation · Comparing Allocations, or just its table, whatever the number of portfolios (D251). As an area, allow about 4.9 inches of height: about 30 rows set at 8pt, and an area's table cannot continue onto a second slide |
+| `risk-return` | marker or area | Risk and Return Analysis, or just its table, on a slide of its own whatever the number of portfolios (D251) |
+| `implemented-model` | marker or area | Implemented Model, or just its table on your own slide. As an area, a table longer than the rectangle runs on over copies of your slide - its wording, footnotes, fields and pictures each time - the table carried on in the same place, its header repeated (D252). That slide then holds no other area, nor a chart of its own |
+| `composition` | marker or area | Composition of the Implemented Model, or just its five doughnuts and their legends, laid out in your rectangle (D252) |
+| `fee-structure` | marker or area | Portfolio Fee Structure, or just its table on your own slide, running on over copies of the slide as the implementation's does (D253). Its *Weighted Average Cost¹* heading needs your slide's footnote ¹. Unpriced, a private-markets proposal shows its weights alone; `tool: when fees` in the slide's notes keeps the slide for priced proposals only |
 | `fee-ladder` | area | The fee by asset tier, as on Advisory Fee Schedule (CASP pricing only) |
-| `assumptions` | marker | Long-Term Capital Market Assumptions |
+| `assumptions` | marker or area | Long-Term Capital Market Assumptions, or just its table: as an area, on your own slide, its title, wording and disclaimers stay yours |
 | `{{weightedCost}}` | field | The proposal's weighted cost (long-term, with private markets) |
 | `{{advisoryFee}}` `{{productCost}}` `{{totalCost}}` | fields | The weighted advisory fee, the products' weighted cost, and the two together |
 | `{{initialCost}}` | field | The initial weighted cost, for private markets |
-| `{{mandateSize}}` `{{date}}` `{{primaryPwa}}` | fields | The mandate, the export's date, the PWA, as the register has them |
+| `{{mandateSize}}` `{{date}}` `{{primaryPwa}}` | fields | The mandate, the export's date (*30 November 2026*), the PWA, as the register has them |
+| `{{monthYear}}` | field | The month and year of the export, as a cover dates it: *November 2026* |
 | `{{minimumFee}}` `{{custodyFee}}` `{{equityTradeBps}}` | fields | The minimum advisory fee, the annual custody fee, the equity and ETF transaction charge |
 | `{{fxHighEdge}}` `{{fxLowEdge}}` `{{fxHighBps}}` `{{fxMidBps}}` `{{fxLowBps}}` | fields | The foreign exchange bands: the two trade-size edges and the rate in each band |
 | `{{baseCurrency}}` `{{riskProfile}}` `{{benchmark}}` | fields | Defining the Mandate: the base currency; the risk profile in words (*Moderate-Aggressive Full*, *Moderate ex-Alts*; a custom portfolio's profile and *Bespoke Allocation*); the portfolio's benchmark from the MAP Benchmarks table (a custom portfolio's own) |

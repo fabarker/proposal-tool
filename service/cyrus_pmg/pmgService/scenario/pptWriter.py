@@ -79,12 +79,6 @@ _COMBINED_INSET = 12.0                # each side
 _COMBINED_VINSET = 8.0                # top and bottom
 _COMBINED_GUTTER = 36.0               # between the two tables
 _COMBINED_SPLIT = 0.46                # the allocation's share of the width
-#: in a template the pair takes the content box's whole height, rows with no
-#: padding as the reference's, and the width half and half: a 4:3 box is
-#: shorter and narrower than the deck's own (D245)
-_TEMPLATE_PAIR = {'vinset': 0.0, 'split': 0.5}
-#: the step the template's pair sets down by to level its headers (D246)
-_PAIR_STEP = 0.25
 #: the deck's own chrome inks - slide furniture, not report styling
 _HEAD_INK = '0F243E'
 _SUB_INK = '4B5A6A'
@@ -854,48 +848,15 @@ def shareSlide(plans) -> None:
         strategicRows([plan])
 
 
-def pairRows(plans) -> bool:
-    """The combined slide in a template (D246): the two reference tables at
-    one size, each header row as tall as the taller of the two - their
-    headers are the same three rows, and stay level - their rows opened by
-    the same amount, and both moved down together by half what the taller
-    leaves. False, and the pair is not made, where the levelled headers no
-    longer fit."""
-    size = min(plan.font for plan in plans)
-    while True:
-        for plan in plans:
-            plan.font = size
-            plan.heights, _ = _measure(plan, size)
-        for i in range(3):
-            level = max(plan.heights[i] for plan in plans)
-            for plan in plans:
-                plan.heights[i] = level
-        if all(sum(plan.heights) <= plan.box[3] + 1e-6 for plan in plans):
-            break
-        # a header that wraps on one side only costs the other its line:
-        # the pair sets a step smaller, down to the floor, to have it
-        if size - _PAIR_STEP < MIN_PT - 1e-9:
-            return False
-        size -= _PAIR_STEP
-    openRows(plans, _PAD_STRATEGIC_EM)
-    room = min(plan.box[3] - sum(plan.heights) for plan in plans)
-    if room > 0:
-        for plan in plans:
-            plan.box = _dropped(plan.box, room / 2.0)
-    return True
-
-
-def combinedBoxes(box=None, vinset=None, split=None):
+def combinedBoxes(box=None):
     """The combined slide's two boxes: allocation left, risk right."""
-    vinset = _COMBINED_VINSET if vinset is None else vinset
-    split = _COMBINED_SPLIT if split is None else split
     left, top, width, height = box or FULL_BOX
     left += _COMBINED_INSET
     width -= 2 * _COMBINED_INSET
-    top += vinset
-    height -= 2 * vinset
+    top += _COMBINED_VINSET
+    height -= 2 * _COMBINED_VINSET
     usable = width - _COMBINED_GUTTER
-    leftWidth = usable * split
+    leftWidth = usable * _COMBINED_SPLIT
     return ((left, top, leftWidth, height),
             (left + leftWidth + _COMBINED_GUTTER, top, usable - leftWidth, height))
 
@@ -929,26 +890,6 @@ def headedRisk(doc: SheetDoc):
     view = _view(doc, rows)
     view.rows[1] = top
     return view, rows
-
-
-def comparingBeside(doc: SheetDoc):
-    """Comparing Allocations for the combined slide in a template, as a view
-    Doc and its rows: the table whole but its one-year value at risk, which
-    the risk table beside it carries with the other horizons (D246)."""
-    def label(r):
-        return str((doc.rows[r].cells.get(1) or sheetDoc.Cell()).value or '').strip()
-    rows = [r for r in sorted(doc.rows) if label(r) != sheetDoc.VAR_YEAR_LABEL]
-    return _view(doc, rows), rows
-
-
-def returnRiskBeside(doc: SheetDoc):
-    """Risk and Return Analysis for the combined slide in a template, as a
-    view Doc and its rows: its three header rows - the allocation's beside
-    it, so the two line up - and everything from the stress periods down.
-    Its group weights and the three metrics are the allocation's (D246)."""
-    stress = sorted(doc.sections)[1]
-    rows = [r for r in sorted(doc.rows) if r <= 3 or r >= stress]
-    return _view(doc, rows), rows
 
 
 # ---- rendering a planned table ---------------------------------------------
@@ -1550,11 +1491,9 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
 
     *restyle*, for a deck built in a template (D174), lays the strategic
     slides out as the reference slides do - Comparing Allocations and Risk
-    and Return Analysis, a slide each (``buildComparingDoc``,
-    ``buildReturnRiskDoc``) - where there are three portfolios or more, or
-    the pair does not fit one slide; one or two have the combined slide, as
-    without a template (D245), unless the template draws either table in an
-    area of its own. The Implemented Model has no fee columns, and Portfolio Fee Structure
+    and Return Analysis, always a slide each, one portfolio or four
+    (``buildComparingDoc``, ``buildReturnRiskDoc``; D251) - and there is no
+    combined slide. The Implemented Model has no fee columns, and Portfolio Fee Structure
     carries them, with a private-markets book's initial allocation, in place
     of the initial allocation slide (D176). A table the template draws in an
     area of its own slide - *areas*, name -> box - is planned in that box,
@@ -1620,34 +1559,20 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
 
     together = None
     # one portfolio or two, and both tables on one slide at the floor: the
-    # combined slide - in a template too, unless the template draws either
-    # table in an area of its own slide (D245)
-    if strategic and count <= 2 and not ({'comparing-allocations', 'risk-return'} & set(areas)):
-        leftBox, rightBox = combinedBoxes(box, **(_TEMPLATE_PAIR if restyle else {}))
-        if restyle:
-            # the two reference tables, side by side and styled as on their
-            # own slides; their rows with no padding (D246)
-            leftDoc, leftRows = comparingBeside(sheetDoc.buildComparingDoc(results))
-            rightDoc, rightRows = returnRiskBeside(sheetDoc.buildReturnRiskDoc(results))
-            left = planTable(leftDoc, leftBox, _shares(_PORT_LABEL.get(count, 30.0),
-                                                       _docColumns(leftDoc)),
-                             header=(1, 2, 3), rows=leftRows, fitLabel=True, pad=_PAD_REFERENCE_EM)
-            right = planTable(rightDoc, rightBox, _shares(_RISK_LABEL.get(count, 20.0),
-                                                          _docColumns(rightDoc)),
-                              header=(1, 2, 3), rows=rightRows, fitLabel=True,
-                              pad=_PAD_REFERENCE_EM)
-        else:
-            # the pair keeps a little padding on every row, and sets smaller
-            # where its rows need the height to have it (D140)
-            left = planTable(portDoc, leftBox, portShares, fitLabel=True, pad=_PAD_PAIR_EM)
-            headed, headedRows = headedRisk(riskDoc)
-            right = planTable(headed, rightBox, riskShares, rows=headedRows, fitLabel=True,
-                              pad=_PAD_PAIR_EM)
-        if len(left) == 1 and len(right) == 1 and (not restyle or pairRows(left + right)):
+    # combined slide (D124) - without a template only: in one, the two
+    # tables have a slide each whatever the count (D251)
+    if strategic and count <= 2 and not restyle:
+        leftBox, rightBox = combinedBoxes(box)
+        # the pair keeps a little padding on every row, and sets smaller
+        # where its rows need the height to have it (D140)
+        left = planTable(portDoc, leftBox, portShares, fitLabel=True, pad=_PAD_PAIR_EM)
+        headed, headedRows = headedRisk(riskDoc)
+        right = planTable(headed, rightBox, riskShares, rows=headedRows, fitLabel=True,
+                          pad=_PAD_PAIR_EM)
+        if len(left) == 1 and len(right) == 1:
             together = left + right
-            if not restyle:
-                shareSlide(together)
-    if restyle and strategic and not together:
+            shareSlide(together)
+    if restyle and strategic:
         names2 = '{} — {}'.format(basisLine, names)
         compDoc = sheetDoc.buildComparingDoc(results)
         compPlans = planTable(compDoc, box, _shares(_PORT_LABEL.get(count, 30.0),
@@ -1675,8 +1600,7 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
             'kind': 'table', 'heading': 'Strategic Asset Allocation & Risk',
             'sub': '{} — {} — allocation per asset category, risk per portfolio, '
                    'nominal and real'.format(basisLine, names),
-            'notes': ([_NOTE_GROUPS + ' ' + _NOTE_ESTIMATES, _NOTE_STRESS + ' ' + _NOTE_VAR]
-                      if restyle else [_NOTE_ALLOC, _NOTE_RISK + ' ' + _NOTE_TAIL]),
+            'notes': [_NOTE_ALLOC, _NOTE_RISK + ' ' + _NOTE_TAIL],
             'tables': together, 'mark': 'comparing-allocations', 'short': 'Allocation and Risk'})
     if strategic and not restyle and not together:
         # each on a slide of its own, rows opened a little and centred (D139)
@@ -1710,17 +1634,29 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
     # among the others, so the table always spans the slide (D138)
     held = [columns.index(c) for c in ('Categories & Asset Classes', 'Products')
             if c in columns]
-    implPlans = planTable(implView, _dropped(box), [_WIDTHS[c] for c in columns],
-                          header=(headerRow,), natural=True, hold=held)
-    openRows(implPlans)
-    tables(implPlans, 'Implemented Model', ' · '.join(preamble) if preamble else basisLine,
-           implNotes, 'implemented-model', variant or basisLine)
+    if 'implemented-model' in areas:
+        # in an area of the template's own slide, its wording and footnotes
+        # the slide's; a table that runs on goes over copies of it (D252)
+        implPlans = planTable(implView, areas['implemented-model'], [_WIDTHS[c] for c in columns],
+                              header=(headerRow,), natural=True, hold=held)
+        openRows(implPlans)
+        slides.append({'kind': 'area', 'mark': 'implemented-model', 'tables': implPlans,
+                       'continues': True})
+    else:
+        implPlans = planTable(implView, _dropped(box), [_WIDTHS[c] for c in columns],
+                              header=(headerRow,), natural=True, hold=held)
+        openRows(implPlans)
+        tables(implPlans, 'Implemented Model', ' · '.join(preamble) if preamble else basisLine,
+               implNotes, 'implemented-model', variant or basisLine)
     if initial and not restyle:
         tables(*_initialSlide(model, includeFees, proposalId, box), 'implemented-model',
                'While Private-Markets Capital Is Called')
 
     items = [item for group in model.get('groups', []) for item in group['items']]
-    if items:
+    if items and 'composition' in areas:
+        # the five doughnuts in an area of the template's own slide (D252)
+        slides.append({'kind': 'area', 'mark': 'composition', 'charts': items})
+    elif items:
         slides.append({
             'kind': 'charts', 'heading': 'Composition of the Implemented Model',
             'sub': 'Share of allocation by product attribute — five views of the same 100%',
@@ -1733,10 +1669,17 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
         if structure is not None:
             head = tuple(r for r in sorted(structure.rows) if r < min(structure.sections))
             count = _docColumns(structure)
-            plans = planTable(structure, _dropped(box), [24.0, 30.0] + [11.0] * (count - 2),
+            plans = planTable(structure, areas.get('fee-structure') or _dropped(box),
+                              [24.0, 30.0] + [11.0] * (count - 2),
                               header=head, natural=True, hold=(0, 1))
             openRows(plans)
             priced = 'Product Cost' in [c.value for c in structure.rows[head[-1]].cells.values()]
+        if structure is not None and 'fee-structure' in areas:
+            # in an area of the template's own slide, running on over copies
+            # of it as the implementation does (D253)
+            slides.append({'kind': 'area', 'mark': 'fee-structure', 'tables': plans,
+                           'continues': True})
+        elif structure is not None:
             feeLine = ' · '.join(part for part in (
                 basisLine,
                 'Fee Schedule ' + feeSchedule if priced and feeSchedule else None,
@@ -1769,6 +1712,13 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
         return slides
     meanReturn = [(2, c) for c, cell in assumDoc.rows[2].cells.items()
                   if str(cell.value or '').startswith('Estimated Mean Return')]
+    if 'assumptions' in areas:
+        # the table alone, in an area of the template's own slide: its title,
+        # wording and disclaimers are the slide's (D249)
+        slides.append({'kind': 'area', 'mark': 'assumptions', 'tables': planTable(
+            assumDoc, areas['assumptions'], [w for _, w in sheetDoc.ASSUMPTION_WIDTHS],
+            header=(1, 2), oneLine=True, fixed={2: _ASSUMPTIONS_HEAD_PT}, breaks=meanReturn)})
+        return slides
     assumptions = planTable(assumDoc, box, [w for _, w in sheetDoc.ASSUMPTION_WIDTHS],
                             header=(1, 2), oneLine=True, fixed={2: _ASSUMPTIONS_HEAD_PT},
                             breaks=meanReturn)
@@ -1957,8 +1907,11 @@ def fieldValues(model: dict, mandate, proposalId: str = None, priced: bool = Tru
     added. A private-markets book's initial cost is its initial total. The
     charges the PWA quotes beside the fees fill their fields when the
     proposal is priced (``otherCharges``, D177)."""
+    today = datetime.date.today()
     values = {'mandateSize': _millions(mandate.mandateSize),
-              'date': datetime.date.today().strftime('%d %B %Y')}
+              'date': today.strftime('%d %B %Y'),
+              # a cover's date: the month and year of the export (D248)
+              'monthYear': today.strftime('%B %Y')}
     if getattr(mandate, 'primaryPwa', None):
         values['primaryPwa'] = mandate.primaryPwa
     total = (model.get('total') or {}).get('wtdFeeBp')
@@ -2011,7 +1964,7 @@ def _writeOnTemplate(path, basis, mandate, results, model, assets, includeFees, 
     for plan in slides:
         mark = plan['mark']
         if plan['kind'] == 'area':
-            areaPlans[mark] = plan['tables']
+            areaPlans[mark] = plan
             continue
         if mark not in order:
             order.append(mark)
@@ -2031,10 +1984,24 @@ def _writeOnTemplate(path, basis, mandate, results, model, assets, includeFees, 
         template.stamp(slide)
         built.setdefault(mark, []).append(slide)
 
-    def drawArea(slide, name, box):
-        plans = areaPlans.get(name)
+    def drawArea(slide, name, box, copySlide):
+        planned = areaPlans.get(name)
+        if not planned:
+            return False
+        if planned.get('charts'):
+            _renderDonuts(slide, planned['charts'], box, themed=True)
+            return True
+        plans = planned['tables']
         if not plans:
             return False
+        if len(plans) > 1 and planned.get('continues'):
+            # the table runs on over copies of the slide, each taken before
+            # anything is drawn on it, at the same place (D252)
+            pages = [slide] + [copySlide() for _ in plans[1:]]
+            for page, plan in zip(pages, plans):
+                plan.themed = True
+                _renderPlan(page, plan)
+            return True
         if len(plans) > 1:
             raise houseTemplate.TemplateError(
                 'The area "tool: {}" is too small for its table: make the shape taller, or '

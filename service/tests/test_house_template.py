@@ -184,9 +184,9 @@ def test_the_check_reads_the_placeholder_clean():
     assert found['size'] == (720.0, 540.0)                     # 10 x 7.5 in: 4:3
     assert [s['marker'] for s in found['slides'][1:] if s['marker']] == list(houseTemplate.SLIDES)
     own = [s for s in found['slides'] if not s['marker'] and not s['templateOnly']]
-    # Defining the Mandate; Fees Summary for product pricing; the CASP three (D244)
+    # Defining the Mandate; Fees Summary for any pricing (D247); the CASP three (D244)
     assert [(s['conditions'], s['areas']) for s in own] == [
-        ([], []), (['product pricing'], []), (['casp'], []), (['casp'], ['fee-ladder']), (['casp'], [])]
+        ([], []), (['fees'], []), (['casp'], []), (['casp'], ['fee-ladder']), (['casp'], [])]
     assert found['slides'][0]['templateOnly']
     assert found['unmarked'] == []
     assert found['theme']['faces'] == {'headings': 'GS Sans', 'body': 'GS Sans'}
@@ -203,12 +203,12 @@ def test_the_deck_is_built_in_the_template_in_the_marks_order(placeholder):
     prs = Presentation(io.BytesIO(data))
     template = Presentation(PLACEHOLDER)
     assert (prs.slide_width, prs.slide_height) == (template.slide_width, template.slide_height)
-    # priced by CASP: the CASP set, and no Fees Summary (D244)
-    # two portfolios: allocation and risk share one slide (D245)
+    # priced by CASP: Fees Summary (D247) and the CASP set (D244); the two
+    # strategic tables a slide each, whatever the count (D251)
     assert _titles(prs) == [
-        'Investment Proposal', 'Defining the Mandate', 'Strategic Asset Allocation & Risk',
-        'Implemented Model', 'Composition of the Implemented Model',
-        'Portfolio Fee Structure', 'Fee Summary', 'Advisory Fee Schedule',
+        'Investment Proposal', 'Defining the Mandate', 'Strategic Asset Allocation',
+        'Strategic Asset Allocation', 'Implemented Model', 'Composition of the Implemented Model',
+        'Fees Summary', 'Portfolio Fee Structure', 'Fee Summary', 'Advisory Fee Schedule',
         'Portfolio Fee Structure: Notes', 'Long-Term Capital Market Assumptions']
     for slide in prs.slides:
         # every slide from the template's layout; no marker, no style slide
@@ -243,7 +243,7 @@ def test_a_slide_has_a_short_subtitle_and_its_long_line_opens_the_footnotes(plac
     prs = Presentation(io.BytesIO(_deck()))
     allocation = prs.slides[2]
     byIdx = {ph.placeholder_format.idx: ph for ph in allocation.placeholders}
-    assert byIdx[10].text_frame.text == 'Allocation and Risk'
+    assert byIdx[10].text_frame.text == 'Comparing Allocations'
     assert byIdx[12].text_frame.paragraphs[0].text.startswith('USD · Hedged — ')
 
 
@@ -341,7 +341,7 @@ def test_the_marks_order_is_the_decks_order(tmp_path, monkeypatch):
     monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, path)
     titles = _titles(Presentation(io.BytesIO(_deck())))
     assert titles[1] == 'Long-Term Capital Market Assumptions'
-    assert titles[2:4] == ['Defining the Mandate', 'Strategic Asset Allocation & Risk']
+    assert titles[2:4] == ['Defining the Mandate', 'Strategic Asset Allocation']
 
 
 def test_a_tool_slide_with_no_marker_goes_at_the_end(tmp_path, monkeypatch):
@@ -384,6 +384,21 @@ def test_fields_take_their_own_formatting_even_across_runs(tmp_path, monkeypatch
     assert mandate == 'Based on a $25m portfolio for J. Mercer'
 
 
+def test_a_cover_of_the_templates_own_takes_the_month_and_year_of_the_export(tmp_path, monkeypatch):
+    # the house cover's date is a field: the month and year the deck is made (D248)
+    import datetime
+
+    def edit(prs):
+        slide = _ownSlide(prs, 'Investment Proposal')
+        _textbox(slide, 'Date', [('{{monthYear}}', False, 'FFFFFF')])
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, _template(tmp_path, edit))
+    prs = Presentation(io.BytesIO(_deck()))
+    slide = prs.slides[len(prs.slides) - 1]
+    date = next(s for s in slide.shapes if s.name == 'Date').text_frame.paragraphs[0]
+    assert date.text == datetime.date.today().strftime('%B %Y')
+    assert str(date.runs[0].font.color.rgb) == 'FFFFFF'
+
+
 def test_the_fee_fields_are_the_models_own_figures():
     model = _model()
     values = pptWriter.fieldValues(model, MANDATE, UID)
@@ -406,9 +421,10 @@ def test_a_field_with_no_figure_refuses_the_export(placeholder):
     short = dict(CHARGES)
     short.pop('equityTradeBps')
     with pytest.raises(TemplateError) as raised:
-        _deck(charges=short, schedule='RDR')         # Fees Summary is product pricing's (D244)
+        _deck(charges=short, schedule='RDR')
     assert 'Slide 8' in raised.value.message and '{{equityTradeBps}}' in raised.value.message
-    _deck(charges=short)                              # CASP: no slide quotes it, nothing is asked
+    with pytest.raises(TemplateError):
+        _deck(charges=short)                          # CASP quotes it too (D247)
     assert 'the PWA has not entered the equity transaction charge' in raised.value.message
     # the custody fee stands at its default, the trade sizes are fixed
     _deck(schedule='RDR', charges={k: v for k, v in CHARGES.items()
@@ -455,6 +471,262 @@ def test_an_area_with_nothing_to_draw_takes_its_slide_out(tmp_path, monkeypatch)
                     proposalId=UID, otherCharges=CHARGES)
     assert 'Advisory Fee Schedule' not in _titles(Presentation(io.BytesIO(rdr)))
     assert 'Advisory Fee Schedule' in _titles(Presentation(io.BytesIO(_deck())))
+
+
+def _assumptionsArea(prs):
+    """The assumptions marker made the template's own slide, with its own
+    disclaimer and a rectangle named for the table (D249)."""
+    for slide in prs.slides:
+        if _notes(slide).strip() == 'tool: assumptions':
+            slide.notes_slide.notes_text_frame.text = ''
+            for ph in slide.placeholders:
+                if ph.placeholder_format.idx == 0:
+                    ph.text = 'Long-Term Capital Market Assumptions (house)'
+            _textbox(slide, 'Disclaimer', [('Past performance is no guarantee.', False, None)])
+            area = slide.shapes.add_shape(1, Inches(0.4), Inches(1.4), Inches(9.2), Inches(4.6))
+            area.name = 'tool: assumptions'
+
+
+def test_the_assumptions_table_can_be_drawn_on_the_templates_own_slide(tmp_path, monkeypatch):
+    path = _template(tmp_path, _assumptionsArea)
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, path)
+    found = houseTemplate.report(path)
+    assert found['unmarked'] == [] and found['problems'] == []
+    prs = Presentation(io.BytesIO(_deck()))
+    titles = _titles(prs)
+    assert 'Long-Term Capital Market Assumptions' not in titles
+    slide = prs.slides[titles.index('Long-Term Capital Market Assumptions (house)')]
+    names = [shape.name for shape in slide.shapes]
+    assert 'Disclaimer' in names and 'tool: assumptions' not in names
+    table, = [shape for shape in slide.shapes if shape.has_table]
+    assert (table.left, table.top) == (Inches(0.4), Inches(1.4))
+    assert table.width <= Inches(9.2) + 12700 and table.height <= Inches(4.6) + 12700
+    heads = [cell.text_frame.text for cell in table.table.rows[1].cells]
+    assert 'Volatility' in heads and 'Hedging Ratio' in heads
+
+
+def test_a_custom_portfolio_takes_the_assumptions_slide_out_with_its_area(tmp_path, monkeypatch):
+    # nobody analysed a custom portfolio: no assumptions, and the house slide
+    # that would carry them goes too (D249, as D171)
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, _template(tmp_path, _assumptionsArea))
+    golden, implementation = _golden()
+    template = houseTemplate.Template(houseTemplate.configuredPath())
+    model = dict(_model(), customPortfolio={'profileLabel': 'Moderate'})
+    slides = pptWriter.planDeck(
+        BASIS, MANDATE, golden, model, assetEstimates.forSlice('USD', 'Hedged'),
+        True, implementation['variant'], implementation['feeSchedule'],
+        implementation['feeLevel'], UID, box=template.box, restyle=True, areas=template.areas)
+    assert not [s for s in slides if s.get('mark') == 'assumptions']
+
+
+def _houseStrategic(prs):
+    """The two strategic markers made the template's own slides, each with
+    its disclaimer and its table's rectangle (D250)."""
+    for slide in prs.slides:
+        mark = _notes(slide).strip()
+        if mark in ('tool: comparing-allocations', 'tool: risk-return'):
+            name = mark[len('tool: '):]
+            slide.notes_slide.notes_text_frame.text = ''
+            for ph in slide.placeholders:
+                if ph.placeholder_format.idx == 0:
+                    ph.text = name + ' (house)'
+            _textbox(slide, 'Disclaimer', [('Disclaimer for ' + name, False, None)])
+            shape = slide.shapes.add_shape(1, Inches(0.4), Inches(1.4), Inches(9.2), Inches(4.9))
+            shape.name = 'tool: ' + name
+
+
+@pytest.mark.parametrize('count', [1, 4])
+def test_each_strategic_table_on_its_own_house_slide_disclaimers_kept(tmp_path, monkeypatch, count):
+    path = _template(tmp_path, _houseStrategic)
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, path)
+    found = houseTemplate.report(path)
+    assert found['problems'] == [] and found['unmarked'] == []
+    golden, _ = _golden()
+    prs = Presentation(io.BytesIO(_deck(results=_four(golden)[:count])))
+    titles = _titles(prs)
+    assert 'Strategic Asset Allocation' not in titles
+    for title in ('comparing-allocations (house)', 'risk-return (house)'):
+        slide = prs.slides[titles.index(title)]
+        names = [shape.name for shape in slide.shapes]
+        assert 'Disclaimer' in names and not any(n.startswith('tool:') for n in names)
+        table, = [shape for shape in slide.shapes if shape.has_table]
+        assert (table.left, table.top) == (Inches(0.4), Inches(1.4))
+
+
+def test_the_pairs_area_is_not_one_the_tool_knows(tmp_path):
+    # the combined slide is gone from templates (D251), its area with it
+    def edit(prs):
+        slide = _ownSlide(prs, 'Both')
+        slide.shapes.add_shape(1, Inches(1), Inches(1), Inches(4), Inches(3)).name = \
+            'tool: allocation-and-risk'
+    found = houseTemplate.report(_template(tmp_path, edit))
+    assert any('allocation-and-risk' in p for p in found['problems'])
+
+
+def _houseModel(tmp_path, height=4.9, logo=True, field=True):
+    """The implemented-model and composition markers made the template's own
+    slides, each with its footnote, a logo and a rectangle for the tool (D252)."""
+    from PIL import Image
+    png = str(tmp_path / 'logo.png')
+    Image.new('RGB', (20, 10), (200, 30, 30)).save(png)
+
+    def edit(prs):
+        for slide in prs.slides:
+            mark = _notes(slide).strip()
+            if mark in ('tool: implemented-model', 'tool: composition'):
+                name = mark[len('tool: '):]
+                slide.notes_slide.notes_text_frame.text = 'For the presenter.'
+                for ph in slide.placeholders:
+                    if ph.placeholder_format.idx == 0:
+                        ph.text = name + ' (house)'
+                _textbox(slide, 'Footnote', [('Footnote for ' + name
+                                              + (' as at {{date}}' if field else ''), False, None)])
+                if logo:
+                    slide.shapes.add_picture(png, Inches(9), Inches(0.2), Inches(0.4), Inches(0.2))
+                shape = slide.shapes.add_shape(1, Inches(0.4), Inches(1.4), Inches(9.2),
+                                               Inches(height if name == 'implemented-model' else 4.9))
+                shape.name = 'tool: ' + name
+    return edit
+
+
+def _pages(prs, title):
+    return [slide for slide, t in zip(prs.slides, _titles(prs)) if t == title]
+
+
+def test_the_implemented_model_and_composition_draw_on_the_templates_own_slides(tmp_path, monkeypatch):
+    path = _template(tmp_path, _houseModel(tmp_path))
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, path)
+    found = houseTemplate.report(path)
+    assert found['problems'] == [] and found['unmarked'] == []
+    prs = Presentation(io.BytesIO(_deck()))
+    titles = _titles(prs)
+    assert 'Implemented Model' not in titles and 'Composition of the Implemented Model' not in titles
+    model, = _pages(prs, 'implemented-model (house)')
+    names = [shape.name for shape in model.shapes]
+    assert 'Footnote' in names and not any(n.startswith('tool:') for n in names)
+    table, = [shape for shape in model.shapes if shape.has_table]
+    assert (table.left, table.top) == (Inches(0.4), Inches(1.4))
+    assert table.table.rows[0].cells[0].text_frame.text == 'Categories & Asset Classes'
+    charts, = _pages(prs, 'composition (house)')
+    frames = [shape for shape in charts.shapes if shape.has_chart]
+    assert len(frames) == 5
+    for frame in frames:
+        assert frame.left >= Inches(0.4) - 12700 and frame.left + frame.width <= Inches(9.6) + 12700
+        assert frame.top >= Inches(1.4) - 12700 and frame.top + frame.height <= Inches(6.3) + 12700
+    assert 'Footnote' in [shape.name for shape in charts.shapes]
+
+
+def test_a_long_implementation_runs_on_over_copies_of_the_house_slide(tmp_path, monkeypatch):
+    def edit(prs):
+        _houseModel(tmp_path, height=1.6)(prs)
+        _addSections(prs)
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, _template(tmp_path, edit))
+    data = _deck()
+    prs = Presentation(io.BytesIO(data))
+    pages = _pages(prs, 'implemented-model (house)')
+    assert len(pages) > 1
+    titles = _titles(prs)
+    first = titles.index('implemented-model (house)')
+    assert titles[first:first + len(pages)] == ['implemented-model (house)'] * len(pages)
+    import datetime
+    footnote = 'Footnote for implemented-model as at ' + datetime.date.today().strftime('%d %B %Y')
+    rows = 0
+    for page in pages:
+        # each copy as the slide was: its footnote, its field filled, its logo
+        texts = {shape.name: shape.text_frame.text for shape in page.shapes if shape.has_text_frame}
+        assert texts['Footnote'] == footnote
+        picture, = [shape for shape in page.shapes if shape.shape_type == 13]
+        assert picture.image.blob
+        table, = [shape for shape in page.shapes if shape.has_table]
+        assert (table.left, table.top) == (Inches(0.4), Inches(1.4))
+        assert table.table.rows[0].cells[0].text_frame.text == 'Categories & Asset Classes'
+        rows += len(table.table.rows) - 1
+        assert not page.has_notes_slide or 'tool:' not in page.notes_slide.notes_text_frame.text
+    assert rows > len(_pages(prs, 'implemented-model (house)')[0].shapes[-1].table.rows) - 1
+    # every slide in a section once, in order; page numbers run on
+    slideIds = [e.get('id') for e in prs.slides._sldIdLst]
+    sections = prs.part._element.findall('.//{%s}section' % _P14)
+    assert sum([[e.get('id') for e in s.iter('{%s}sldId' % _P14)] for s in sections], []) == slideIds
+    for number, slide in enumerate(prs.slides, 1):
+        fields = [f for f in slide._element.iter(qn('a:fld')) if f.get('type') == 'slidenum']
+        assert all(f.find(qn('a:t')).text == str(number) for f in fields)
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        names = set(archive.namelist())
+        for name in names:
+            if name.startswith('ppt/slides/_rels/'):
+                for rel in etree.fromstring(archive.read(name)):
+                    if rel.get('TargetMode') != 'External':
+                        target = os.path.normpath(os.path.join('ppt/slides', rel.get('Target')))
+                        assert target in names, (name, target)
+
+
+def test_the_area_of_one_slide_only_runs_on_where_it_has_the_slide_to_itself(tmp_path, monkeypatch):
+    def edit(prs):
+        _houseModel(tmp_path, height=1.6)(prs)
+        for slide in prs.slides:
+            if any(shape.name == 'tool: implemented-model' for shape in slide.shapes):
+                slide.shapes.add_shape(1, Inches(0.4), Inches(6.4), Inches(3), Inches(0.5)).name = \
+                    'tool: assumptions'
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, _template(tmp_path, edit))
+    with pytest.raises(TemplateError) as raised:
+        _deck()
+    assert 'runs onto a second slide' in raised.value.message
+
+
+def _houseFees(height):
+    """The fee-structure marker made the template's own slide, its footnote
+    and a rectangle for the table (D253)."""
+    def edit(prs):
+        for slide in prs.slides:
+            if _notes(slide).strip() == 'tool: fee-structure':
+                slide.notes_slide.notes_text_frame.text = ''
+                for ph in slide.placeholders:
+                    if ph.placeholder_format.idx == 0:
+                        ph.text = 'fee-structure (house)'
+                _textbox(slide, 'Footnote', [('¹ Each weight times the cost.', False, None)])
+                shape = slide.shapes.add_shape(1, Inches(0.4), Inches(1.4), Inches(9.2), Inches(height))
+                shape.name = 'tool: fee-structure'
+    return edit
+
+
+def test_the_fee_structure_runs_on_over_copies_of_the_house_slide(tmp_path, monkeypatch):
+    path = _template(tmp_path, _houseFees(1.6))
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, path)
+    assert houseTemplate.report(path)['unmarked'] == []
+    prs = Presentation(io.BytesIO(_deck()))
+    titles = _titles(prs)
+    assert 'Portfolio Fee Structure' not in titles
+    pages = _pages(prs, 'fee-structure (house)')
+    assert len(pages) > 1
+    first = titles.index('fee-structure (house)')
+    assert titles[first:first + len(pages)] == ['fee-structure (house)'] * len(pages)
+    for page in pages:
+        assert 'Footnote' in [shape.name for shape in page.shapes]
+        table, = [shape for shape in page.shapes if shape.has_table]
+        assert (table.left, table.top) == (Inches(0.4), Inches(1.4))
+        heads = [cell.text_frame.text for row in list(table.table.rows)[:2] for cell in row.cells]
+        assert 'Weighted Average Cost¹' in heads
+
+
+def test_unpriced_the_house_fee_slide_shows_the_weights_or_its_condition_takes_it_out(
+        tmp_path, monkeypatch):
+    # a private-markets book unpriced: its weights alone in the rectangle
+    # (D176), unless the slide's notes keep it for priced proposals
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, _template(tmp_path, _houseFees(4.9)))
+    prs = Presentation(io.BytesIO(_deck(includeFees=False, charges={})))
+    page, = _pages(prs, 'fee-structure (house)')
+    table, = [shape for shape in page.shapes if shape.has_table]
+    heads = [cell.text_frame.text for row in list(table.table.rows)[:2] for cell in row.cells]
+    assert 'Target Allocation' in heads and 'Product Cost' not in heads
+
+    def fees(prs):
+        _houseFees(4.9)(prs)
+        for slide in prs.slides:
+            if any(shape.name == 'tool: fee-structure' for shape in slide.shapes):
+                slide.notes_slide.notes_text_frame.text = 'tool: when fees'
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, _template(tmp_path, fees, name='fees.pptx'))
+    assert not _pages(Presentation(io.BytesIO(_deck(includeFees=False, charges={}))),
+                      'fee-structure (house)')
 
 
 # ---- what a house template may carry ----------------------------------------------------
@@ -565,8 +837,9 @@ def _labels(doc):
             if 1 in doc.rows[r].cells]
 
 
-@pytest.mark.parametrize('count', [3, 4])
-def test_three_portfolios_or_more_have_a_strategic_slide_each(count):
+@pytest.mark.parametrize('count', [1, 2, 3, 4])
+def test_each_strategic_table_has_a_slide_of_its_own_whatever_the_count(count):
+    # one portfolio too: the user's rule, no combined slide in a template (D251)
     golden, _ = _golden()
     results = _four(golden)[:count]
     slides = _templatePlan(results)
@@ -578,51 +851,6 @@ def test_three_portfolios_or_more_have_a_strategic_slide_each(count):
         plan, = slide['tables']
         assert plan.font >= pptWriter.MIN_PT
         assert sum(plan.heights) <= plan.box[3] + 1e-6
-
-
-@pytest.mark.parametrize('count', [1, 2])
-def test_one_or_two_portfolios_share_the_combined_slide_in_a_template_too(count):
-    # the rule the deck has without a template (D124), in the template's box:
-    # its whole height, no row padding, the width half and half (D245)
-    golden, _ = _golden()
-    template = houseTemplate.Template(PLACEHOLDER)
-    slides = _templatePlan(golden[:count])
-    strategic = [s for s in slides if s.get('mark') in ('comparing-allocations', 'risk-return')]
-    assert [(s['heading'], s['short'], s['mark']) for s in strategic] == [
-        ('Strategic Asset Allocation & Risk', 'Allocation and Risk', 'comparing-allocations')]
-    allocation, risk = strategic[0]['tables']
-    left, top, width, height = template.box
-    assert allocation.box[1] >= top and allocation.box[3] <= height
-    assert allocation.box[0] < risk.box[0]
-    assert risk.box[0] + risk.box[2] <= left + width + 1e-6
-    for plan in (allocation, risk):
-        assert plan.font >= pptWriter.MIN_PT
-        assert sum(plan.heights) <= plan.box[3] + 1e-6
-    # the two reference tables, styled as on their own slides (D246): the
-    # allocation less its one-year VaR, the risk table from its stress
-    # periods down, and their three header rows level, one size, one pitch
-    assert (allocation.doc.name, risk.doc.name) == ('comparing', 'return_risk')
-    assert _labels(_view(allocation))[-1] == 'Sharpe Ratio'
-    riskLabels = _labels(_view(risk))
-    assert riskLabels[3] == 'Predicted Performance over Stress Periods'
-    assert 'Over 3 Years' in riskLabels and 'Volatility' not in riskLabels
-    assert allocation.box[1] == risk.box[1] and allocation.font == risk.font
-    assert allocation.heights[:3] == risk.heights[:3]
-
-
-def _view(plan):
-    return pptWriter._view(plan.doc, plan.rows)
-
-
-def test_the_combined_slide_takes_the_templates_colours_too(placeholder):
-    prs = Presentation(io.BytesIO(_deck()))
-    assert _titles(prs)[2] == 'Strategic Asset Allocation & Risk'
-    allocation, risk = [shape for shape in prs.slides[2].shapes if shape.has_table]
-    from cyrus_pmg.pmgService.scenario import sheetDoc
-    assert '<a:srgbClr' not in etree.tostring(allocation._element).decode()
-    inks = {e.get('val') for e in risk._element.iter(qn('a:srgbClr'))}
-    assert inks <= {sheetDoc.STRESS_NEG, sheetDoc.STRESS_POS}
-    assert allocation.top == risk.top
 
 
 def test_a_template_area_for_either_table_keeps_them_apart():
@@ -776,8 +1004,8 @@ def test_portfolio_fee_structure_closes_on_100_and_carries_the_fees(placeholder)
     prs = Presentation(io.BytesIO(_deck()))
     titles = _titles(prs)
     assert 'Implemented Portfolio: Initial Allocation' not in titles
-    # at its marker, before the template's own CASP slides (D244)
-    assert 'Fees Summary' not in titles
+    # at its marker, after Fees Summary (D247), before the template's own CASP slides (D244)
+    assert titles.index('Portfolio Fee Structure') == titles.index('Fees Summary') + 1
     assert titles.index('Fee Summary') == titles.index('Portfolio Fee Structure') + 1
 
 
@@ -855,7 +1083,8 @@ def test_the_fee_slides_follow_the_proposals_pricing(placeholder):
     assert titles.index('Portfolio Fee Structure') == titles.index('Fees Summary') + 1
     assert not {'Fee Summary', 'Advisory Fee Schedule', 'Portfolio Fee Structure: Notes'} & set(titles)
     casp = _titles(Presentation(io.BytesIO(_deck())))
-    assert 'Fees Summary' not in casp
+    # priced by CASP: Fees Summary too (D247), and the CASP set
+    assert casp.index('Portfolio Fee Structure') == casp.index('Fees Summary') + 1
     assert casp[casp.index('Portfolio Fee Structure') + 1:][:3] == [
         'Fee Summary', 'Advisory Fee Schedule', 'Portfolio Fee Structure: Notes']
 
@@ -1069,7 +1298,7 @@ def test_a_line_whose_group_is_not_held_leaves_the_slide(tmp_path, monkeypatch, 
 def test_the_slides_file_holds_the_five_alone():
     path = SLIDES_FILE
     found = houseTemplate.report(path)
-    assert [s['conditions'] for s in found['slides']] == [[], ['product pricing'], ['casp'], ['casp'], ['casp']]
+    assert [s['conditions'] for s in found['slides']] == [[], ['fees'], ['casp'], ['casp'], ['casp']]
     assert _titles(Presentation(path)) == ['Defining the Mandate', 'Fees Summary', 'Fee Summary',
                                           'Advisory Fee Schedule', 'Portfolio Fee Structure: Notes']
     assert not any(s['marker'] or s['templateOnly'] for s in found['slides'])

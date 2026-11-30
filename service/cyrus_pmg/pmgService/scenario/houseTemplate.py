@@ -68,13 +68,14 @@ DEFAULT_LAYOUT = 'Content'
 SLIDES = ('cover', 'comparing-allocations', 'risk-return', 'implemented-model',
           'composition', 'fee-structure', 'assumptions')
 #: the tables the tool can draw into an area on one of the template's slides
-AREAS = ('comparing-allocations', 'risk-return', 'fee-ladder')
+AREAS = ('comparing-allocations', 'risk-return', 'fee-ladder', 'assumptions', 'implemented-model',
+         'composition', 'fee-structure')
 #: what a slide's presence may turn on
 CONDITIONS = ('fees', 'casp', 'product pricing', 'strategic', 'private markets')
 TEMPLATE_ONLY = 'template only'
 #: the figures a field may ask for
 FIELDS = ('weightedCost', 'advisoryFee', 'productCost', 'totalCost', 'initialCost',
-          'mandateSize', 'date', 'primaryPwa', 'minimumFee', 'custodyFee',
+          'mandateSize', 'date', 'monthYear', 'primaryPwa', 'minimumFee', 'custodyFee',
           'equityTradeBps', 'fxHighEdge', 'fxLowEdge', 'fxHighBps', 'fxMidBps', 'fxLowBps',
           # Defining the Mandate (D244): the base currency, the risk profile
           # in words, the benchmark, and each asset group's FX hedging
@@ -399,11 +400,29 @@ class Template:
                 dropped.append(element)
                 continue
             slide = templateSlide.slide
-            if not _drawAreas(templateSlide, drawArea):
+            copies = []
+
+            def copySlide(templateSlide=templateSlide, copies=copies):
+                # a table that runs on: the slide again, as it stands (D252)
+                if len(templateSlide.areas) > 1:
+                    raise TemplateError(
+                        'Slide {}: its table runs onto a second slide, which copies the slide; '
+                        'give the table a slide of its own, without the other area.'.format(
+                            templateSlide.number))
+                made = _duplicate(presentation, templateSlide.slide, templateSlide.number)
+                copies.append(made)
+                return made
+
+            if not _drawAreas(templateSlide, drawArea, copySlide):
                 dropped.append(element)
                 continue
-            _fillFields(slide, templateSlide.number, values)
+            for page in [slide] + copies:
+                _fillFields(page, templateSlide.number, values)
             final.append(element)
+            if copies:
+                more = [_idOf(presentation, made) for made in copies]
+                final.extend(more)
+                replaced[element.get('id')] = [element.get('id')] + [e.get('id') for e in more]
         # a slide whose marker the template has goes there or nowhere; one
         # the template has no marker for goes at the end
         trailing = [e for mark in order if mark not in self.markers
@@ -470,16 +489,64 @@ def _clonePlaceholder(slide, layoutPh, text):
     tree.append(sp)
 
 
-def _drawAreas(templateSlide, drawArea) -> bool:
+def _drawAreas(templateSlide, drawArea, copySlide) -> bool:
     """Each of the slide's areas replaced by its table. False where one has
-    nothing to draw, and the slide is then not delivered."""
+    nothing to draw, and the slide is then not delivered. *copySlide()*
+    gives the slide again, as it stands, for a table that runs on (D252)."""
     for shape, name in templateSlide.areas:
         box = _box(shape)
         element = shape._element
         element.getparent().remove(element)
-        if not drawArea(templateSlide.slide, name, box):
+        if not drawArea(templateSlide.slide, name, box, copySlide):
             return False
     return True
+
+
+def _duplicate(presentation, slide, number):
+    """A copy of *slide* as it stands, added at the end: its background, its
+    shapes and the pictures and links they use, from the same layout (D252).
+    Its notes stay behind. A chart of the slide's own is not copied - two
+    slides cannot share one - and refuses the copy."""
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+    made = presentation.slides.add_slide(slide.slide_layout)
+    _uniquePartname(presentation, made.part)
+    rIds = {}
+    for rId, rel in slide.part.rels.items():
+        if rel.reltype in (RT.SLIDE_LAYOUT, RT.NOTES_SLIDE):
+            continue
+        if rel.reltype == RT.CHART:
+            raise TemplateError('Slide {}: its table runs onto a second slide, and a chart of '
+                                'the slide\'s own cannot be copied with it: take the chart off '
+                                'this slide.'.format(number))
+        rIds[rId] = (made.part.relate_to(rel.target_ref, rel.reltype, is_external=True)
+                     if rel.is_external else made.part.relate_to(rel.target_part, rel.reltype))
+    source, target = slide._element.find(qn('p:cSld')), made._element.find(qn('p:cSld'))
+    for key, value in source.attrib.items():
+        target.set(key, value)
+    # the shapes into the copy's own shape tree, which python-pptx holds on
+    # to: a tree put in its place would be one it never sees
+    tree = target.find(qn('p:spTree'))
+    for child in list(tree):
+        tree.remove(child)
+    for child in source.find(qn('p:spTree')):
+        tree.append(copy.deepcopy(child))
+    background = source.find(qn('p:bg'))
+    if background is not None:
+        tree.addprevious(copy.deepcopy(background))
+    override = slide._element.find(qn('p:clrMapOvr'))
+    if override is not None:
+        old = made._element.find(qn('p:clrMapOvr'))
+        if old is not None:
+            made._element.remove(old)
+        target.addnext(copy.deepcopy(override))
+    prefix = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+    for element in target.iter():
+        if not isinstance(element.tag, str):
+            continue
+        for key, value in list(element.attrib.items()):
+            if key.startswith(prefix) and value in rIds:
+                element.set(key, rIds[value])
+    return made
 
 
 def _fillParagraph(paragraph, values: dict, number: int) -> None:
@@ -650,7 +717,9 @@ def report(path: str = None, layoutName: str = None) -> dict:
                'conditions': list(s.conditions), 'areas': [n for _, n in s.areas],
                'fields': list(s.fields)} for s in template.slides]
     # without a cover marker the template's own cover stands: nothing is added
-    missing = [name for name in SLIDES if name != 'cover' and name not in template.markers]
+    # nor is a slide whose table the template draws in an area of its own
+    missing = [name for name in SLIDES if name != 'cover' and name not in template.markers
+               and name not in template.areas]
     return {'path': path, 'layout': template.layoutName,
             'layouts': [layout.name for layout in template.layouts],
             'size': template.size, 'box': template.box, 'roles': roles,

@@ -614,9 +614,10 @@ def _definingMandate(presentation, layout):
 
 
 def _feesSummary(presentation, layout):
-    """Fees Summary, for a proposal priced product by product: the weighted
-    cost and the three charges the PWA enters on the scenario, each a field."""
-    slide = _ownSlide(presentation, layout, 'Fees Summary', 'tool: when product pricing')
+    """Fees Summary, for every priced proposal, CASP or product by product
+    (D247): the weighted cost and the three charges the PWA enters on the
+    scenario, each a field."""
+    slide = _ownSlide(presentation, layout, 'Fees Summary', 'tool: when fees')
     half = (WIDTH - 0.4) / 2
     _block(slide, 'Annual Management Fees', MARGIN, 1.45, half, 'Annual Management Fees', [
         '▪ We show a high level of transparency. For example, the fees quoted on long-only mutual funds '
