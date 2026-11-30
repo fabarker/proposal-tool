@@ -130,6 +130,11 @@ VARIANT_ALLOCATIONS = {
 # ex-HFs book is offered with the exclusion forced on and its toggle locked.
 VARIANTS_EXCLUDING_RE = ['PMG ESG']
 
+# The base currencies a type is offered in, for a type an admin has limited
+# (D259): UK Tax-Efficient in GBP alone, say. A type absent is offered in
+# every one. Filled from the repository's types (implementationTypes).
+VARIANT_CURRENCIES = {}
+
 # --------------------------------------------------------- tactical tilts ---
 # Tactical asset allocation is an IMPLEMENTATION concept, not a strategic one
 # (D50). No strategic portfolio carries it - the supplying database's names
@@ -193,6 +198,27 @@ def variantForcesExcludeRE(variant) -> bool:
     """Whether *variant* mandates the real-estate exclusion."""
     _implementationTypes.sync()
     return variant in VARIANTS_EXCLUDING_RE
+
+
+def variantCurrencies(variant) -> list:
+    """The base currencies *variant* is limited to (D259); empty, every one."""
+    _implementationTypes.sync()
+    return list(VARIANT_CURRENCIES.get(variant) or [])
+
+
+def variantOffersCurrency(variant, currency) -> bool:
+    """Whether *variant* is offered in a scenario in *currency* (D259)."""
+    limited = variantCurrencies(variant)
+    return not limited or currency in limited
+
+
+def validateVariantCurrency(variant, currency) -> None:
+    """Refuse *variant* in a scenario in *currency* where an admin has
+    limited the type to other base currencies (D259)."""
+    if variant and currency and not variantOffersCurrency(variant, currency):
+        raise ValidationError('variant', '{} is offered in {} only: choose another implementation type '
+                                         'for {}.'.format(variant, _implementationTypes.currencyWords(
+                                             variantCurrencies(variant)), currency))
 
 # Private assets mean Private Equity and Other Private Assets; hedge funds are
 # not private assets (spec 2.5). These allocations hold private assets and are
@@ -751,8 +777,10 @@ def validateBasis(basis: BasisInput) -> None:
         raise ValidationError('hedging', 'Unknown hedging policy {!r}.'.format(basis.hedging))
 
 
-def validateVariant(variant) -> None:
-    """Reject an implementation type outside the offered list (D29).
+def validateVariant(variant, currency=None) -> None:
+    """Reject an implementation type outside the offered list (D29), and,
+    given the scenario's base *currency*, one an admin has limited to other
+    currencies (D259).
 
     Enforced server-side as well as in the UI because the variant decides
     which products a client can be shown at all - an unchecked one would let
@@ -767,6 +795,7 @@ def validateVariant(variant) -> None:
                                              'type.'.format(variant))
         raise ValidationError(
             'variant', 'Unknown implementation type {!r}.'.format(variant))
+    validateVariantCurrency(variant, currency)
 
 
 def validateFeeSchedule(schedule) -> None:
@@ -988,6 +1017,8 @@ def schemaPayload(basis: BasisInput, mandateSize, capabilities: dict,
             'implementationVariants': _implementationTypes.offered(),
             'variantAllocations': VARIANT_ALLOCATIONS,
             'variantsExcludingRealEstate': VARIANTS_EXCLUDING_RE,
+            # the base currencies each limited type is offered in (D259)
+            'variantCurrencies': dict(VARIANT_CURRENCIES),
             # each category's asset classes in the order its lines are listed (D240)
             'assetClassOrders': _assetClassOrder.orders(),
         },

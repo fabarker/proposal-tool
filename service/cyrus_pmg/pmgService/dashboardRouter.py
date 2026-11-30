@@ -38,7 +38,7 @@ from cyrus_pmg.pmgService.scenario import (accountRequests, customAccess, custom
 from cyrus_pmg.pmgService.scenario.registry import getScenarioPort
 from cyrus_pmg.pmgService.scenario.rules import (
     exportFilename, validateBasis, validateCustomFees, validateFeeLevel, validateFeeSchedule,
-    validateKey, validateVariant)
+    validateKey, validateVariant, validateVariantCurrency, variantOffersCurrency)
 from cyrus_pmg.pmgService.scenario.sleeves import sleeveExists
 from cyrus_pmg.pmgService.scenario.types import (
     AnalyticsError,
@@ -221,7 +221,7 @@ def listCategoryProducts(category: str, variant: str = None, currency: str = Non
     (D214). Any signed-in user may read it; whether they may build is
     ``mayBuild``."""
     try:
-        validateVariant(variant)
+        validateVariant(variant, currency)
         if category not in sleeveRepo.categories():
             raise ValidationError('category', 'There is no category {!r}.'.format(category))
         return {'category': category, 'variant': variant,
@@ -248,7 +248,7 @@ def getCustomPortfolioCatalogue(variant: str = None, currency: str = 'USD',
     lines' long-term estimates, for the limits and the figures; and whether
     this caller may build. Any signed-in user may read it."""
     try:
-        validateVariant(variant)
+        validateVariant(variant, currency)
         basis = BasisInput(currency=currency, hedging=hedging)
         validateBasis(basis)
         body = customPortfolio.catalogue(variant)
@@ -332,7 +332,8 @@ def listSleeves(category: str, variant: str = None, currency: str = 'USD',
     """
     basis = BasisInput(currency=currency, hedging=hedging)
     try:
-        validateVariant(variant)
+        # in the base currencies the type is offered in (D259)
+        validateVariant(variant, currency)
         baseKey = _baseKeyFrom(key)
         entity = entities.effective(entity, variant) or None
         served = list(getScenarioPort().list_sleeves(category, basis, variant, baseKey, entity))
@@ -1657,12 +1658,24 @@ def updateScenario(scenarioId: str, payload: dict = Body(...),
         if 'basis' in payload:
             basis = BasisInput.fromDict(payload['basis'] or {})
             validateBasis(basis)
+        # a type in a base currency it is offered in (D259): a write that
+        # moves either keeps the two together
+        currencyNow = (basis or BasisInput.fromDict(current['basis'])).currency
         if 'variant' in payload:
             variant = payload['variant']
-            validateVariant(variant)
+            validateVariant(variant, currencyNow)
+        elif basis is not None and current.get('variant') \
+                and not variantOffersCurrency(current['variant'], currencyNow):
+            # a scenario holding no portfolio yet drops its type, and chooses
+            # again in the new currency as it chose first; one holding
+            # portfolios names the new type in the same write
+            if _holdsPortfolios(current) or any(
+                    field in payload for field in ('sleeves', 'customSleeves', 'customPortfolio')):
+                validateVariantCurrency(current['variant'], currencyNow)
+            variant = ''
         # a custodian only under a type that asks for one (D195): moving to a
         # type that does not clears it, and one named for such a type is not kept
-        typeNow = variant or current.get('variant')
+        typeNow = variant if variant is not None else current.get('variant')
         if not entities.needed(typeNow):
             held = mandate if mandate is not None else MandateInput.fromDict(current['mandate'])
             if held.entity:
@@ -1729,7 +1742,7 @@ def updateScenario(scenarioId: str, payload: dict = Body(...),
             customs = _customSleevesFrom(payload['customSleeves'], current, variant, caller)
         if 'customPortfolio' in payload:
             built = _customPortfolioFrom(payload['customPortfolio'], current, variant, caller)
-        elif variant and variant != current.get('variant') and current.get('customPortfolio'):
+        elif variant is not None and variant != current.get('variant') and current.get('customPortfolio'):
             # the build survives a new type; an approval of it under the old
             # one does not (D171)
             built = _voided(dict(current['customPortfolio']), 'implementation type')
@@ -1746,6 +1759,13 @@ def updateScenario(scenarioId: str, payload: dict = Body(...),
         return _notFound(scenarioId)
     except ValidationError as exc:
         return _validationError(exc)
+
+
+def _holdsPortfolios(state) -> bool:
+    """Whether a scenario holds a portfolio: a strategic one recorded, or a
+    custom portfolio in force (D171)."""
+    return bool(state.get('base') or state.get('comparisons')
+                or (state.get('customPortfolio') or {}).get('active'))
 
 
 _CUSTOM_FIELDS = ('name', 'note', 'mode', 'products')
@@ -2026,6 +2046,7 @@ def _assembleExport(scenarioId: str, port):
         validateFeeSchedule(feeSchedule)
         validateFeeLevel(feeLevel)
     basis = BasisInput.fromDict(state['basis'])
+    validateVariantCurrency(variant, basis.currency)
     mandate = _mandateToDeliver(state)
     entity = _entityToDeliver(mandate, variant)
 
@@ -2231,6 +2252,7 @@ def _assembleCustomExport(state, port):
         validateFeeSchedule(feeSchedule)
         validateFeeLevel(feeLevel)
     basis = BasisInput.fromDict(state['basis'])
+    validateVariantCurrency(variant, basis.currency)
     mandate = _mandateToDeliver(state)
     entity = _entityToDeliver(mandate, variant)
     built = state['customPortfolio']

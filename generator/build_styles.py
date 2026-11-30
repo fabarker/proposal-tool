@@ -559,6 +559,8 @@ main{display:block}
 .basis-confirm p{margin:0 0 9px;font-size:13.5px;color:var(--rail-ink,#fff)}
 .basis-confirm div{display:flex;gap:8px}
 .basis-confirm .btn{padding:7px 12px;font-size:12.5px;flex:1}
+/* the type to move to, where the one in force is not offered there (D259) */
+.basis-confirm .basis-type{flex-direction:column;gap:6px;margin:0 0 10px}
 
 /* built-list status notes */
 .built-status{font-size:11.5px;color:var(--rail-ink-3);margin-left:6px}

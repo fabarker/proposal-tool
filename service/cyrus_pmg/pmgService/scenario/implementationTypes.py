@@ -5,8 +5,9 @@ it: the allocations it offers (rules.VARIANT_ALLOCATIONS), whether it leaves
 real assets out (rules.VARIANTS_EXCLUDING_RE) and whether it asks for a
 custodian (entities.CUSTODY_TYPES). They are data now, kept in the
 repository's Models > Implementation Types page: each type its name, its
-place in the selector, those three settings, whether PWAs are offered it,
-and whether it has been removed.
+place in the selector, those three settings, the base currencies it is
+offered in (D259), whether PWAs are offered it, and whether it has been
+removed.
 
 - A NEW type starts with no sleeves and is not offered to PWAs: an admin
   builds or shares its sleeves in the repository, then offers it. Anything
@@ -19,12 +20,19 @@ and whether it has been removed.
   hidden until it comes back; a shared one is offered under the rest, and
   drops it for good if saved meanwhile. A proposal delivered under it keeps
   its name; one still open on it is asked to choose another.
+- A type is offered in EVERY base currency unless an admin names the ones
+  it is for (D259): UK Tax-Efficient in GBP alone, say. Kept as a list, and
+  an empty one is every currency, those the strategic universe adds later
+  too. A PWA is offered the type only in a scenario of one of its
+  currencies; the service refuses it in any other; and a scenario moving to
+  a currency its type is not offered in chooses another type with the move.
 - A type's name is fixed once made (a rename is a code change, renames.py).
   The last type offered cannot be withdrawn or removed.
 
-The three lists the code reads them through - sleeveRepo.VARIANTS (every
-type not removed, in order), rules.VARIANT_ALLOCATIONS and
-rules.VARIANTS_EXCLUDING_RE, entities.CUSTODY_TYPES - are filled in place
+The lists the code reads them through - sleeveRepo.VARIANTS (every type
+not removed, in order), rules.VARIANT_ALLOCATIONS,
+rules.VARIANTS_EXCLUDING_RE and rules.VARIANT_CURRENCIES,
+entities.CUSTODY_TYPES - are filled in place
 from what is saved, whenever the repository's file has moved (``sync``,
 called as the file is opened), so every worker follows a change.
 
@@ -76,6 +84,26 @@ def _text(value) -> str:
     return ' '.join(str(value if value is not None else '').split())
 
 
+def _codes(value) -> list:
+    """Currency codes, upper case, each once, in the order given."""
+    out = []
+    for code in value if isinstance(value, (list, tuple)) else []:
+        code = _text(code).upper()
+        if code and code not in out:
+            out.append(code)
+    return out
+
+
+def baseCurrencies() -> list:
+    """The base currencies a scenario may be in: the strategic universe's,
+    in its order. None where the universe cannot be read."""
+    from . import rules
+    try:
+        return list(rules._derived()['CURRENCIES'])
+    except Exception:
+        return None
+
+
 def _clean(t) -> dict:
     """A type as kept, every field in place."""
     return {'name': _text(t.get('name')),
@@ -83,6 +111,8 @@ def _clean(t) -> dict:
             if t.get('allocations') is not None else [],
             'excludesRealAssets': bool(t.get('excludesRealAssets')),
             'custodian': bool(t.get('custodian')),
+            # the base currencies it is offered in; none named, every one (D259)
+            'currencies': _codes(t.get('currencies')),
             'offered': True if t.get('offered') is None else bool(t.get('offered')),
             'removed': bool(t.get('removed')),
             'createdBy': t.get('createdBy') or '', 'createdAt': t.get('createdAt') or ''}
@@ -126,6 +156,8 @@ def _fill(entry) -> None:
     rules.VARIANT_ALLOCATIONS.update({t['name']: list(t['allocations']) for t in live})
     rules.VARIANTS_EXCLUDING_RE[:] = [t['name'] for t in live if t['excludesRealAssets']]
     entities.CUSTODY_TYPES[:] = [t['name'] for t in live if t['custodian']]
+    rules.VARIANT_CURRENCIES.clear()
+    rules.VARIANT_CURRENCIES.update({t['name']: list(t['currencies']) for t in live if t['currencies']})
 
 
 def sync(force=False) -> dict:
@@ -191,8 +223,13 @@ def describe() -> dict:
         for name in str(row['variant'] or '').split(_SEP):
             if name:
                 counts[name] = counts.get(name, 0) + 1
+    known = baseCurrencies()
+    if known is None:
+        known = sorted({c for t in entry['types'] for c in t['currencies']})
     return {'types': [dict(t, sleeves=counts.get(t['name'], 0)) for t in entry['types']],
-            'allocations': list(ALLOCATIONS), 'revision': entry['revision'],
+            'allocations': list(ALLOCATIONS),
+            # what a type's base currencies are ticked from (D259)
+            'currencies': known, 'revision': entry['revision'],
             'updatedBy': entry['updatedBy'], 'updatedAt': entry['updatedAt'],
             'seeded': entry['revision'] == 0}
 
@@ -203,6 +240,7 @@ def _check(types, before) -> list:
     if len(types) > TYPES_MAX:
         raise ValidationError('types', 'Keep to {} implementation types.'.format(TYPES_MAX))
     old = {t['name'].lower(): t for t in before['types']}
+    known = baseCurrencies()
     seen, out = set(), []
     for raw in types:
         if not isinstance(raw, dict):
@@ -224,6 +262,15 @@ def _check(types, before) -> list:
             raise ValidationError('types', 'A type keeps its name: {} cannot become {}.'.format(was['name'], name))
         if not t['removed'] and not t['allocations']:
             raise ValidationError('types', '{} offers no allocation: tick at least one.'.format(name))
+        if t['currencies'] and known is not None:
+            # in the universe's order; every one of them is every currency (D259)
+            named = t['currencies']
+            t['currencies'] = [c for c in known if c in named]
+            if not t['currencies']:
+                raise ValidationError('types', '{} is offered in no base currency: tick at least one.'
+                                      .format(name))
+            if len(t['currencies']) == len(known):
+                t['currencies'] = []
         t['createdBy'] = was['createdBy'] if was else ''
         t['createdAt'] = was['createdAt'] if was else ''
         if was is not None and set(was['allocations']) == set(t['allocations']):
@@ -259,10 +306,19 @@ def _changes(before, after) -> list:
         if was['custodian'] != t['custodian']:
             words.append('{} {}'.format(t['name'], 'asks for a custodian' if t['custodian']
                                         else 'no longer asks for a custodian'))
+        if was['currencies'] != t['currencies']:
+            words.append('{} offered in {}'.format(t['name'], currencyWords(t['currencies']) + ' only'
+                                                    if t['currencies'] else 'every base currency'))
     if [t['name'] for t in before if not t['removed']] != [t['name'] for t in after if not t['removed']] \
             and not any('added' in w or 'removed' in w or 'put back' in w for w in words):
         words.append('Order: ' + ', '.join(t['name'] for t in after if not t['removed']))
     return words
+
+
+def currencyWords(codes) -> str:
+    """*GBP*, *GBP and EUR*, *USD, GBP and EUR*."""
+    codes = list(codes)
+    return codes[0] if len(codes) == 1 else ', '.join(codes[:-1]) + ' and ' + codes[-1]
 
 
 def save(types, base=None, user='', note='') -> dict:

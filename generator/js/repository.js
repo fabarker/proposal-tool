@@ -12183,8 +12183,8 @@ document.addEventListener('dragend', function () {
 
 /* ---- Implementation Types (D241) ------------------------------------------
    Every type in the selector's order, with the allocations it offers,
-   whether it leaves real assets out, whether it asks for a custodian and
-   whether PWAs are offered it. A new type starts with no sleeves and is not
+   whether it leaves real assets out, whether it asks for a custodian, the
+   base currencies it is offered in (D259) and whether PWAs are offered it. A new type starts with no sleeves and is not
    offered until its sleeves are built; a removed one is kept to put back.
    Saved whole, as a new revision. */
 var typ = { data: null, loaded: false, busy: false, error: null, draft: null, note: '', saving: false,
@@ -12203,8 +12203,16 @@ async function loadTypes() {
 }
 function typRows() { return typ.draft || (typ.data ? typ.data.types : []); }
 function typStart() {
-  if (!typ.draft) typ.draft = typ.data.types.map(function (t) { return Object.assign({}, t, { allocations: t.allocations.slice() }); });
+  if (!typ.draft) typ.draft = typ.data.types.map(function (t) {
+    return Object.assign({}, t, { allocations: t.allocations.slice(), ccys: typCcys(t).slice() });
+  });
   typ.flash = '';
+}
+/* the base currencies ticked for a type: in a draft, as ticked; saved, the
+   ones it is limited to, or every one where it is not (D259) */
+function typCcys(t) {
+  if (t.ccys) return t.ccys;
+  return (t.currencies && t.currencies.length) ? t.currencies : (typ.data.currencies || []);
 }
 function typSaved(name) { return ((typ.data && typ.data.types) || []).some(function (t) { return t.name === name; }); }
 /* what stops a save, in words */
@@ -12215,6 +12223,7 @@ function typProblems(rows) {
     if (seen[key]) out.push('Two types are called ' + t.name + '.');
     seen[key] = true;
     if (!t.removed && !t.allocations.length) out.push(t.name + ' offers no allocation: tick at least one.');
+    if (!t.removed && !typCcys(t).length) out.push(t.name + ' is offered in no base currency: tick at least one.');
   });
   if (!rows.some(function (t) { return t.offered && !t.removed && typSaved(t.name); })) out.push('At least one type must be offered to PWAs.');
   return out;
@@ -12223,7 +12232,7 @@ function typesViewHtml() {
   if (!typ.data) {
     return '<div class="aco-b"><p class="repo-loading">' + (typ.error ? esc(typ.error) : 'Loading the implementation types…') + '</p></div>';
   }
-  var rows = typRows(), allocs = typ.data.allocations;
+  var rows = typRows(), allocs = typ.data.allocations, ccys = typ.data.currencies || [];
   var live = rows.map(function (t, i) { return { t: t, i: i }; }).filter(function (x) { return !x.t.removed; });
   var gone = rows.map(function (t, i) { return { t: t, i: i }; }).filter(function (x) { return x.t.removed; });
   var box = function (attr, on, label, disabled, title) {
@@ -12246,13 +12255,20 @@ function typesViewHtml() {
         }).join('')
       + '<td class="c">' + box('data-typra="' + i + '"', t.excludesRealAssets, t.name + ' leaves real assets out') + '</td>'
       + '<td class="c">' + box('data-typcust="' + i + '"', t.custodian, t.name + ' asks for a custodian') + '</td>'
+      + '<td class="typ-ccy">' + ccys.map(function (c) {
+          return '<label class="typ-ccy-l">' + box('data-typccy="' + i + '|' + esc(c) + '"', typCcys(t).indexOf(c) !== -1,
+            t.name + ' offered in ' + c) + esc(c) + '</label>';
+        }).join('')
+      + (typCcys(t).length && typCcys(t).length < ccys.length
+          ? '<small class="typ-ccy-only">' + esc(typCcys(t).join(', ')) + ' scenarios only</small>'
+          : '<small class="typ-ccy-all">every base currency</small>') + '</td>'
       + '<td class="num">' + (isNew ? '—' : sleeves) + '</td>'
       + '<td><button type="button" class="btn btn-danger sm" data-typrm="' + i + '">' + (isNew ? 'Drop' : 'Remove') + '</button></td></tr>';
   }).join('');
   var head = '<tr><th></th><th scope="col">Type</th><th scope="col" class="c">Offered to PWAs</th>'
     + allocs.map(function (a) { return '<th scope="col" class="c">' + esc(a) + '</th>'; }).join('')
     + '<th scope="col" class="c">Leaves real assets out</th><th scope="col" class="c">Asks for a custodian</th>'
-    + '<th scope="col" class="num">Sleeves</th><th></th></tr>';
+    + '<th scope="col">Base currencies</th><th scope="col" class="num">Sleeves</th><th></th></tr>';
   var removed = gone.length ? '<div class="typ-gone"><h4>Removed · ' + gone.length + '</h4><ul>'
     + gone.map(function (x) {
         return '<li><b>' + esc(x.t.name) + '</b> <span class="sv-hint">' + (x.t.sleeves || 0) + ' sleeve' + ((x.t.sleeves || 0) === 1 ? '' : 's')
@@ -12265,6 +12281,8 @@ function typesViewHtml() {
     + '<p>The types a PWA chooses from, in this order. A new type starts with no sleeves and is not offered to PWAs: '
     + 'build or share its sleeves under Models · Sleeves, then tick Offered. A removed type leaves the selector and the '
     + 'repository; its sleeves are kept and come back with it. A proposal already delivered keeps its type. '
+    + 'A type is offered in every base currency until you untick some: PWAs then see it only in scenarios in the '
+    + 'ones left ticked. '
     + 'PWAs see a change when they next open or reload a proposal.</p>'
     + '<p class="aco-who">' + who + (typ.flash ? ' <b>' + esc(typ.flash) + '</b>' : '') + '</p></div>'
     + '<div class="typ-wrap"><table class="typ-t"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>'
@@ -12291,8 +12309,12 @@ async function typSave() {
   try {
     var r = await api('PUT', '/scenario/repository/implementation-types', {
       types: typ.draft.map(function (t) {
+        /* every currency ticked is none named: the type is then offered in
+           any the strategic universe adds later too (D259) */
+        var ccys = typCcys(t), every = typ.data.currencies || [];
         return { name: t.name, allocations: t.allocations, excludesRealAssets: !!t.excludesRealAssets,
-                 custodian: !!t.custodian, offered: !!t.offered, removed: !!t.removed };
+                 custodian: !!t.custodian, offered: !!t.offered, removed: !!t.removed,
+                 currencies: ccys.length === every.length ? [] : every.filter(function (c) { return ccys.indexOf(c) !== -1; }) };
       }), base: typ.data.revision, note: typ.note });
     if (!r) return;
     if (!r.ok) { typ.error = r.body.error || ('Could not save (' + r.status + ')'); return; }
@@ -12312,7 +12334,7 @@ function typAdd() {
   }
   typStart();
   typ.draft.push({ name: name, allocations: typ.data.allocations.slice(), excludesRealAssets: false, custodian: false,
-                   offered: false, removed: false, sleeves: 0 });
+                   currencies: [], ccys: (typ.data.currencies || []).slice(), offered: false, removed: false, sleeves: 0 });
   typ.newName = ''; typ.error = null; render();
 }
 function typClick(ds) {
@@ -12348,6 +12370,16 @@ document.addEventListener('change', function (e) {
   if (d.typoffer !== undefined) { typStart(); typ.draft[at(d.typoffer)].offered = e.target.checked; render(); return; }
   if (d.typra !== undefined) { typStart(); typ.draft[at(d.typra)].excludesRealAssets = e.target.checked; render(); return; }
   if (d.typcust !== undefined) { typStart(); typ.draft[at(d.typcust)].custodian = e.target.checked; render(); return; }
+  if (d.typccy !== undefined) {
+    typStart();
+    var held = typ.draft[at(d.typccy)], code = d.typccy.split('|').slice(1).join('|');
+    var ticked = held.ccys.filter(function (c) { return c !== code; });
+    if (e.target.checked) ticked.push(code);
+    held.ccys = (typ.data.currencies || []).filter(function (c) { return ticked.indexOf(c) !== -1; });
+    render();
+    var again = document.querySelector('[data-typccy="' + d.typccy.replace(/"/g, '\\"') + '"]'); if (again) again.focus();
+    return;
+  }
   if (d.typalloc !== undefined) {
     typStart();
     var t = typ.draft[at(d.typalloc)], a = d.typalloc.split('|').slice(1).join('|');

@@ -248,3 +248,160 @@ def test_the_pages_and_routes(store, monkeypatch):
                   "'/scenario/repository/implementation-types'", "'/scenario/repository/asset-class-order'",
                   'App.setAssetClassOrders(r.body.orders)'):
         assert words in page
+
+
+# ------------------------------------------- a type's base currencies (D259) ---
+
+UK = 'UK_Tax-Efficient'          # _with's way of writing UK Tax-Efficient
+
+
+def _ukTaxEfficient(currencies=('GBP',)):
+    d = implementationTypes.describe()
+    out = implementationTypes.save(_with(d['types'], **{UK: {'allocations': ['Full', 'ex-Alts'],
+                                                                     'currencies': list(currencies)}}),
+                                   base=d['revision'], user='alice')
+    return implementationTypes.save(_with(out['types'], **{UK: {'offered': True}}), base=out['revision'])
+
+
+def test_a_type_is_offered_in_the_base_currencies_an_admin_names(store):
+    d = implementationTypes.describe()
+    assert d['currencies'] == ['USD', 'GBP', 'CHF', 'EUR'], 'what the page ticks from: the universe\'s'
+    assert all(t['currencies'] == [] for t in d['types']), 'the four came offered in every currency'
+    out = _ukTaxEfficient(['gbp'])
+    uk = out['types'][-1]
+    assert (uk['name'], uk['currencies'], uk['offered']) == ('UK Tax-Efficient', ['GBP'], True)
+    assert rules.VARIANT_CURRENCIES == {'UK Tax-Efficient': ['GBP']}
+    assert rules.variantOffersCurrency('UK Tax-Efficient', 'GBP')
+    assert not rules.variantOffersCurrency('UK Tax-Efficient', 'USD')
+    assert rules.variantOffersCurrency('PMG Standard', 'CHF'), 'none named, every one'
+    rules.validateVariant('UK Tax-Efficient', 'GBP')
+    rules.validateVariant('UK Tax-Efficient')                    # no currency, no question asked
+    with pytest.raises(ValidationError, match='UK Tax-Efficient is offered in GBP only: choose another '
+                                              'implementation type for USD.'):
+        rules.validateVariant('UK Tax-Efficient', 'USD')
+    # two currencies, in the universe's order; every one is none named
+    out = implementationTypes.save(_with(out['types'], **{UK: {'currencies': ['EUR', 'GBP']}}),
+                                   base=out['revision'])
+    assert out['types'][-1]['currencies'] == ['GBP', 'EUR']
+    with pytest.raises(ValidationError, match='offered in GBP and EUR only'):
+        rules.validateVariant('UK Tax-Efficient', 'CHF')
+    out = implementationTypes.save(_with(out['types'], **{UK: {'currencies': ['EUR', 'CHF', 'USD', 'GBP']}}),
+                                   base=out['revision'])
+    assert out['types'][-1]['currencies'] == [] and rules.VARIANT_CURRENCIES == {}
+    with pytest.raises(ValidationError, match='offered in no base currency'):
+        implementationTypes.save(_with(out['types'], **{UK: {'currencies': ['XYZ']}}), base=out['revision'])
+    assert implementationTypes.currencyWords(['USD', 'GBP', 'EUR']) == 'USD, GBP and EUR'
+
+
+def test_the_history_names_the_currencies(store):
+    out = _ukTaxEfficient()
+    out = implementationTypes.save(_with(out['types'], PMG_Standard={'currencies': ['USD', 'EUR']}),
+                                   base=out['revision'], note='trial')
+    conn = sleeveRepo.connection()
+    try:
+        notes = [r['note'] for r in conn.execute("SELECT note FROM policyHistory WHERE kind = 'implementationTypes' "
+                                                 "ORDER BY revision")]
+    finally:
+        conn.close()
+    assert notes[-1] == 'PMG Standard offered in USD and EUR only. trial'
+    out = implementationTypes.save(_with(out['types'], PMG_Standard={'currencies': []}), base=out['revision'])
+    conn = sleeveRepo.connection()
+    try:
+        last = conn.execute("SELECT note FROM policyHistory WHERE kind = 'implementationTypes' "
+                            "ORDER BY revision DESC").fetchone()['note']
+    finally:
+        conn.close()
+    assert last == 'PMG Standard offered in every base currency'
+
+
+def test_a_scenario_keeps_its_type_and_its_currency_together(store, monkeypatch):
+    from test_scenario_backend import BASIS, PORT, _sleeveMap   # noqa: F401  (the fixtures' port)
+    _ukTaxEfficient()
+    client, pwa, admin = _client(monkeypatch)
+    schema = client.get('/api/v1/scenario/schema?currency=USD', headers=pwa).json()
+    assert 'UK Tax-Efficient' in schema['options']['implementationVariants']
+    assert schema['options']['variantCurrencies'] == {'UK Tax-Efficient': ['GBP']}
+
+    def made(currency):
+        r = client.post('/api/v1/scenario', headers=pwa, json={
+            'mandate': {'topAccountSize': 1e9, 'mandateSize': 1e9, 'primaryPwa': 'A. Castellanos — Madrid'},
+            'basis': {'currency': currency, 'hedging': 'Hedged'}})
+        assert r.status_code == 200, r.text
+        return '/api/v1/scenario/' + r.json()['id']
+
+    # not chosen in a currency it is not offered in
+    usd = made('USD')
+    refused = client.put(usd, headers=pwa, json={'variant': 'UK Tax-Efficient'})
+    assert refused.status_code == 422 and refused.json()['field'] == 'variant'
+    assert refused.json()['error'] == ('UK Tax-Efficient is offered in GBP only: choose another '
+                                       'implementation type for USD.')
+    # chosen in GBP; a move to USD before any portfolio drops it, to choose again
+    gbp = made('GBP')
+    assert client.put(gbp, headers=pwa, json={'variant': 'UK Tax-Efficient'}).json()['variant'] == 'UK Tax-Efficient'
+    moved = client.put(gbp, headers=pwa, json={'basis': {'currency': 'USD', 'hedging': 'Hedged'}})
+    assert moved.status_code == 200 and moved.json()['variant'] in ('', None)
+    assert moved.json()['basis']['currency'] == 'USD'
+    # and its library is not served in USD
+    lib = client.get('/api/v1/scenario/sleeves?category=Public%20Equity&variant=UK%20Tax-Efficient'
+                     '&currency=USD&hedging=Hedged', headers=pwa)
+    assert lib.status_code == 422 and 'GBP only' in lib.json()['error']
+    # holding a portfolio, the move names the new type in the same write
+    assert client.put(gbp, headers=pwa, json={'basis': {'currency': 'GBP', 'hedging': 'Hedged'},
+                                             'variant': 'UK Tax-Efficient'}).status_code == 200
+    key = {'currency': 'GBP', 'riskLevel': 'Moderate', 'allocationType': 'ex-Alts', 'excludeRealAssets': False}
+    built = client.post(gbp + '/portfolio', headers=pwa, json={'key': key, 'role': 'base'})
+    assert built.status_code == 200, built.text
+    alone = client.put(gbp, headers=pwa, json={'basis': {'currency': 'USD', 'hedging': 'Hedged'}})
+    assert alone.status_code == 422 and alone.json()['field'] == 'variant'
+    assert client.get(gbp, headers=pwa).json()['basis']['currency'] == 'GBP', 'nothing kept of a refused write'
+    both = client.put(gbp, headers=pwa, json={'basis': {'currency': 'USD', 'hedging': 'Hedged'},
+                                             'variant': 'PMG Standard'})
+    assert both.status_code == 200 and both.json()['variant'] == 'PMG Standard'
+    # a type limited after a proposal was built on it: the export refuses, and says why
+    eur = made('EUR')
+    assert client.put(eur, headers=pwa, json={'variant': 'PMG Standard'}).status_code == 200
+    key = {'currency': 'EUR', 'riskLevel': 'Moderate', 'allocationType': 'ex-Alts', 'excludeRealAssets': False}
+    assert client.post(eur + '/portfolio', headers=pwa, json={'key': key, 'role': 'base'}).status_code == 200
+    d = implementationTypes.describe()
+    implementationTypes.save(_with(d['types'], PMG_Standard={'currencies': ['USD', 'GBP']}), base=d['revision'])
+    exported = client.post(eur + '/export', headers=pwa)
+    assert exported.status_code == 422 and exported.json()['field'] == 'variant'
+    assert 'PMG Standard is offered in USD and GBP only' in exported.json()['error']
+
+
+def test_the_pages_offer_a_type_in_its_currencies_only():
+    core, repo = _page('core.js'), _page('repository.js')
+    for words in ("function variantOffersCurrency(name, currency)", "dropTypeOutside(state.basis.currency);",
+                  "' only') + '</option>'", 'id="basistype"', "write = { basis: state.basis, variant: newType }",
+                  "(needType && !state.basisType ? ' disabled' : '')"):
+        assert words in core, words
+    for words in ("'<th scope=\"col\">Base currencies</th>", "data-typccy=\"",
+                  "currencies: ccys.length === every.length ? [] :", "' is offered in no base currency: tick at least one.'"):
+        assert words in repo, words
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node not available')
+    region = core[core.index('function variantCurrencies(name)'):core.index('async function fetchSchema()')]
+    script = r'''
+const log = [];
+var state = { variant: 'UK Tax-Efficient', basis: { currency: 'USD' }, mandate: { entity: 'gsi' },
+  sleeves: { 'Public Equity': 'X' }, customSleeves: {}, sleeveLib: { a: 1 }, customLib: {}, cpLib: {}, cpConfirm: 1,
+  baseDraft: {}, schema: { options: { variantCurrencies: { 'UK Tax-Efficient': ['GBP'] } } } };
+function opt(path, fallback) { var n = state.schema; path.split('.').forEach(function (p) { n = n && n[p]; });
+  return n == null ? fallback : n; }
+function custodyNeeded() { return false; }
+function announce(kind, msg) { log.push(msg); }
+''' + region + r'''
+const out = { gbp: variantOffersCurrency('UK Tax-Efficient', 'GBP'), usd: variantOffersCurrency('UK Tax-Efficient', 'USD'),
+  other: variantOffersCurrency('PMG Standard', 'USD'), words: currencyWords(['USD', 'GBP', 'EUR']) };
+dropTypeOutside('GBP'); out.keptInGbp = state.variant;
+dropTypeOutside('USD');
+out.after = { variant: state.variant, sleeves: state.sleeves, entity: state.mandate.entity };
+out.log = log;
+process.stdout.write(JSON.stringify(out));
+'''
+    got = json.loads(subprocess.run([node, '-e', script], capture_output=True, text=True, check=True).stdout)
+    assert (got['gbp'], got['usd'], got['other'], got['words']) == (True, False, True, 'USD, GBP and EUR')
+    assert got['keptInGbp'] == 'UK Tax-Efficient'
+    assert got['after'] == {'variant': None, 'sleeves': {}, 'entity': ''}
+    assert got['log'] == ['UK Tax-Efficient is offered in GBP only: choose an implementation type for USD.']

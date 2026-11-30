@@ -1021,9 +1021,10 @@ def test_the_page_offers_one_download_and_awaits_its_writes():
     with open(os.path.join(root, 'js', 'core.js'), encoding='utf-8') as handle:
         core = handle.read()
     assert core.count("trackWrite(apiFetch('/scenario/'"
-                      " + encodeURIComponent(state.scenarioId), {") == 10, \
+                      " + encodeURIComponent(state.scenarioId), {") == 11, \
         'six fire-and-forget writes, the custom sleeves\' (D170), the custom portfolio\'s (D171), ' \
-        'the custodian\'s (D195) and a notice\'s confirmation or decline (D199), each tracked'
+        'the custodian\'s (D195), a notice\'s confirmation or decline (D199) and a new currency\'s ' \
+        'type (D259), each tracked'
     assert 'writesSettled: writesSettled,' in core
     with open(os.path.join(root, 'js', 'implementation.js'), encoding='utf-8') as handle:
         impl = handle.read()

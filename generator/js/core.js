@@ -81,6 +81,7 @@ var state = {
   cpConfirm: null,
   exporting: { status: 'idle', error: null },
   basisDraft: null,                 /* pending basis change awaiting confirmation */
+  basisType: '',                    /* the type chosen with it, where the one in force is not offered there (D259) */
   /* The base tier's unfinished answer. The key is built from these three the
      moment they are enough (D54): a risk level with no allocation types - an
      all-equity book - is enough on its own. */
@@ -509,6 +510,50 @@ function variantForcesExcludeRE(name) {
   return opt('options.variantsExcludingRealEstate', []).indexOf(name) !== -1;
 }
 
+/* The base currencies a type is limited to, read from the schema; empty, it
+   is offered in every one (D259). */
+function variantCurrencies(name) {
+  return (opt('options.variantCurrencies', {}) || {})[name] || [];
+}
+function variantOffersCurrency(name, currency) {
+  var limited = variantCurrencies(name);
+  return !limited.length || limited.indexOf(currency) !== -1;
+}
+function currencyWords(codes) {
+  return codes.length === 1 ? codes[0]
+    : codes.slice(0, -1).join(', ') + ' and ' + codes[codes.length - 1];
+}
+/* A scenario holding no portfolio that moves to a currency its type is not
+   offered in drops the type, and chooses again as it chose first; the
+   service does the same with the basis it is sent (D259). */
+function dropTypeOutside(currency) {
+  var name = state.variant;
+  if (!name || variantOffersCurrency(name, currency)) return;
+  resetForType(null);
+  announce('assertive', name + ' is offered in ' + currencyWords(variantCurrencies(name))
+    + ' only: choose an implementation type for ' + currency + '.');
+}
+/* What a new type, or none, takes with it from the page: the libraries and
+   every choice made from one (D29), a half-made base selection (D49), and a
+   custodian the type does not ask for (D195). */
+function resetForType(name, entity) {
+  state.mandate = Object.assign({}, state.mandate, { entity: name && custodyNeeded(name) ? entity || '' : '' });
+  state.variant = name;
+  state.sleeveLib = {};
+  state.sleeves = {};
+  /* a custom sleeve holds the old type's products: it goes with the rest (D170) */
+  state.customSleeves = {};
+  state.customLib = {};
+  /* a custom portfolio is kept through a new type (D171); what it is built
+     from is the new type's */
+  state.cpLib = { key: null, status: 'idle', data: null, error: null };
+  state.cpConfirm = null;
+  /* The base draft was assembled against the previous variant's allocations,
+     so a half-made selection is discarded rather than silently carried into a
+     variant that may not offer it. */
+  state.baseDraft = { allocationType: '', excludeRealAssets: false, riskLevel: '' };
+}
+
 async function fetchSchema() {
   state.schemaStatus = 'loading';
   refresh();
@@ -795,26 +840,64 @@ function requestBasisChange(field, value) {
       && draftBasis.hedging === state.basis.hedging) {
     state.basisDraft = null; refresh(); return;
   }
-  if (!state.columns.length) {
-    /* nothing to rebuild: apply immediately */
+  if (!state.columns.length && !cpActive()) {
+    /* nothing to rebuild: apply immediately, and a type not offered in the
+       new currency is chosen again (D259) */
     state.basis = draftBasis;
     state.basisDraft = null;
+    dropTypeOutside(state.basis.currency);
     persistBasis();
     fetchSchema();
     return;
   }
   state.basisDraft = draftBasis;   /* select updates optimistically; no request */
+  state.basisType = '';
   refresh();
 }
 
-function cancelBasisChange() { state.basisDraft = null; refresh(); }
+/* Whether the basis waiting to be confirmed needs another type: the one in
+   force is not offered in its currency (D259). */
+function basisNeedsType() {
+  return !!(state.basisDraft && state.variant
+            && !variantOffersCurrency(state.variant, state.basisDraft.currency));
+}
+
+function cancelBasisChange() { state.basisDraft = null; state.basisType = ''; refresh(); }
 
 async function confirmBasisChange() {
   if (!state.basisDraft) return;
+  /* a type not offered in the new currency goes with the move, for the one
+     chosen beside it, in the same write (D259) */
+  var newType = basisNeedsType() ? state.basisType : null;
+  if (basisNeedsType() && !newType) return;
+  var wasType = state.variant;
   state.basis = state.basisDraft;
   state.basisDraft = null;
+  state.basisType = '';
   state.rebuilding = true;
-  persistBasis();
+  if (newType) {
+    var had = Object.keys(state.sleeves).length + Object.keys(state.customSleeves).length;
+    resetForType(newType, custodian());
+    var write = { basis: state.basis, variant: newType };
+    if (custodyNeeded(newType)) write.mandate = state.mandate;
+    refresh();
+    /* persisted first, and waited for: every portfolio is resolved against
+       the type and the currency the service holds (D49) */
+    variantPending = trackWrite(apiFetch('/scenario/' + encodeURIComponent(state.scenarioId), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(write)
+    })).then(function (body) {
+      if (body && 'customPortfolio' in body) state.customPortfolio = body.customPortfolio;
+    }).catch(function (err) { showAlert('error', err.message || String(err)); });
+    await variantPending;
+    variantPending = null;
+    announce('assertive', wasType + ' is offered in ' + currencyWords(variantCurrencies(wasType))
+      + ' only: the implementation type is now ' + newType + '.' + (had ? ' ' + had + ' sleeve choice'
+      + (had === 1 ? '' : 's') + ' cleared - the library has changed.' : ''));
+  } else {
+    persistBasis();
+  }
 
   /* fetch the new schema first; unavailable combinations are dropped and
      named; survivors re-resolve keeping their combination (spec 11.4) */
@@ -989,23 +1072,9 @@ async function setVariant(name, entity) {
     }
     entity = custodian();
   }
-  state.mandate = Object.assign({}, state.mandate, { entity: custodyNeeded(name) ? entity || '' : '' });
   var had = Object.keys(state.sleeves).length + Object.keys(state.customSleeves).length;
   var hadBase = state.columns[0] || null;
-  state.variant = name;
-  state.sleeveLib = {};
-  state.sleeves = {};
-  /* a custom sleeve holds the old type's products: it goes with the rest (D170) */
-  state.customSleeves = {};
-  state.customLib = {};
-  /* a custom portfolio is kept through a new type (D171); what it is built
-     from is the new type's */
-  state.cpLib = { key: null, status: 'idle', data: null, error: null };
-  state.cpConfirm = null;
-  /* The base draft was assembled against the previous variant's allocations,
-     so a half-made selection is discarded rather than silently carried into a
-     variant that may not offer it. */
-  state.baseDraft = { allocationType: '', excludeRealAssets: false, riskLevel: '' };
+  resetForType(name, entity);
   refresh();
 
   /* Persist FIRST, and wait for it. The server validates every resolve against
@@ -1945,9 +2014,30 @@ function renderBasis() {
     var what = (state.basisDraft.currency !== state.basis.currency)
       ? 'in ' + esc(state.basisDraft.currency)
       : 'with ' + esc(state.basisDraft.hedging) + ' hedging';
+    /* the type in force is not offered in the new currency: the PWA chooses
+       the one to move to, from those that are (D259) */
+    var needType = basisNeedsType();
+    var typeHtml = '';
+    if (needType) {
+      var ccy = state.basisDraft.currency;
+      var here = opt('options.implementationVariants', []).filter(function (v) {
+        return variantOffersCurrency(v, ccy);
+      });
+      typeHtml = '<p>' + esc(state.variant) + ' is offered in '
+        + esc(currencyWords(variantCurrencies(state.variant))) + ' only.</p>'
+        + '<div class="field basis-type"><label for="basistype">Implementation Type in ' + esc(ccy) + '</label>'
+        + '<select id="basistype"><option value=""' + (state.basisType ? '' : ' selected') + '>Select…</option>'
+        + here.map(function (v) {
+            return '<option value="' + esc(v) + '"' + (v === state.basisType ? ' selected' : '') + '>' + esc(v) + '</option>';
+          }).join('') + '</select></div>';
+    }
+    var ask = count ? 'Rebuild ' + count + ' portfolio' + (count === 1 ? '' : 's') + ' ' + what + '?'
+      : 'Move the custom portfolio ' + what + '?';
     html += '<div class="basis-confirm" role="group" aria-label="Confirm basis change">'
-      + '<p>Rebuild ' + count + ' portfolio' + (count === 1 ? '' : 's') + ' ' + what + '?</p>'
-      + '<div><button type="button" class="btn btn-primary" id="basis-apply">Rebuild</button>'
+      + typeHtml
+      + '<p>' + ask + '</p>'
+      + '<div class="basis-acts"><button type="button" class="btn btn-primary" id="basis-apply"'
+      + (needType && !state.basisType ? ' disabled' : '') + '>Rebuild</button>'
       + '<button type="button" class="btn btn-ghost" id="basis-cancel">Cancel</button></div></div>';
   }
   el.innerHTML = html;
@@ -2025,13 +2115,19 @@ function renderBase() {
   if (forceExRA && canRA) exRA = true;
 
   var variants = opt('options.implementationVariants', []);
+  var ccyNow = state.basis.currency;
   var variantOptions = (variant ? '' : '<option value="" selected>Select…</option>')
     /* a type no longer offered (D241) still shows as the one this proposal is
        on, until another is chosen */
     + (variant && variants.indexOf(variant) === -1
         ? '<option value="' + esc(variant) + '" selected disabled>' + esc(variant) + ' — no longer offered</option>' : '')
+    /* a type limited to other base currencies is greyed, with the ones it is
+       for (D259); one this proposal is on all the same - its currencies
+       changed since - shows until another is chosen */
     + variants.map(function (v) {
-        return '<option' + (v === variant ? ' selected' : '') + '>' + esc(v) + '</option>';
+        var here = variantOffersCurrency(v, ccyNow);
+        return '<option value="' + esc(v) + '"' + (v === variant ? ' selected' : '') + (here ? '' : ' disabled') + '>'
+          + esc(v) + (here ? '' : ' — ' + esc(currencyWords(variantCurrencies(v))) + ' only') + '</option>';
       }).join('');
 
   /* A custom portfolio (D171) is an allocation choice: "Custom", under the
@@ -5432,6 +5528,8 @@ document.addEventListener('change', function (e) {
       guideFocus = true;
       if (state.basisAnswered.currency && state.basisAnswered.hedging) {
         state.basisChosen = true;
+        /* a type not offered in this currency is chosen again (D259) */
+        dropTypeOutside(state.basis.currency);
         persistBasis();
         fetchSchema();
       }
@@ -5445,6 +5543,12 @@ document.addEventListener('change', function (e) {
   if (e.target.id === 'bpv') {
     if (!state.columns.length) guideFocus = true;
     setVariant(e.target.value);
+    return;
+  }
+  if (e.target.id === 'basistype') {
+    state.basisType = e.target.value;
+    refresh();
+    var go = document.getElementById(state.basisType ? 'basis-apply' : 'basistype'); if (go) go.focus();
     return;
   }
 
