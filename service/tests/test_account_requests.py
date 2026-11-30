@@ -107,6 +107,51 @@ def test_the_form_fills_from_the_uid():
     assert found['requests'] == []
 
 
+def test_the_form_downloads_the_proposal_as_it_was_delivered():
+    # the workbook and the deck, byte for byte, in one zip named as the
+    # export named it - from the account opening form (D255)
+    import io
+    import zipfile
+    entry, content, _ = _deliver()
+    uid = entry['proposalId']
+    got = dashboardRouter.downloadProposal(' ' + uid.upper(), caller=_caller('bob'))
+    assert got.status_code == 200 and got.media_type == 'application/zip'
+    stem = entry['workbookName'][:-len('.xlsx')]
+    assert got.headers['content-disposition'] == 'attachment; filename="{}.zip"'.format(stem)
+    with zipfile.ZipFile(io.BytesIO(got.body)) as archive:
+        assert archive.namelist() == [entry['workbookName'], stem + '.pptx']
+        assert archive.read(entry['workbookName']) == content
+        assert archive.read(stem + '.pptx') == proposalRegister.deck(uid)['bytes']
+    assert dashboardRouter.downloadProposal('pr_nope', caller=_caller('bob')).status_code == 422
+    assert dashboardRouter.downloadProposal('pr_000000000000', caller=_caller('bob')).status_code == 404
+    page = open(dashboardRouter.__file__.replace('pmgService/dashboardRouter.py',
+                                                 'dashboard/proposalTool/static/js/proposalTool.js')).read()
+    assert "id=\"acdownload\"" in page and "'/download') + '\" download>Download proposal</a>" in page
+
+
+def test_under_pmg_esg_the_custody_platform_is_the_scenarios_custodian_and_fixed(monkeypatch):
+    # its funds are that custodian's: filled in, and never taken from the page (D255)
+    entry, _, _ = _deliver()
+    uid = entry['proposalId']
+    assert dashboardRouter.lookupProposal(uid)['proposal']['custodyPlatform'] == ''   # PMG Standard: chosen
+    real = proposalRegister.getProposal
+
+    def esg(proposalId, conn=None):
+        found = real(proposalId, conn=conn)
+        return dict(found, variant='PMG ESG') if found and proposalId == uid else found
+    monkeypatch.setattr(proposalRegister, 'getProposal', esg)
+    assert dashboardRouter.lookupProposal(uid)['proposal']['custodyPlatform'] == 'GSI'
+    sent = _payload(uid, custodyPlatform='External COD', custodianName='Pictet')
+    from cyrus_pmg.pmgService.scenario import mandateCodes
+    monkeypatch.setattr(mandateCodes, 'codeFor', lambda key: 'PMG-ESG-TEST')   # the seed's table has none for ESG
+    r = dashboardRouter.createAccountRequest(sent, caller=_caller('alice'))['request']
+    assert (r['custodyPlatform'], r['custodianName']) == ('GSI', '')
+    other, _, _ = _deliver()
+    assert accountRequests.fixedCustody(dict(other, variant='PMG ESG', entity='gsbz')) == 'GSBZ'
+    assert accountRequests.fixedCustody(dict(other, variant='PMG ESG', entity=None)) == ''
+    assert accountRequests.fixedCustody(dict(other, variant='PMG Standard', entity='gsbz')) == ''
+
+
 def test_the_lookup_forgives_case_and_whitespace():
     """A UID copied out of a filename or a cell arrives however it arrives."""
     entry, _, _ = _deliver()
@@ -397,7 +442,7 @@ def test_the_proposal_flow_needs_only_the_allowlist_and_the_repository_needs_the
             assert set(names) <= {'requireAuth'}, (route.path, names)
     # 32, the funding split's five (D148), the overlays' five (D155), the
     # catalogue's nine (D165), the fee card's seven (D166), the sleeve switch (D169) and custom sleeves' one (D170)
-    assert seen == 103                     # FX hedging's two (D244); the asset class order and the types, two each (D240, D241); bulk withdrawal (D234); custom portfolios' three (D171), the switch (D172), sharing (D179), the notices' four where the marketing lists' were (D196, D199); the entities' four gone (D195); the SMA mandate file's three (D197) gone again (D207); the private markets minimums' seven (D200); the restrictions' four (D203); the mandate codes' seven (D205); the MAP benchmarks' seven (D211); the listings' order (D214); the library export (D221)
+    assert seen == 104                     # the proposal's download from the account form (D255); FX hedging's two (D244); the asset class order and the types, two each (D240, D241); bulk withdrawal (D234); custom portfolios' three (D171), the switch (D172), sharing (D179), the notices' four where the marketing lists' were (D196, D199); the entities' four gone (D195); the SMA mandate file's three (D197) gone again (D207); the private markets minimums' seven (D200); the restrictions' four (D203); the mandate codes' seven (D205); the MAP benchmarks' seven (D211); the listings' order (D214); the library export (D221)
 
 
 def test_a_pwa_runs_the_flow_end_to_end_and_only_an_admin_reaches_the_repository(monkeypatch):
@@ -527,6 +572,7 @@ const OPTIONS = { accountTypes: ['Trust', 'Fund'], yesNo: ['Yes', 'No'], custody
   phasingNote: 'Timeline for the mandate <to be> fully invested.' };
 function opt(path, d) { const k = path.split('.').pop(); return k in OPTIONS ? OPTIONS[k] : d; }
 function riskLabel(r) { return 'Risk ' + r; }
+var window = { API_BASE: '/api/v1' };
 ''' + region + r'''
 function fresh() {
   return { uid: '', status: 'idle', message: '', proposal: null, requests: [],
@@ -555,6 +601,9 @@ function snap(name) {
     smaName: (html.match(/id="acsmaname">([^<]*)/) || [])[1] || null, blockedRows: (html.match(/<tr class="blocked">/g) || []).length,
     digest: html.includes('class="ac-digest"'), submit: html.includes('id="acsubmit"'),
     change: html.includes('id="acchange"'), spin: html.includes('ac-spin'),
+    download: (html.match(/<a class="btn btn-ghost ac-dl" id="acdownload" href="([^"]*)" download>Download proposal<\/a>/) || [])[1] || null,
+    custodyFixed: (html.match(/<p class="ac-fixval" id="accustody">([^<]*)/) || [])[1] || null,
+    custodySelect: html.includes('<select id="accustody"'),
     held: html.includes('dlg-held'), copy: html.includes('id="accopy"'),
     kept: html.includes('details are kept'),
     sleeves: html.includes('sleeve') && /<b>\d+ sleeves?<\/b>/.test(html),
@@ -583,6 +632,8 @@ account.fields.mandateName = 'Ashworth'; snap('found');
 account.fields.custodyPlatform = 'External COD'; snap('external');
 account.fields.custodianName = 'Pictet'; snap('ready');
 account.fields.custodyPlatform = 'GSI'; account.fields.custodianName = ''; snap('ownCustody');
+P.custodyPlatform = 'GSBZ'; P.variant = 'PMG ESG'; account.fields.custodyPlatform = 'GSBZ'; snap('esgCustody');
+delete P.custodyPlatform; P.variant = 'PMG Standard'; account.fields.custodyPlatform = 'GSI';
 P.smaDetails = { fees: 'none', rows: [
   { key: 'mandate', kind: 'mandate', name: '', category: '', code: 'PMG-1', benchmark: 'B', benchmarkFrom: 'table',
     feeBp: null, feeFrom: 'typed', funding: 25000000, inSmas: 5000000, initialFunding: null, problem: '' },
@@ -609,6 +660,14 @@ process.stdout.write(JSON.stringify(out));
     assert got['looking']['spin'], 'the spinner sits inside the UID box'
     # already requested is answered where it is asked, with the reference to copy
     assert got['held']['held'] and got['held']['copy']
+
+    # the proposal again, as delivered, from the bar at the top (D255); none before a match
+    assert got['found']['download'] == '/api/v1/scenario/proposals/pr_bafdb99b80ba/download'
+    assert all(got[state]['download'] is None for state in ('idle', 'looking', 'malformed', 'notfound', 'held'))
+    # under PMG ESG the custody platform is the scenario's custodian, shown, not asked (D255)
+    assert got['esgCustody']['custodyFixed'] == 'GSBZ' and not got['esgCustody']['custodySelect']
+    assert got['esgCustody']['status'] == got['ownCustody']['status']
+    assert got['ownCustody']['custodySelect'] and got['ownCustody']['custodyFixed'] is None
 
     # a live match: the card grows, the UID locks with a way back, the terms read as text
     f = got['found']

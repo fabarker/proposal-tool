@@ -729,6 +729,24 @@ def test_unpriced_the_house_fee_slide_shows_the_weights_or_its_condition_takes_i
                       'fee-structure (house)')
 
 
+def test_a_slide_with_both_a_marker_and_a_rectangle_is_refused_by_name(tmp_path, monkeypatch):
+    # the marker would replace the slide whole and the rectangle never be
+    # drawn: the slide left the deck unseen (D254)
+    def edit(prs):
+        _houseStrategic(prs)
+        for slide in prs.slides:
+            if any(shape.name == 'tool: risk-return' for shape in slide.shapes):
+                slide.notes_slide.notes_text_frame.text = 'tool: risk-return'
+    path = _template(tmp_path, edit)
+    problems = houseTemplate.report(path)['problems']
+    assert len(problems) == 1
+    assert 'take the "tool: risk-return" line out of its notes' in problems[0]
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, path)
+    with pytest.raises(TemplateError) as raised:
+        _deck()
+    assert 'replaces the whole slide' in raised.value.message
+
+
 # ---- what a house template may carry ----------------------------------------------------
 
 def _addSections(prs):

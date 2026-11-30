@@ -318,6 +318,15 @@ class Template:
         self.slides = [TemplateSlide(slide, number, self.problems)
                        for number, slide in enumerate(self.presentation.slides, 1)]
         self.markers = {s.marker for s in self.slides if s.marker}
+        for s in self.slides:
+            # a marker slide is replaced whole, so its rectangle would never
+            # be drawn and the slide would leave the deck unseen (D254)
+            if s.marker and s.areas:
+                self.problems.append(
+                    'Slide {}: its notes say "tool: {}", which replaces the whole slide, and it '
+                    'has the rectangle "tool: {}" to draw in. To keep the slide and draw in the '
+                    'rectangle, take the "tool: {}" line out of its notes.'.format(
+                        s.number, s.marker, s.areas[0][1], s.marker))
         self.areas = {}
         for s in self.slides:
             for shape, name in s.areas:

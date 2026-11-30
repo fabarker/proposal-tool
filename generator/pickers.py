@@ -393,6 +393,12 @@ p.hf-note.is-done{font-size:12px;color:var(--rail-ink-2);line-height:1.45}
 .ac-tick{color:#176A33;font-weight:700}
 .ac-uid{font-family:var(--f-num);font-size:15.5px;font-weight:600;color:#16243A;letter-spacing:.02em}
 .ac-when{font-size:12.5px;color:var(--ink-2);flex:1 1 170px;min-width:0}
+/* The delivered proposal again, from the bar it is named in (D255). */
+.ac-lock .ac-dl{margin-left:auto;padding:5px 12px;font-size:13px;white-space:nowrap}
+/* A field the proposal fills in and fixes (D255): its value as text. */
+.ac-fixlab{display:block;font-size:13px;font-weight:600;color:var(--ink);margin:0 0 6px}
+.ac-fixval{margin:0;padding:8px 10px;border:1px dashed var(--line);border-radius:var(--radius-sm);
+  background:var(--surface-2);font-family:var(--f-num);font-size:14.5px;color:var(--ink-2)}
 /* The proposal's terms as text: information to check, not controls turned off. */
 .ac-digest{display:grid;grid-template-columns:1fr 1fr;gap:10px 18px;margin:0 0 12px;padding:13px 14px;
   border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--bg)}

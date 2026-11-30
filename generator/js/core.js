@@ -3919,8 +3919,17 @@ var AC_FIELDS = [
 /* The custodian's name belongs to external custody alone: hidden, it is
    neither asked for nor sent. */
 function acAsked(spec) {
+  if (acFixed(spec)) return false;
   return !spec.external
     || account.fields.custodyPlatform === opt('options.accountRequest.externalCustody', 'External COD');
+}
+
+/* What the proposal fills in and fixes for a field, or '': under PMG ESG the
+   custody platform is the custodian the scenario named, whose funds it holds
+   (D255). The server takes it from the proposal, never from the page. */
+function acFixed(spec) {
+  var p = account && account.proposal;
+  return (p && spec.key === 'custodyPlatform' && p.custodyPlatform) || '';
 }
 
 /* A fresh set of answers: empty, but for the defaults the schema names. */
@@ -4014,6 +4023,16 @@ async function lookupProposal(uid, seq) {
     if (!account || account.seq !== seq) return;
     account.status = 'found'; account.message = '';
     account.proposal = found.proposal; account.requests = found.requests || [];
+    /* a platform the proposal fixes is the answer; one fixed by a proposal
+       looked up before is not (D255) */
+    if (found.proposal.custodyPlatform) {
+      account.fields.custodyPlatform = found.proposal.custodyPlatform;
+      account.fields.custodianName = '';
+      account.custodyFixed = true;
+    } else if (account.custodyFixed) {
+      account.fields.custodyPlatform = '';
+      account.custodyFixed = false;
+    }
     /* the list on offer now; a pick no longer on it goes (D203) */
     account.restrictions = found.restrictions || [];
     account.chosen = account.chosen.filter(function (id) {
@@ -4295,7 +4314,10 @@ function accountProposalMarkup(busy) {
     + '<span class="ac-when">Exported ' + esc(whenText(p.exportedAt)) + ' by ' + esc(p.exportedBy)
     + (p.sequence > 1 ? ' · proposal #' + p.sequence + ' of its scenario' : '') + '</span>'
     + '<button type="button" class="btn-inline" id="acchange"' + (busy ? ' disabled' : '')
-    + ' aria-label="Change the Proposal UID">Change</button></div>'
+    + ' aria-label="Change the Proposal UID">Change</button>'
+    /* the proposal again, as delivered: its workbook and deck (D255) */
+    + '<a class="btn btn-ghost ac-dl" id="acdownload" href="' + esc(window.API_BASE + '/scenario/proposals/'
+    + encodeURIComponent(p.proposalId) + '/download') + '" download>Download proposal</a></div>'
     + '<div class="dlg-sect">The proposal<span class="dlg-tag">from the register</span></div>'
     + accountDigestMarkup(terms)
     + (info
@@ -4313,7 +4335,16 @@ function accountProposalMarkup(busy) {
 function accountFieldsMarkup(busy) {
   var a = account;
   var errField = a.err && a.err.field;
-  return '<div class="dlg-sect">The account</div><div class="dlg-grid">' + AC_FIELDS.filter(acAsked).map(function (spec) {
+  return '<div class="dlg-sect">The account</div><div class="dlg-grid">' + AC_FIELDS.filter(function (spec) {
+    return acFixed(spec) || acAsked(spec);
+  }).map(function (spec) {
+    var fixed = acFixed(spec);
+    if (fixed) {
+      return '<div class="field ac-fixfield"><span class="ac-fixlab">' + esc(spec.label) + '</span>'
+        + '<p class="ac-fixval" id="' + spec.id + '">' + esc(fixed) + '</p>'
+        + '<span class="field-hint">The custodian this ' + esc(account.proposal.variant || '')
+        + ' proposal was built for: its funds are that custodian\u2019s.</span></div>';
+    }
     var v = a.fields[spec.key];
     var label = '<label for="' + spec.id + '">' + esc(spec.label)
       + (spec.required ? '<span class="req" aria-hidden="true">•</span>' : '') + '</label>';

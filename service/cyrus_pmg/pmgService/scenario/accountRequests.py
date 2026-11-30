@@ -29,6 +29,11 @@ the capital/income split it once asked Yes or No is one of them now, so a
 request made since reads without that answer. A request recorded before has
 none of what was asked since, and reads without it.
 
+CUSTODY (D255). Under an implementation type that asks for a custodian
+(PMG ESG, D193) the scenario names one, and its funds are that custodian's:
+the request's custody platform is that custodian, filled in and fixed, never
+taken from the page. Any other proposal's platform is the user's to choose.
+
 SMA DETAILS (D206). The request lists the mandate first, then each separate
 account the implementation holds, each with its mandate code, benchmark,
 management fee and funding - all worked out here, none taken from the page
@@ -59,6 +64,7 @@ import secrets
 import sqlite3
 import threading
 
+from . import entities as _entities
 from . import fees, mandateCodes, portfolioBenchmarks, products, proposalRegister, restrictions, rules
 from .types import PortfolioKey, ValidationError
 
@@ -383,6 +389,16 @@ def smaDetails(entry: dict) -> dict:
     return {'fees': kind, 'rows': [mandateRow] + rows}
 
 
+def fixedCustody(entry) -> str:
+    """The custody platform a proposal fixes (D255): under a type that asks
+    for a custodian, the one its scenario named - the funds it holds are
+    that custodian's - else '' and the user chooses."""
+    if not entry or not entry.get('entity') or not _entities.needed(entry.get('variant')):
+        return ''
+    name = _entities.name(entry['entity'])
+    return name if name in CUSTODY_PLATFORMS else ''
+
+
 def proposalSummary(entry: dict) -> dict:
     """The proposal as the form fills from it: the register row's parameters
     and the pinned sleeves, nothing a client-facing form does not show. A
@@ -423,6 +439,8 @@ def proposalSummary(entry: dict) -> dict:
                     for s in entry.get('sleeves', [])],
         'allocationInfo': allocationInfo(entry),
         'smaDetails': smaDetails(entry),
+        # filled in and fixed where the scenario names its custodian (D255)
+        'custodyPlatform': fixedCustody(entry),
     }
 
 
@@ -540,6 +558,13 @@ def record(user: str, payload) -> dict:
     Raises ValidationError for a field that is wrong or a proposal that
     already has a request, ProposalNotFound for a UID the register does not
     hold. The endpoint lets both propagate to the caller as 422 / 404."""
+    if isinstance(payload, dict):
+        # a custodian the proposal fixes is the platform, whatever the page
+        # sent (D255)
+        uid = str(payload.get('proposalId') or '').strip().lower()
+        fixed = fixedCustody(proposalRegister.getProposal(uid)) if proposalRegister.isProposalId(uid) else ''
+        if fixed:
+            payload = dict(payload, custodyPlatform=fixed, custodianName='')
     fields = validate(payload)
     proposalId = fields['proposalId']
     conn = _connect()

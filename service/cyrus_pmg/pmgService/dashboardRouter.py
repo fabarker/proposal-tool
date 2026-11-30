@@ -1541,6 +1541,32 @@ def lookupProposal(proposalId: str):
             'field': 'proposalId'})
 
 
+@router.get('/scenario/proposals/{proposalId}/download')
+def downloadProposal(proposalId: str, caller=Depends(requireAuth)):
+    """A delivered proposal again, as it was delivered: its workbook and its
+    deck, byte for byte, in one zip named as the export named it - from the
+    account opening form, for the proposal it is filled from (D255). A
+    proposal delivered before decks has its workbook alone."""
+    uid = (proposalId or '').strip().lower()
+    if not proposalRegister.isProposalId(uid):
+        return _validationError(ValidationError('proposalId', _UID_HINT))
+    book = proposalRegister.workbook(uid)
+    if book is None:
+        return JSONResponse(status_code=404, content={
+            'error': 'No proposal has the UID {}.'.format(uid), 'field': 'proposalId'})
+    deck = proposalRegister.deck(uid)
+    bundle = io.BytesIO()
+    # stored, not deflated: both members are already zips of their own
+    with zipfile.ZipFile(bundle, 'w', zipfile.ZIP_STORED) as archive:
+        archive.writestr(book['name'], book['bytes'])
+        if deck is not None:
+            archive.writestr(deck['name'], deck['bytes'])
+    stem = book['name'][:-len('.xlsx')] if book['name'].endswith('.xlsx') else book['name']
+    return Response(content=bundle.getvalue(), media_type='application/zip',
+                    headers={'Content-Disposition': 'attachment; filename="{}.zip"'.format(stem),
+                             'X-Proposal-Id': uid})
+
+
 @router.post('/scenario/account-requests')
 def createAccountRequest(payload: dict = Body(...), caller=Depends(requireAuth)):
     """Record an account opening request on the terms of a delivered proposal.
