@@ -38,7 +38,7 @@ from cyrus_pmg.pmgService.scenario import (accountRequests, customAccess, custom
 from cyrus_pmg.pmgService.scenario.registry import getScenarioPort
 from cyrus_pmg.pmgService.scenario.rules import (
     exportFilename, validateBasis, validateCustomFees, validateFeeLevel, validateFeeSchedule,
-    validateKey, validateVariant, validateVariantCurrency, variantOffersCurrency)
+    validateKey, validateVariant)
 from cyrus_pmg.pmgService.scenario.sleeves import sleeveExists
 from cyrus_pmg.pmgService.scenario.types import (
     AnalyticsError,
@@ -50,6 +50,7 @@ from cyrus_pmg.pmgService.scenario.types import (
 )
 from cyrus_pmg.pmgService.scenario import assetClassOrder, implementationTypes
 from cyrus_pmg.pmgService.scenario import fxHedging
+from cyrus_pmg.pmgService.scenario.rules import validateVariantCurrency, variantOffersCurrency
 
 router = APIRouter(dependencies=[Depends(requireAuth)])
 
