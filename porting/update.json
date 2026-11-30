@@ -1,17 +1,11 @@
 {
-  "from": "ec99135",
-  "to": "ca0c915",
+  "from": "ca0c915",
+  "to": "05c006b",
   "write": [
-    "package/fxHedging.py",
     "package/houseTemplate.py",
-    "package/pptWriter.py",
-    "package/repositoryFeed.py",
-    "package/sheetDoc.py",
-    "package/workbook.py",
-    "page/static/css/proposalTool.css",
-    "page/static/js/proposalTool.js"
+    "package/pptWriter.py"
   ],
   "delete": [],
-  "routerBlock": true,
-  "bytes": 94674
+  "routerBlock": false,
+  "bytes": 50713
 }
