@@ -698,6 +698,18 @@ main{display:block}
   cursor:pointer}
 .rail-toggle:hover{color:var(--rail-ink);background:var(--rail-input-bg,#1D2F4B)}
 .rail-toggle:focus-visible{outline:2px solid var(--rail-focus,#8FB4FF);outline-offset:2px}
+/* The way home (D256): the brand, all of it but the fold control, which keeps
+   its own corner; folded, a house under that control; narrow, a line. */
+.rail-home{position:absolute;left:0;top:0;bottom:0;right:44px;z-index:1;display:block;
+  color:var(--rail-ink-2);border-radius:4px}
+.rail-home:focus-visible{outline:2px solid var(--rail-focus,#8FB4FF);outline-offset:-4px}
+.rail-home:hover ~ b,.rail-home:focus-visible ~ b{text-decoration:underline;text-underline-offset:4px;
+  text-decoration-thickness:1px}
+.rail-home svg,.rail-home-txt{display:none}
+body.rail-collapsed .rail-home{left:auto;right:10px;top:50px;bottom:auto;width:28px;height:28px;
+  border:1px solid var(--rail-input-border,#52739C);align-items:center;justify-content:center;display:flex}
+body.rail-collapsed .rail-home svg{display:block}
+body.rail-collapsed .rail-home:hover{color:var(--rail-ink);background:var(--rail-input-bg,#1D2F4B)}
 
 /* The fold is animated, and the technique matters: everything inside the rail
    is held at the EXPANDED width so that narrowing the rail clips it, rather
@@ -832,6 +844,10 @@ body.has-rail .shell{margin-left:var(--rail-w);max-width:1320px}
 @media (max-width:1039px){
   .rail{position:static;width:auto;border-right:none;border-bottom:1px solid var(--rail-line-strong)}
   .rail-brand{position:static}
+  .rail-home,body.rail-collapsed .rail-home{position:static;display:inline-flex;align-items:center;gap:6px;
+    width:auto;height:auto;border:none;margin:0 0 8px;font-size:13px;color:var(--rail-ink-2)}
+  .rail-home svg,body.rail-collapsed .rail-home svg{display:block}
+  .rail-home-txt{display:inline;text-decoration:underline;text-underline-offset:3px}
   .rail .fieldgrid{grid-template-columns:repeat(auto-fit,minmax(205px,1fr))}
   .rail .formactions .btn{width:auto}
   body.has-rail .shell{margin-left:0}
@@ -878,6 +894,14 @@ PAGE_SHELL = """<!doctype html>
 
 <aside class="rail" aria-label="Scenario">
   <div class="rail-brand">
+    <!-- The brand is the way back to the start page (D256): the whole of it but
+         the fold control, a house beside that control when the rail is folded,
+         and a line of its own on a narrow screen. -->
+    <a class="rail-home" id="railhome" href="proposalTool.html" title="Back to the start page"
+       aria-label="Back to the start page"><svg viewBox="0 0 20 20" width="16" height="16"
+       aria-hidden="true" focusable="false"><path d="M3 9.6 10 3.6l7 6M5.2 8v8.4h3.6v-4.8h2.4v4.8h3.6V8"
+       fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+       stroke-linejoin="round"/></svg><span class="rail-home-txt">Start page</span></a>
     <b>Portfolio Management Group</b>
     <span>Proposal Tool</span>
     <button type="button" class="rail-toggle" id="railtoggle" aria-expanded="true"
@@ -995,6 +1019,8 @@ PAGE_SHELL = """<!doctype html>
             <button type="button" class="btn btn-primary lp-cta" id="startbtn">Start Here</button>
             <button type="button" class="btn lp-second" id="lpaccount">Open an Account</button>
           </div>
+          <!-- The scenario this browser last left, while it is still kept (D256). -->
+          <p class="lp-resume" id="lpresume" hidden></p>
         </div>
       </div>
     </div>

@@ -38,6 +38,14 @@
 
 <aside class="rail" aria-label="Scenario">
   <div class="rail-brand">
+    <!-- The brand is the way back to the start page (D256): the whole of it but
+         the fold control, a house beside that control when the rail is folded,
+         and a line of its own on a narrow screen. -->
+    <a class="rail-home" id="railhome" href="proposalTool.html" title="Back to the start page"
+       aria-label="Back to the start page"><svg viewBox="0 0 20 20" width="16" height="16"
+       aria-hidden="true" focusable="false"><path d="M3 9.6 10 3.6l7 6M5.2 8v8.4h3.6v-4.8h2.4v4.8h3.6V8"
+       fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+       stroke-linejoin="round"/></svg><span class="rail-home-txt">Start page</span></a>
     <b>Portfolio Management Group</b>
     <span>Proposal Tool</span>
     <button type="button" class="rail-toggle" id="railtoggle" aria-expanded="true"
@@ -155,6 +163,8 @@
             <button type="button" class="btn btn-primary lp-cta" id="startbtn">Start Here</button>
             <button type="button" class="btn lp-second" id="lpaccount">Open an Account</button>
           </div>
+          <!-- The scenario this browser last left, while it is still kept (D256). -->
+          <p class="lp-resume" id="lpresume" hidden></p>
         </div>
       </div>
     </div>

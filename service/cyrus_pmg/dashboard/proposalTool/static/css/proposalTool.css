@@ -449,6 +449,10 @@ body.has-rail .shell{margin-left:var(--rail-w);max-width:1320px}
 @media (max-width:1039px){
   .rail{position:static;width:auto;border-right:none;border-bottom:1px solid var(--rail-line-strong)}
   .rail-brand{position:static}
+  .rail-home,body.rail-collapsed .rail-home{position:static;display:inline-flex;align-items:center;gap:6px;
+    width:auto;height:auto;border:none;margin:0 0 8px;font-size:13px;color:var(--rail-ink-2)}
+  .rail-home svg,body.rail-collapsed .rail-home svg{display:block}
+  .rail-home-txt{display:inline;text-decoration:underline;text-underline-offset:3px}
   .rail .fieldgrid{grid-template-columns:repeat(auto-fit,minmax(205px,1fr))}
   .rail .formactions .btn{width:auto}
   body.has-rail .shell{margin-left:0}
@@ -646,6 +650,9 @@ body.phase-landing #alertArea{padding:0 clamp(20px,6vw,80px)}
    it opens the same kind of thing Start Here opens (D107). stretch keeps the
    pair the same height whatever either one holds. */
 .lp-doors{display:flex;align-items:stretch;gap:20px;flex-wrap:wrap}
+/* The scenario last left, with its way back (D256). */
+.lp-resume{margin:18px 0 0;font-size:14.5px;color:var(--ink-2)}
+.lp-resume a{font-weight:600;color:var(--accent);text-underline-offset:3px}
 /* Hard right, on the far side of the column. It is a different job from the
    one on the left, and the admin strip below already runs its links out to
    this edge - so the lower half reads on one axis rather than as a cluster
@@ -1228,6 +1235,18 @@ main{display:block}
   cursor:pointer}
 .rail-toggle:hover{color:var(--rail-ink);background:var(--rail-input-bg,#1D2F4B)}
 .rail-toggle:focus-visible{outline:2px solid var(--rail-focus,#8FB4FF);outline-offset:2px}
+/* The way home (D256): the brand, all of it but the fold control, which keeps
+   its own corner; folded, a house under that control; narrow, a line. */
+.rail-home{position:absolute;left:0;top:0;bottom:0;right:44px;z-index:1;display:block;
+  color:var(--rail-ink-2);border-radius:4px}
+.rail-home:focus-visible{outline:2px solid var(--rail-focus,#8FB4FF);outline-offset:-4px}
+.rail-home:hover ~ b,.rail-home:focus-visible ~ b{text-decoration:underline;text-underline-offset:4px;
+  text-decoration-thickness:1px}
+.rail-home svg,.rail-home-txt{display:none}
+body.rail-collapsed .rail-home{left:auto;right:10px;top:50px;bottom:auto;width:28px;height:28px;
+  border:1px solid var(--rail-input-border,#52739C);align-items:center;justify-content:center;display:flex}
+body.rail-collapsed .rail-home svg{display:block}
+body.rail-collapsed .rail-home:hover{color:var(--rail-ink);background:var(--rail-input-bg,#1D2F4B)}
 
 /* The fold is animated, and the technique matters: everything inside the rail
    is held at the EXPANDED width so that narrowing the rail clips it, rather

@@ -202,6 +202,9 @@ body.phase-landing #alertArea{padding:0 clamp(20px,6vw,80px)}
    it opens the same kind of thing Start Here opens (D107). stretch keeps the
    pair the same height whatever either one holds. */
 .lp-doors{display:flex;align-items:stretch;gap:20px;flex-wrap:wrap}
+/* The scenario last left, with its way back (D256). */
+.lp-resume{margin:18px 0 0;font-size:14.5px;color:var(--ink-2)}
+.lp-resume a{font-weight:600;color:var(--accent);text-underline-offset:3px}
 /* Hard right, on the far side of the column. It is a different job from the
    one on the left, and the admin strip below already runs its links out to
    this edge - so the lower half reads on one axis rather than as a cluster

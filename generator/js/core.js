@@ -1656,8 +1656,10 @@ async function commitMandate() {
       state.feeLevel = (created.scenario && created.scenario.feeLevel) || null;
       state.customFees = (created.scenario && created.scenario.customFees) || {};
       state.otherCharges = (created.scenario && created.scenario.otherCharges) || {};
+      /* pushed, not replaced: Back from the scenario is the start page, and
+         Forward the scenario again (D256) */
       try {
-        history.replaceState(null, '', '?scenario=' + encodeURIComponent(created.id));
+        history.pushState(null, '', '?scenario=' + encodeURIComponent(created.id));
       } catch (e) { /* file:// review mode */ }
     } else {
       await apiFetch('/scenario/' + encodeURIComponent(state.scenarioId), {
@@ -1690,6 +1692,87 @@ async function commitMandate() {
 /* =============================================================================
    Boot and rehydrate (spec 11.1, 11.8)
    ========================================================================== */
+/* ---- the way home and back (D256) ----------------------------------------
+   The rail's brand goes to the start page once every change has landed and
+   no download is under way; the scenario is remembered, so the start page can
+   offer it back while the service still keeps it. Back and Forward move
+   between the two: a move that changes the scenario the URL names loads the
+   page again, which boot() answers from the URL as it does a link. */
+var LAST_SCENARIO_KEY = 'pt.lastScenario';
+var homeLeaving = false;
+
+function localStamp(d) {
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate())
+    + 'T' + two(d.getHours()) + ':' + two(d.getMinutes());
+}
+
+function scenarioLabel() {
+  var base = state.columns.filter(function (c) { return c.role === 'base'; })[0];
+  var name = (state.customPortfolio && 'Bespoke Allocation')
+    || (base && base.data && base.data.name) || (state.basis && state.basis.currency) || 'Scenario';
+  var pwa = state.mandate && state.mandate.primaryPwa;
+  return name + (pwa ? ' · ' + pwa : '');
+}
+
+function rememberScenario() {
+  if (state.phase !== 'workspace' || !state.scenarioId) return;
+  try {
+    window.localStorage.setItem(LAST_SCENARIO_KEY, JSON.stringify({
+      id: state.scenarioId, label: scenarioLabel(), at: localStamp(new Date()) }));
+  } catch (e) { /* private mode: the start page simply offers nothing back */ }
+}
+
+async function goHome(link) {
+  if (homeLeaving) return;
+  homeLeaving = true;
+  rememberScenario();
+  try {
+    await writesSettled();
+    /* a download under way would be cut off by leaving: let it finish */
+    for (var i = 0; i < 600 && state.exporting.status === 'working'; i++) {
+      await new Promise(function (done) { window.setTimeout(done, 100); });
+    }
+  } catch (err) {
+    homeLeaving = false;
+    showAlert('error', (err && err.message) || 'Your latest changes could not be saved.');
+    return;
+  }
+  window.location.assign(link.getAttribute('href') || window.location.pathname);
+}
+
+async function offerResume() {
+  var host = document.getElementById('lpresume');
+  if (!host) return;
+  var last = null;
+  try { last = JSON.parse(window.localStorage.getItem(LAST_SCENARIO_KEY) || 'null'); } catch (e) {}
+  if (!last || !last.id) { host.hidden = true; return; }
+  try {
+    await apiFetch('/scenario/' + encodeURIComponent(last.id));
+  } catch (err) {
+    /* gone - expired, or never this service's - so nothing to go back to */
+    if (err && err.status === 404) {
+      try { window.localStorage.removeItem(LAST_SCENARIO_KEY); } catch (e) {}
+    }
+    host.hidden = true;
+    return;
+  }
+  if (state.phase !== 'landing') return;
+  host.innerHTML = 'Return to <a id="lpresumelink" href="?scenario=' + encodeURIComponent(last.id) + '">'
+    + esc(last.label || 'your last scenario') + '</a>'
+    + (last.at ? ', left ' + esc(whenText(last.at)) : '') + '.';
+  host.hidden = false;
+}
+
+window.addEventListener('popstate', function () {
+  var wanted = null;
+  try { wanted = new URLSearchParams(window.location.search).get('scenario'); } catch (e) {}
+  var shown = state.phase === 'workspace' ? state.scenarioId : null;
+  /* a move within the page - the repository's views ride the hash - is not this */
+  if ((wanted || null) !== (shown || null)) window.location.reload();
+});
+window.addEventListener('pagehide', rememberScenario);
+
 async function boot() {
   var params = null;
   try { params = new URLSearchParams(window.location.search); } catch (e) {}
@@ -1771,6 +1854,8 @@ async function boot() {
     }
   }
   refresh();
+  /* on the start page, the scenario this browser last left, if still kept (D256) */
+  if (state.phase === 'landing') offerResume();
 }
 
 /* =============================================================================
@@ -5051,6 +5136,13 @@ document.addEventListener('click', function (e) {
     renderRailSummary(); queueChrome();
     var back = document.getElementById('railsum-edit');
     if (back) back.focus();
+    return;
+  }
+  var home = e.target.closest && e.target.closest('#railhome');
+  if (home) {
+    if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    goHome(home);
     return;
   }
   if (e.target.id === 'startbtn' || e.target.id === 'mdedit') {
