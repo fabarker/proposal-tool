@@ -922,7 +922,7 @@ function addProducts(ids) {
   var fresh = ids.filter(function (id) { return !rowsNow().some(function (r) { return r.productId === id; }); });
   var items = fresh.map(function (id) { var p = productOf(id); return { category: lineFor(p), product: p }; })
     .filter(function (it) { return it.product; });
-  /* its notices, then its products' construction conditions (D264) */
+  /* its notices, then its products' conditions (D264) */
   if (App.attachGateFor(items, 'Custom portfolio', function () { putProducts(ids); }, function () {})) return;
   putProducts(ids);
 }

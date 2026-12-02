@@ -113,7 +113,7 @@ var state = {
      title, ticked, tickWords, category, sleeve} or null, declined: [{by, at,
      category, sleeve}]}} */
   notices: {},
-  answers: {},          /* the answers under its products' construction conditions (D264) */
+  answers: {},          /* the answers under its products' conditions (D264) */
   basis: { currency: 'USD', hedging: 'Hedged' },
   schema: null,
   schemaStatus: 'idle',             /* 'idle'|'loading'|'ready'|'error' */
@@ -1412,7 +1412,7 @@ function chooseSleeve(category, name) {
     var lib = state.sleeveLib[category];
     var picked = lib && lib.status === 'ready'
       ? lib.sleeves.filter(function (s) { return s.name === name; })[0] : null;
-    /* and one holding a product with a construction condition, for its answer (D264) */
+    /* and one holding a product with a condition, for its answer (D264) */
     if (attachGate(category, name, picked ? picked.products : [], function () { attachSleeve(category, name); })) return;
   }
   attachSleeve(category, name);
@@ -4162,8 +4162,8 @@ async function declineNotice() {
 }
 
 /* =============================================================================
-   The construction conditions (D264): the question a product asks. Kept on
-   the console's Construction Conditions screen and served with each
+   The conditions (D264): the question a product asks. Kept on
+   the console's Conditions screen and served with each
    product: the words to ask and the answers on offer - never what an
    answer stands for, which the service applies. When
    a product that asks one goes into a proposal - a library sleeve attached,
@@ -4835,7 +4835,7 @@ function accountProposalMarkup(busy) {
     + encodeURIComponent(p.proposalId) + '/download') + '" download>Download proposal</a></div>'
     + '<div class="dlg-sect">The proposal<span class="dlg-tag">from the register</span></div>'
     + accountDigestMarkup(terms)
-    /* the construction conditions its products came under, and the answers given (D264) */
+    /* the conditions its products came under, and the answers given (D264) */
     + ((p.constructionConditions || []).length
         ? accountDigestMarkup(p.constructionConditions.map(function (q) {
             return [q.name + ': ' + q.words, (q.label || 'Not answered') + (q.by ? ' · answered by ' + q.by : ''), true];
@@ -5639,7 +5639,7 @@ document.addEventListener('click', function (e) {
     if (custody && !custody.saving) closeCustodyDialog();
     return;
   }
-  /* the question a product's construction condition asks (D264) */
+  /* the question a product's condition asks (D264) */
   if (e.target.id === 'qsok') { commitQuestion(); return; }
   if (e.target.id === 'qscancel') { declineQuestion(); return; }
   if (e.target.dataset && e.target.dataset.qschange && !questionCard) {
@@ -6023,7 +6023,7 @@ return {
   noticeGateFor: noticeGateFor,
   noticeBodyHtml: noticeBodyHtml,
   noticeOpen: function () { return !!noticeCard || !!questionCard; },
-  /* the question a product's construction condition asks (D264) */
+  /* the question a product's condition asks (D264) */
   attachGateFor: attachGateFor,
   productQuestion: productQuestion,
   productAnswer: productAnswer,
@@ -9493,7 +9493,7 @@ function renderRail() {
      the note below say it is in the model (D53). */
   /* the notices (D199): confirmed, or wanted for what is held */
   html += App.noticesNoteHtml(raisedNotices());
-  /* its products' construction conditions (D264): answered, or waiting */
+  /* its products' conditions (D264): answered, or waiting */
   html += App.questionsNoteHtml(askingProducts());
   html += '<div class="sl-list">';
   /* the lines as implemented: a custom sleeve weighted against the portfolio
@@ -9733,7 +9733,7 @@ function customStuck() {
   });
 }
 
-/* the products among the table's lines whose construction condition nobody
+/* the products among the table's lines whose condition nobody
    has answered yet (D264), by name */
 function unansweredLines(groups) {
   var out = [];
@@ -9784,7 +9784,7 @@ function exportGate(groups, t, done, columnsBusy, fees, schedule, exporting) {
       + ', not 100%. Change a custom sleeve set as % of the portfolio until it does.';
   }
   else if (columnsBusy) reason = 'Wait for every portfolio column to finish resolving.';
-  /* a product with a construction condition waits for its answer (D264) */
+  /* a product with a condition waits for its answer (D264) */
   else if (unansweredLines(groups).length) {
     reason = 'One detail needed for ' + unansweredLines(groups).join(', ')
       + ': answer it in the rail to enable the download.';
@@ -11526,7 +11526,7 @@ function addProducts(ids) {
   var fresh = ids.filter(function (id) { return !rowsNow().some(function (r) { return r.productId === id; }); });
   var items = fresh.map(function (id) { var p = productOf(id); return { category: lineFor(p), product: p }; })
     .filter(function (it) { return it.product; });
-  /* its notices, then its products' construction conditions (D264) */
+  /* its notices, then its products' conditions (D264) */
   if (App.attachGateFor(items, 'Custom portfolio', function () { putProducts(ids); }, function () {})) return;
   putProducts(ids);
 }
@@ -13902,8 +13902,8 @@ function hashFor(view) {
   if (view === 'fees') return '#fees';
   /* the notices (D199) */
   if (view === 'notices') return '#notices';
-  /* the construction conditions (D264) */
-  if (view === 'conditions') return '#construction-conditions';
+  /* the conditions (D264) */
+  if (view === 'conditions') return '#conditions';
   /* the private markets minimums (D200) */
   if (view === 'minimums') return '#minimums';
   if (view === 'classOrder') return '#classOrder';
@@ -13920,7 +13920,7 @@ function repoNavGroups(d) {
   return [
     { label: 'Models', items: [{ view: 'sleeves', label: 'Sleeves' }, { view: 'types', label: 'Implementation Types' }] },
     { label: 'Products', items: [{ view: 'catalogue', label: 'Product Catalogue' }, { view: 'classOrder', label: 'Asset Class Order' },
-                                 { view: 'fees', label: 'Fees' }, { view: 'conditions', label: 'Construction Conditions' }] },
+                                 { view: 'fees', label: 'Fees' }, { view: 'conditions', label: 'Conditions' }] },
     { label: 'Proposals', items: [{ view: 'minimums', label: 'Private Market Minimums' },
                                   { view: 'uncalled', label: 'Uncalled Capital Allocation' },
                                   { view: 'overlays', label: 'Overlay Funding' }, { view: 'notices', label: 'Notices' },
@@ -14171,7 +14171,7 @@ function closeRepository(force) {
   repo.open = false; repo.data = null; repo.draft = null; repo.dirty = false;
   repo.picker = null; repo.leaving = null; repo.confirmDelete = false; forgetJoins();
   cat.openChip = null; cat.detail = null; cat.compare = false;
-  if (/^#(repository|catalogue|fees|notices|construction-conditions|marketing|minimums|account-opening|archive|activity|proposals|uncalled|overlays)/.test(window.location.hash)) {
+  if (/^#(repository|catalogue|fees|notices|conditions|marketing|minimums|account-opening|archive|activity|proposals|uncalled|overlays)/.test(window.location.hash)) {
     try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) { /* file: */ }
   }
   render();
@@ -17805,7 +17805,7 @@ function svProdDlgHtml() {
   /* by the rules for the sleeve's category (D239) */
   var lineCategory = (entry && entry.category) || (repo.draft && repo.draft.category) || repo.category || p.category || '';
   var held = all.length > 1 ? prdHeldRows(p, lineCategory) : [{ ccy: 'Any', policy: '', listing: all[0] }];
-  /* a product with a construction condition (D264): by its answer first -
+  /* a product with a condition (D264): by its answer first -
      the rows the answer stands for - then the base currency among them */
   var asked = qstFor(p.productId);
   asked = asked && asked.active ? asked : null;
@@ -17823,7 +17823,7 @@ function svProdDlgHtml() {
     return heldRow(asked ? r.answer + (r.ccy === 'Any' ? '' : ' · ' + r.ccy) + (r.policy ? ' · ' + r.policy : '')
                          : r.ccy + (r.policy ? ' · ' + r.policy : ''), r.listing, '');
   }).join('');
-  var heldBy = asked ? 'by the answer to its construction condition' + (byCcy ? ', then the proposal’s base currency' : '')
+  var heldBy = asked ? 'by the answer to its condition' + (byCcy ? ', then the proposal’s base currency' : '')
     : held.length === 1 ? 'the same in every proposal'
     : held[0].policy ? 'by the proposal’s base currency and hedging' : 'by the proposal’s base currency';
   var head = '<tr><th scope="col">' + (asked ? 'Answer' + (byCcy ? ' · base currency' : '') : 'Base currency' + (held[0].policy ? ' · hedging' : ''))
@@ -18933,9 +18933,9 @@ function regDetailHtml() {
               + (c.ticked ? ' · box ticked' : '') + ' · revision ' + esc(String(c.revision || 0))
               : '<b class="warn">not confirmed</b>') + '</p>';
       }).join('')
-    /* the construction conditions its products came under, and the answers given (D264) */
+    /* the conditions its products came under, and the answers given (D264) */
     + (r.constructionConditions || []).map(function (q) {
-        return '<p class="repo-prov reg-mkt"><b>Construction condition</b> ' + esc(q.name) + ' · ' + esc(q.words) + ' <b>' + esc(q.label || 'not answered') + '</b>'
+        return '<p class="repo-prov reg-mkt"><b>Condition</b> ' + esc(q.name) + ' · ' + esc(q.words) + ' <b>' + esc(q.label || 'not answered') + '</b>'
           + (q.at ? ' · answered by ' + esc(q.by || 'someone') + ' ' + esc(shortDate(q.at)) + ' ' + esc((q.at || '').slice(11, 16)) : '') + '</p>';
       }).join('')
     /* the hedge fund notice, for a proposal delivered before the notices (D198) */
@@ -20063,10 +20063,10 @@ function prdHeldHtml(p) {
   var all = prdListingsOf(p), sma = prdIsSma(p);
   var several = all.length > 1, movable = several && !p.withdrawn;
   if (!several) return '<p class="prd-held">A proposal holds <b>' + esc(prdListingLabel(all[0], all)) + '</b>.</p>';
-  /* the answer under its construction condition comes first, where it has one (D264) */
+  /* the answer under its condition comes first, where it has one (D264) */
   var asked = qstFor(p.productId);
   return '<p class="prd-held">'
-    + (asked && asked.active ? 'The answer to its construction condition says which ' + (sma ? 'mandate code' : 'share class')
+    + (asked && asked.active ? 'The answer to its condition says which ' + (sma ? 'mandate code' : 'share class')
         + ' a proposal holds. Among that one\u2019s rows: ' : '')
     + prdHeldRuleText(p)
     + (movable ? ' Drag a row by its grip, or move it with its arrows, to change the order: it is saved as it moves.' : '') + '</p>';
@@ -21379,7 +21379,7 @@ function renderEntryLinks() {
     if (show && window.location.hash.indexOf('#overlays') === 0) openRepository(null, 'overlays');
     if (show && window.location.hash.indexOf('#fees') === 0) openRepository(null, 'fees');
     if (show && (window.location.hash.indexOf('#notices') === 0 || window.location.hash.indexOf('#marketing') === 0)) openRepository(null, 'notices');
-    if (show && window.location.hash.indexOf('#construction-conditions') === 0) openRepository(null, 'conditions');
+    if (show && window.location.hash.indexOf('#conditions') === 0) openRepository(null, 'conditions');
     if (show && window.location.hash.indexOf('#minimums') === 0) openRepository(null, 'minimums');
     if (show && window.location.hash.indexOf('#classOrder') === 0) openRepository(null, 'classOrder');
     if (show && window.location.hash.indexOf('#types') === 0) openRepository(null, 'types');
@@ -21522,7 +21522,7 @@ function fundBarHtml(rows) {
   }).join('');
 }
 
-/* ---- the construction conditions (D264) -----------------------------------
+/* ---- the conditions (D264) -----------------------------------
    What a product needs to be told before a proposal holds it, as tiles: the
    product, the question it asks, and each answer with the mandate code or
    share class it stands for - the map a PWA never sees. A tile opens the
@@ -21544,7 +21544,7 @@ function qstBlank() {
            answers: [{ id: '', label: '', target: '' }, { id: '', label: '', target: '' }] };
 }
 function qstStored(id) { return qstList().filter(function (q) { return q.id === id; })[0] || null; }
-/* the construction condition of *productId*, in force or disabled, or null */
+/* the condition of *productId*, in force or disabled, or null */
 function qstFor(productId) { return qstList().filter(function (q) { return q.productId === productId; })[0] || null; }
 /* a condition as the form holds it: what the admin may change, no more */
 function qstDraftOf(q) {
@@ -21611,7 +21611,7 @@ function questionsViewHtml() {
   if (qst.editing && qst.draft) return qstEditorHtml();
   var d = qstData(), all = qstList();
   return '<div class="repo-b ent-b ntc-b qst-b">'
-    + '<p class="ent-lead">A construction condition belongs to one product. It asks the PWA a question when that product goes into a proposal - a sleeve holding it attached, '
+    + '<p class="ent-lead">A condition belongs to one product. It asks the PWA a question when that product goes into a proposal - a sleeve holding it attached, '
     + 'or the product added to a custom sleeve or a custom portfolio - and the answer decides which of the product’s mandate codes, or for a fund which '
     + 'share class, the proposal holds. The PWA sees the question and its answers, never what each stands for. It is asked once a product, '
     + 'the download waits for the answer, and the register keeps it with who gave it.</p>'
@@ -21670,8 +21670,8 @@ function qstEditorHtml() {
       + '</div>';
   }).join('');
   return '<div class="repo-b ent-b ntc-b ntc-ed qst-b">'
-    + '<p><button type="button" class="cat-link" data-qstback>← All construction conditions</button></p>'
-    + '<h3 class="sv-h3">' + (isNew ? 'New construction condition' : 'Construction condition for ' + esc(qstProductName(q.productId))) + '</h3>'
+    + '<p><button type="button" class="cat-link" data-qstback>← All conditions</button></p>'
+    + '<h3 class="sv-h3">' + (isNew ? 'New condition' : 'Condition for ' + esc(qstProductName(q.productId))) + '</h3>'
     + '<div class="ntc-ed-g"><div class="ntc-form qst-form">'
     + '<div class="mkt-f"><label class="mkt-k" for="qstProduct">Product</label>' + productBox + '</div>'
     + noTargets
@@ -21689,7 +21689,7 @@ function qstEditorHtml() {
     + '</div>'
     + '</div><div class="ntc-side"><span class="mkt-k">As the PWA sees it</span>' + qstPreviewHtml(q) + '</div></div>'
     + (qst.error ? '<p class="md-err" role="alert">' + esc(qst.error) + '</p>' : '')
-    + (qst.askRemove ? '<div class="prd-ask" role="alertdialog" aria-label="Remove the construction condition"><p>Remove the construction condition for ' + esc(qstProductName(q.productId))
+    + (qst.askRemove ? '<div class="prd-ask" role="alertdialog" aria-label="Remove the condition"><p>Remove the condition for ' + esc(qstProductName(q.productId))
         + '? It stops being asked, and a proposal holds the product as it did before there was one. It stays in the history, where it can be restored. '
         + 'Proposals already delivered keep the answer they recorded.</p>'
         + '<button type="button" class="btn btn-danger" data-qstremoveyes>Remove</button><button type="button" class="btn" data-qstunask>Keep it</button></div>' : '')
@@ -21701,24 +21701,24 @@ function qstEditorHtml() {
     + '</div></div>';
 }
 
-/* ---- a product's card: its construction condition, and the map (D264) ---- */
+/* ---- a product's card: its condition, and the map (D264) ---- */
 function prdQuestionHtml(p) {
   if (!p || p.withdrawn) return '';
   var q = qstFor(p.productId);
   if (!q) {
     /* a product with mandates to choose between may be given one */
     return qstTargets(p.productId).length > 1
-      ? '<p class="prd-held qst-offer">This product has no construction condition, so every proposal holds it by the rule above. '
-        + '<button type="button" class="cat-link" data-qstgo="new|' + esc(p.productId) + '">Add a construction condition to choose its ' + esc(qstWhat(p.productId)) + ' →</button></p>' : '';
+      ? '<p class="prd-held qst-offer">This product has no condition, so every proposal holds it by the rule above. '
+        + '<button type="button" class="cat-link" data-qstgo="new|' + esc(p.productId) + '">Add a condition to choose its ' + esc(qstWhat(p.productId)) + ' →</button></p>' : '';
   }
   var left = qstUnmappedWords(q);
-  return '<div class="prd-lst-v qst-card"><div class="h">Construction condition <small>'
+  return '<div class="prd-lst-v qst-card"><div class="h">Condition <small>'
     + (q.active ? 'asked when the product goes into a proposal; the answer says which ' + esc(qstWhat(p.productId)) + ' is held'
                 : 'disabled: not asked, and the product is held by the rule above') + '</small></div>'
     + '<p class="qst-words">“' + esc(q.words) + '”' + (q.active ? '' : ' <span class="ntc-pill off">Disabled</span>') + '</p>'
     + qstMapHtml(q)
     + (left ? '<p class="qst-left">' + esc(left) + '</p>' : '')
-    + '<p class="qst-go"><button type="button" class="cat-link" data-qstgo="' + esc(q.id) + '">Change it on the Construction Conditions screen →</button></p></div>';
+    + '<p class="qst-go"><button type="button" class="cat-link" data-qstgo="' + esc(q.id) + '">Change it on the Conditions screen →</button></p></div>';
 }
 
 /* ---- writing ---- */
@@ -21737,7 +21737,7 @@ async function qstWrite(list, note, done, path, extra) {
   try {
     var r = await api(path === 'revert' ? 'POST' : 'PUT', '/scenario/repository/construction-conditions' + (path === 'revert' ? '/revert' : ''),
                       Object.assign({ note: note || '', base: qstData().revision }, path === 'revert' ? extra : { conditions: list }));
-    if (r && !r.ok) qst.error = r.body.error || ('Could not save the construction conditions (' + r.status + ')');
+    if (r && !r.ok) qst.error = r.body.error || ('Could not save the conditions (' + r.status + ')');
     else if (r) {
       repo.data.constructionConditions = r.body.constructionConditions;
       qst.flash = done + ' Revision ' + r.body.constructionConditions.revision + '.';
@@ -21769,21 +21769,21 @@ async function qstSave() {
   var at = list.map(function (x) { return x.id; }).indexOf(qst.editing);
   if (qst.editing === 'new') list.push(q); else if (at !== -1) list[at] = q;
   var name = qstProductName(q.productId);
-  if (await qstWrite(list, qst.note.trim(), 'The construction condition for ' + name + (qst.editing === 'new' ? ' was added.' : ' was saved.'))) { qstClose(); render(); }
+  if (await qstWrite(list, qst.note.trim(), 'The condition for ' + name + (qst.editing === 'new' ? ' was added.' : ' was saved.'))) { qstClose(); render(); }
 }
 async function qstRemove() {
   var q = qst.draft, list = qstList().filter(function (x) { return x.id !== qst.editing; }).map(qstDraftOf);
-  if (await qstWrite(list, qst.note.trim(), 'The construction condition for ' + qstProductName(q.productId) + ' was removed: it is in the history.')) { qstClose(); render(); }
+  if (await qstWrite(list, qst.note.trim(), 'The condition for ' + qstProductName(q.productId) + ' was removed: it is in the history.')) { qstClose(); render(); }
 }
 async function qstToggle(id) {
   var list = qstList().map(function (x) { var d = qstDraftOf(x); if (x.id === id) d.active = !d.active; return d; });
   var q = list.filter(function (x) { return x.id === id; })[0];
-  await qstWrite(list, '', 'The construction condition for ' + qstProductName(q.productId) + (q.active ? ' is active.' : ' is disabled.'));
+  await qstWrite(list, '', 'The condition for ' + qstProductName(q.productId) + (q.active ? ' is active.' : ' is disabled.'));
   sv.focus = '[data-qsttoggle="' + id + '"]'; render();
 }
 function qstClick(ds) {
   if (ds.qstgo !== undefined) {
-    /* from a product's card: to its construction condition, or to a new one for it */
+    /* from a product's card: to its condition, or to a new one for it */
     var go = ds.qstgo.split('|');
     if (repo.view === 'catalogue' && prdDirty()) { prd.leaving = true; render(); return true; }
     switchView('conditions');

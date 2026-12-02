@@ -62,7 +62,7 @@ SCHEMA_VERSION = 15         # 2: customFees (D96); 3: the deck (D123); 4: the fu
                             # 12: the hedge fund notice confirmed (D198);
                             # 13: the notices raised and confirmed (D199);
                             # 14: the portfolio's benchmark and its mnemonic (D211);
-                            # 15: the construction conditions its products came under, and the answers (D264)
+                            # 15: the conditions its products came under, and the answers (D264)
 LIST_LIMIT_MAX = 500
 
 _DEFAULT_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -251,7 +251,7 @@ def _connect() -> sqlite3.Connection:
         # (D199); NULL for none, and for anything delivered before
         if 'notices' not in held:
             conn.execute('ALTER TABLE proposals ADD COLUMN notices TEXT')
-        # the construction conditions the delivered proposal's products came under, each with
+        # the conditions the delivered proposal's products came under, each with
         # its answer and who gave it (D264); NULL for none, and for anything
         # delivered before
         if 'constructionConditions' not in held:
@@ -501,7 +501,7 @@ def record(proposalId: str, scenarioId: str, user: str, createdBy: str, basis, m
                  # the portfolio's benchmark the files named (D211)
                  implementation.get('benchmark') or None,
                  implementation.get('benchmarkMnemonic') or None,
-                 # the construction conditions its products came under and the answers given (D264)
+                 # the conditions its products came under and the answers given (D264)
                  (json.dumps(implementation.get('constructionConditions'))
                   if implementation.get('constructionConditions') else None)))
             conn.executemany(
@@ -960,7 +960,7 @@ def noticesText(raised) -> str:
 
 
 def conditionsText(asked) -> str:
-    """The construction conditions a proposal's products came under in one line (D264):
+    """The conditions a proposal's products came under in one line (D264):
     ``Strategy X SMA - Who is this proposal for? A partner (jtaylor
     2026-12-02 14:05)``. Blank for none."""
     return '; '.join('{} - {} {} ({} {})'.format(
@@ -1021,7 +1021,7 @@ def exportRows(**filters) -> list:
                         noticesText(e.get('notices')),
                         # the portfolio's benchmark the files named (D211)
                         e.get('benchmark') or '', e.get('benchmarkMnemonic') or '',
-                        # the construction conditions its products came under, and the answers (D264)
+                        # the conditions its products came under, and the answers (D264)
                         conditionsText(e.get('constructionConditions'))))
         if not page['next'] or not page['entries']:
             return out

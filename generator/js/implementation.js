@@ -3117,7 +3117,7 @@ function renderRail() {
      the note below say it is in the model (D53). */
   /* the notices (D199): confirmed, or wanted for what is held */
   html += App.noticesNoteHtml(raisedNotices());
-  /* its products' construction conditions (D264): answered, or waiting */
+  /* its products' conditions (D264): answered, or waiting */
   html += App.questionsNoteHtml(askingProducts());
   html += '<div class="sl-list">';
   /* the lines as implemented: a custom sleeve weighted against the portfolio
@@ -3357,7 +3357,7 @@ function customStuck() {
   });
 }
 
-/* the products among the table's lines whose construction condition nobody
+/* the products among the table's lines whose condition nobody
    has answered yet (D264), by name */
 function unansweredLines(groups) {
   var out = [];
@@ -3408,7 +3408,7 @@ function exportGate(groups, t, done, columnsBusy, fees, schedule, exporting) {
       + ', not 100%. Change a custom sleeve set as % of the portfolio until it does.';
   }
   else if (columnsBusy) reason = 'Wait for every portfolio column to finish resolving.';
-  /* a product with a construction condition waits for its answer (D264) */
+  /* a product with a condition waits for its answer (D264) */
   else if (unansweredLines(groups).length) {
     reason = 'One detail needed for ' + unansweredLines(groups).join(', ')
       + ': answer it in the rail to enable the download.';

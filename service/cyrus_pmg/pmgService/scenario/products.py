@@ -2084,7 +2084,7 @@ def _hedgedAsPolicy(listing, policy) -> bool:
 
 
 def answeredListings(product, target, listings=None) -> list:
-    """The listings of *product* an answer under its construction condition stands for (D264):
+    """The listings of *product* an answer under its condition stands for (D264):
     an SMA's rows under the mandate code *target*, a fund's under the share
     class of that ISIN - or every listing, where there is no answer or the
     product has none it names."""
@@ -2101,7 +2101,7 @@ def heldListing(product, currency=None, hedging=None, category=None, target=None
     """The listing of *product* a proposal holds (D239) - on a line of
     *category* (the product's own where none is given), in base *currency*
     under hedging policy *hedging*, and among the listings the answer to the
-    product's construction condition stands for, where it has one (*target*, D264):
+    product's condition stands for, where it has one (*target*, D264):
 
     - Hybrid, Investment Grade and Other Fixed Income: the class whose
       exposure currency is the base currency;
@@ -2927,7 +2927,7 @@ def update(productId, fields, user='', note='', base=None) -> dict:
         _refuseTaken(conn, record)
         revision = row['revision'] + 1
         stamp = _now()
-        # its construction condition still has a mandate for every answer (D264)
+        # its condition still has a mandate for every answer (D264)
         _conditionInStep(conn, stored, record, user, stamp)
         _update(conn, record, revision, user or '', stamp)
         _history(conn, productId, revision, 'updated', record, user or '', stamp, note=note)
@@ -2939,7 +2939,7 @@ def update(productId, fields, user='', note='', base=None) -> dict:
 
 def _conditionInStep(conn, before, after, user, stamp) -> None:
     """A product about to be stored still has a mandate for every answer
-    under its construction condition (D264): a code or an ISIN renamed
+    under its condition (D264): a code or an ISIN renamed
     carries the condition with it, one taken away refuses the save."""
     from . import constructionConditions
     constructionConditions.keepInStep(conn, before, after, user or '', stamp)
@@ -3269,7 +3269,7 @@ def _compare(conn, byId, order, fileName='', found=()) -> dict:
         if row is None:
             added.append({'productId': pid, 'name': incoming['name']})
             continue
-        # its construction condition must still have a mandate for every answer (D264)
+        # its condition must still have a mandate for every answer (D264)
         try:
             from . import constructionConditions
             constructionConditions.keepInStep(conn, stored, incoming, '', '', write=False)
@@ -3382,7 +3382,7 @@ def importFile(name, content, user='', withdraw=None, note='', base=None) -> dic
             row = _row(conn, item['productId'])
             record = byId[item['productId']]
             revision = row['revision'] + 1
-            # its construction condition still has a mandate for every answer (D264)
+            # its condition still has a mandate for every answer (D264)
             try:
                 _conditionInStep(conn, _record(row), record, user, stamp)
             except ValidationError as exc:

@@ -1026,7 +1026,7 @@ def schemaPayload(basis: BasisInput, mandateSize, capabilities: dict,
             'custodyTypes': _entities.custodyTypes(),
             # the notices a sleeve or a product attached may raise (D199)
             'notices': _notices.served(),
-            # the construction conditions (D264): the question a product asks
+            # the conditions (D264): the question a product asks
             # before a proposal holds it, and its answers - never what an
             # answer stands for
             'constructionConditions': _conditions.served(),

@@ -1,9 +1,9 @@
-"""The construction conditions (D264): what a product needs to be told
+"""The conditions (D264): what a product needs to be told
 before a proposal holds it, and the mandate each answer leads to.
 
 Some products have a mandate for one kind of client and another for the
 rest, and nothing the tool knows about a proposal says which applies. A
-CONSTRUCTION CONDITION is defined for one product: the question a PWA is
+CONDITION is defined for one product: the question a PWA is
 asked, the answers on offer, and for each answer the one of that product's
 mandate codes - or, for a fund, of its share classes, by ISIN - a proposal
 then holds. Several answers may stand for the same one. The map is the
@@ -30,7 +30,7 @@ naming the condition - but a code or an ISIN that is only renamed carries
 the condition with it, in the same write (``keepInStep``). A mandate no
 answer stands for is allowed, and said on the product's card.
 
-The admin keeps them on the console's Construction Conditions screen. Every
+The admin keeps them on the console's Conditions screen. Every
 change is a revision of the whole list, with who, when and an optional note,
 and an earlier revision can be put back. A condition is Active or Disabled,
 and may be removed; a condition's id, and an answer's within it, is never
@@ -267,7 +267,7 @@ def respond(state, productId, answerId, user) -> dict:
     given is replaced: it may be changed."""
     condition = forProduct(productId) if isinstance(productId, str) else None
     if condition is None:
-        raise ValidationError('condition', 'That product has no construction condition.')
+        raise ValidationError('condition', 'That product has no condition.')
     answer = next((a for a in condition['answers'] if a['id'] == answerId), None)
     if answer is None:
         raise ValidationError('condition', 'Choose one of the answers to: {}'.format(condition['words']))
@@ -343,10 +343,10 @@ def normalise(body, previous, catalogue) -> dict:
     """The canonical list, or a ValidationError naming ``conditions``.
     *catalogue* is ``vocabulary`` as read before the write began."""
     if not isinstance(body, dict) or not isinstance(body.get('conditions'), (list, tuple)):
-        raise ValidationError('conditions', 'Send the construction conditions as a list.')
+        raise ValidationError('conditions', 'Send the conditions as a list.')
     given = body['conditions']
     if len(given) > MAX_CONDITIONS:
-        raise ValidationError('conditions', 'Keep to {} construction conditions.'.format(MAX_CONDITIONS))
+        raise ValidationError('conditions', 'Keep to {} conditions.'.format(MAX_CONDITIONS))
     products = {p['id']: p for p in catalogue}
     before = {q['id']: q for q in previous['conditions']}
     nextId = previous['nextId']
@@ -357,10 +357,10 @@ def normalise(body, previous, catalogue) -> dict:
     out, seen, asked = [], set(), {}
     for position, raw in enumerate(given, start=1):
         if not isinstance(raw, dict):
-            raise ValidationError('conditions', 'Condition {} is not a construction condition.'.format(position))
+            raise ValidationError('conditions', 'Item {} is not a condition.'.format(position))
         qid = str(raw.get('id') or '').strip()
         if qid and qid not in before:
-            raise ValidationError('conditions', 'There is no construction condition {!r} to change.'.format(qid))
+            raise ValidationError('conditions', 'There is no condition {!r} to change.'.format(qid))
         if not qid:
             qid = 'c{}'.format(nextId)
             nextId += 1
@@ -377,7 +377,7 @@ def normalise(body, previous, catalogue) -> dict:
                                                'catalogue.'.format(position, productId))
         name = product['name'] if product else productId
         if productId in asked:
-            raise ValidationError('conditions', '{} already has a construction condition: a product has one, whose '
+            raise ValidationError('conditions', '{} already has a condition: a product has one, whose '
                                                'answers say everything it turns on.'.format(name))
         asked[productId] = qid
         if product is None:
@@ -416,7 +416,7 @@ def _answers(given, was, product, name) -> dict:
     if not isinstance(given, (list, tuple)):
         raise ValidationError('conditions', '{}: give the answers as a list.'.format(name))
     if len(given) < MIN_ANSWERS:
-        raise ValidationError('conditions', '{}: a construction condition needs at least {} answers.'.format(
+        raise ValidationError('conditions', '{}: a condition needs at least {} answers.'.format(
             name, MIN_ANSWERS))
     if len(given) > MAX_ANSWERS:
         raise ValidationError('conditions', '{}: keep to {} answers.'.format(name, MAX_ANSWERS))
@@ -498,7 +498,7 @@ def _refuseStale(conn, base) -> None:
     now = row['revision'] if row is not None else 0
     if now != base:
         raise sleeveRepo.StaleError(
-            'base', 'The construction conditions were changed by {} since you opened them. Reload to see the '
+            'base', 'The conditions were changed by {} since you opened them. Reload to see the '
             'change.'.format((row['updatedBy'] if row is not None else '') or 'someone'))
 
 
@@ -524,7 +524,7 @@ def save(body, note='', user='', base=None) -> dict:
             previous = _previous(conn)
             cleaned = normalise(body, previous, catalogue)
             if cleaned['conditions'] == previous['conditions']:
-                raise ValidationError('conditions', 'Those are the construction conditions already in force.')
+                raise ValidationError('conditions', 'Those are the conditions already in force.')
             _write(conn, cleaned, 'updated', note, user)
             conn.commit()
         except Exception:
@@ -549,7 +549,7 @@ def _changes(before, after, names) -> list:
         kept.add(q['id'])
         name = names.get(q['productId'], q['productId'])
         if old is None:
-            out.append('Added the construction condition for {}'.format(name))
+            out.append('Added the condition for {}'.format(name))
             continue
         if old.get('active', True) != q.get('active', True):
             out.append('{}: {}'.format(name, 'made active' if q.get('active', True) else 'disabled'))
@@ -573,7 +573,7 @@ def _changes(before, after, names) -> list:
             out.append('{}: answers put in another order'.format(name))
     for q in (before or _empty())['conditions']:
         if q['id'] not in kept:
-            out.append('Removed the construction condition for {}'.format(names.get(q['productId'], q['productId'])))
+            out.append('Removed the condition for {}'.format(names.get(q['productId'], q['productId'])))
     return out
 
 
@@ -616,7 +616,7 @@ def revert(revision, note='', user='', base=None) -> dict:
             row = conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? AND '
                                'revision = ?', (KIND, SCOPE, number)).fetchone()
             if row is None:
-                raise ValidationError('revision', 'There is no revision {} of the construction conditions.'.format(number))
+                raise ValidationError('revision', 'There is no revision {} of the conditions.'.format(number))
             previous = _previous(conn)
             wanted = _parse(row['body'])
             # a condition, or an answer, removed since may come back with its own id
@@ -638,7 +638,7 @@ def revert(revision, note='', user='', base=None) -> dict:
             for q in cleaned['conditions']:
                 q['nextAnswer'] = max(q['nextAnswer'], reached.get(q['id'], 1))
             if cleaned['conditions'] == previous['conditions']:
-                raise ValidationError('revision', 'Those construction conditions are already in force.')
+                raise ValidationError('revision', 'Those conditions are already in force.')
             _write(conn, cleaned, 'reverted', note or 'Restored revision {}'.format(number), user)
             conn.commit()
         except Exception:
@@ -651,7 +651,7 @@ def revert(revision, note='', user='', base=None) -> dict:
 
 
 def describe() -> dict:
-    """Everything the console's Construction Conditions screen shows: the list
+    """Everything the console's Conditions screen shows: the list
     in force with what each answer stands for, and the products a condition may be
     defined for, each with its mandate codes or share classes."""
     return dict(current(), products=vocabulary(), wordsMax=WORDS_MAX, helpMax=HELP_MAX,
@@ -698,7 +698,7 @@ def keepInStep(conn, before, after, user, stamp, write=True) -> list:
             continue
         raise ValidationError(
             'listings', 'The {} {} is what the answer {} stands for in this product\'s construction '
-            'condition ({}). Change it on the Construction Conditions screen first, or keep the {}.'.format(
+            'condition ({}). Change it on the Conditions screen first, or keep the {}.'.format(
                 what, answer['target'], answer['label'], condition['words'], what))
     if not moved:
         return []

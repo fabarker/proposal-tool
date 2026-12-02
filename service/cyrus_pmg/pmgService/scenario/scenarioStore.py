@@ -171,7 +171,7 @@ def updateScenario(scenarioId: str, mandate: MandateInput = None,
     *notices* replaces the record of the notices: for each, who confirmed it
     and when, and who declined it (D199); a record of the hedge fund notice
     on its own (D198) is folded into it. *answers* replaces the answers to
-    the construction conditions of the proposal's products (D264): for each product,
+    the conditions of the proposal's products (D264): for each product,
     which answer, who gave it and when.
 
     A variant change clears the sleeve map in the same write unless the caller

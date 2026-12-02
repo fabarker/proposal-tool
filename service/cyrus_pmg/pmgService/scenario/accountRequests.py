@@ -465,7 +465,7 @@ def proposalSummary(entry: dict) -> dict:
                     for s in entry.get('sleeves', [])],
         'allocationInfo': allocationInfo(entry),
         'smaDetails': smaDetails(entry),
-        # the construction conditions its products came under, with the answers given (D264)
+        # the conditions its products came under, with the answers given (D264)
         'constructionConditions': [{'name': q.get('name'), 'words': q.get('words'), 'label': q.get('label'),
                        'by': q.get('by'), 'at': q.get('at')} for q in entry.get('constructionConditions') or []],
         # filled in and fixed where the scenario names its custodian (D255)

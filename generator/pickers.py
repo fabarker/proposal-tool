@@ -346,7 +346,7 @@ dl.md-kv dd.cust-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .hf-tick input{flex:none;width:20px;height:20px;margin:1px 0 0;accent-color:var(--accent);cursor:pointer}
 .hf-acts{align-items:center;gap:10px;flex-wrap:wrap}
 .hf-why{flex:1 1 140px;margin:0;font-size:12px;color:var(--ink-3)}
-/* ── the construction conditions: the question a product asks (D264) ──
+/* ── the conditions: the question a product asks (D264) ──
    A card of its own, over everything as a notice is: the words, the
    answers as a list to pick one from, Continue and Cancel. In the rail, a
    line for each product that asks: its answer and Change, or Answer. */

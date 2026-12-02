@@ -19,7 +19,7 @@ var state = {
      title, ticked, tickWords, category, sleeve} or null, declined: [{by, at,
      category, sleeve}]}} */
   notices: {},
-  answers: {},          /* the answers under its products' construction conditions (D264) */
+  answers: {},          /* the answers under its products' conditions (D264) */
   basis: { currency: 'USD', hedging: 'Hedged' },
   schema: null,
   schemaStatus: 'idle',             /* 'idle'|'loading'|'ready'|'error' */
@@ -1318,7 +1318,7 @@ function chooseSleeve(category, name) {
     var lib = state.sleeveLib[category];
     var picked = lib && lib.status === 'ready'
       ? lib.sleeves.filter(function (s) { return s.name === name; })[0] : null;
-    /* and one holding a product with a construction condition, for its answer (D264) */
+    /* and one holding a product with a condition, for its answer (D264) */
     if (attachGate(category, name, picked ? picked.products : [], function () { attachSleeve(category, name); })) return;
   }
   attachSleeve(category, name);
@@ -4068,8 +4068,8 @@ async function declineNotice() {
 }
 
 /* =============================================================================
-   The construction conditions (D264): the question a product asks. Kept on
-   the console's Construction Conditions screen and served with each
+   The conditions (D264): the question a product asks. Kept on
+   the console's Conditions screen and served with each
    product: the words to ask and the answers on offer - never what an
    answer stands for, which the service applies. When
    a product that asks one goes into a proposal - a library sleeve attached,
@@ -4741,7 +4741,7 @@ function accountProposalMarkup(busy) {
     + encodeURIComponent(p.proposalId) + '/download') + '" download>Download proposal</a></div>'
     + '<div class="dlg-sect">The proposal<span class="dlg-tag">from the register</span></div>'
     + accountDigestMarkup(terms)
-    /* the construction conditions its products came under, and the answers given (D264) */
+    /* the conditions its products came under, and the answers given (D264) */
     + ((p.constructionConditions || []).length
         ? accountDigestMarkup(p.constructionConditions.map(function (q) {
             return [q.name + ': ' + q.words, (q.label || 'Not answered') + (q.by ? ' · answered by ' + q.by : ''), true];
@@ -5545,7 +5545,7 @@ document.addEventListener('click', function (e) {
     if (custody && !custody.saving) closeCustodyDialog();
     return;
   }
-  /* the question a product's construction condition asks (D264) */
+  /* the question a product's condition asks (D264) */
   if (e.target.id === 'qsok') { commitQuestion(); return; }
   if (e.target.id === 'qscancel') { declineQuestion(); return; }
   if (e.target.dataset && e.target.dataset.qschange && !questionCard) {
@@ -5929,7 +5929,7 @@ return {
   noticeGateFor: noticeGateFor,
   noticeBodyHtml: noticeBodyHtml,
   noticeOpen: function () { return !!noticeCard || !!questionCard; },
-  /* the question a product's construction condition asks (D264) */
+  /* the question a product's condition asks (D264) */
   attachGateFor: attachGateFor,
   productQuestion: productQuestion,
   productAnswer: productAnswer,

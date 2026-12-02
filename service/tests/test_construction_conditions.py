@@ -1,6 +1,6 @@
-"""D264: the construction conditions.
+"""D264: the conditions.
 
-A construction condition is defined for one product: the question a PWA is
+A condition is defined for one product: the question a PWA is
 asked, the answers on offer, and for each answer the one of the product's mandate codes (a
 fund's share classes, by ISIN) a proposal then holds - a map the PWA never
 sees. It is asked when the product goes into a proposal, once a product; the
@@ -8,7 +8,7 @@ answer is recorded as the signed-in user and may be changed; the download
 refuses while a product the proposal holds waits for one, and the register
 keeps each answer. A save of the product that would take a mandate an answer
 stands for away is refused, and one that only renames it carries the
-condition with it. The admin keeps them on the Construction Conditions screen: Active or
+condition with it. The admin keeps them on the Conditions screen: Active or
 Disabled, removed into the history, every save a revision.
 """
 
@@ -160,7 +160,7 @@ def test_a_question_is_a_product_its_words_its_answers_and_what_each_stands_for(
     # removed, it stays in the history and comes back with its ids
     gone = constructionConditions.save({'conditions': []}, 'no longer needed', user='alice', base=2)
     assert gone['conditions'] == [] and constructionConditions.history()[0]['changes'] == [
-        'Removed the construction condition for GSAM Core Municipal SMA']
+        'Removed the condition for GSAM Core Municipal SMA']
     back = constructionConditions.revert(1, '', user='alice', base=3)
     assert [a['id'] for a in back['conditions'][0]['answers']] == ['a1', 'a2', 'a3']
     assert back['conditions'][0]['id'] == 'c1' and back['conditions'][0]['nextAnswer'] == 5
@@ -190,7 +190,7 @@ def test_a_question_that_is_not_one_is_refused(store, over, words):
 def test_a_product_asks_one_question_and_a_fund_asks_by_share_class(store):
     _asked()
     held = constructionConditions.current()['conditions']
-    with pytest.raises(ValidationError, match='already has a construction condition'):
+    with pytest.raises(ValidationError, match='already has a condition'):
         constructionConditions.save({'conditions': held + [_question(words='Another?')]}, '', user='alice', base=1)
     # a fund's answers stand for its share classes, by ISIN
     fund = next(p['productId'] for p in products.all() if p['vehicle'] == 'ETF')
@@ -294,7 +294,7 @@ def test_an_answer_no_longer_good_is_no_answer(store):
     constructionConditions.save({'conditions': [dict(now, active=False)]}, '', user='alice', base=2)
     assert constructionConditions.served() == [] and constructionConditions.forProduct(SMA) is None
     assert 'question' not in constructionConditions.decorate(products.asHeld(products.get(SMA)), record)
-    with pytest.raises(ValidationError, match='has no construction condition'):
+    with pytest.raises(ValidationError, match='has no condition'):
         constructionConditions.respond({}, SMA, 'a1', 'bob')
 
 
@@ -306,7 +306,7 @@ def test_a_mandate_an_answer_stands_for_cannot_be_taken_away_and_a_rename_carrie
         _mandates(B_USD, B_GBP)
     assert refused.value.field == 'listings'
     assert 'The mandate code A is what the answer A partner stands for' in refused.value.message
-    assert WORDS in refused.value.message and 'Construction Conditions screen' in refused.value.message
+    assert WORDS in refused.value.message and 'Conditions screen' in refused.value.message
     assert len(products.entry(SMA)['listings']) == 3, 'nothing was saved'
     # renamed, the question follows in the same write, as a revision of its own
     _mandates(B_USD, B_GBP, dict(A_USD, code='A2'))
@@ -488,7 +488,7 @@ def test_the_page_asks_on_attach_shows_the_answer_and_holds_the_download():
     # the account opening form says them with the proposal's other terms, and the register's record too
     form = core[core.index('function accountProposalMarkup('):core.index('function accountFieldsMarkup(')]
     assert "(q.label || 'Not answered') + (q.by ? ' · answered by ' + q.by : '')" in form
-    assert "'<p class=\"repo-prov reg-mkt\"><b>Construction condition</b> '" in _js('repository.js')
+    assert "'<p class=\"repo-prov reg-mkt\"><b>Condition</b> '" in _js('repository.js')
     # the rail's lines, the line's mark, and the download
     assert 'html += App.questionsNoteHtml(askingProducts());' in impl
     assert "'>Change</button></div>'" in core and "'>Answer</button></div>'" in core
@@ -502,10 +502,10 @@ def test_the_page_asks_on_attach_shows_the_answer_and_holds_the_download():
 
 def test_the_console_keeps_the_construction_conditions_on_a_screen_of_their_own():
     source = _js('repository.js')
-    assert "{ view: 'fees', label: 'Fees' }, { view: 'conditions', label: 'Construction Conditions' }] }," in source, 'under Products'
-    assert "if (view === 'conditions') return '#construction-conditions';" in source
+    assert "{ view: 'fees', label: 'Fees' }, { view: 'conditions', label: 'Conditions' }] }," in source, 'under Products'
+    assert "if (view === 'conditions') return '#conditions';" in source
     assert source.count("'notices', 'conditions', 'minimums'") == 2
-    assert 'data-qstnew>+ New condition</button>' in source and 'Construction condition <small>' in source
+    assert 'data-qstnew>+ New condition</button>' in source and 'Condition <small>' in source
     assert '/scenario/repository/construction-conditions' in source and '/scenario/repository/questions' not in source
     assert "body = questionsViewHtml();" in source and 'if (qstClick(ds)) return;' in source
     assert 'if (qstChange(ds, e.target)) return;' in source and 'if (qstInput(eds, el)) return;' in source
@@ -513,7 +513,7 @@ def test_the_console_keeps_the_construction_conditions_on_a_screen_of_their_own(
                  'qstremoveyes', 'qstrestore', 'qstadd', 'qstrm', 'qstmv'):
         assert '[data-{}]'.format(attr) in source, attr
     # the form: the product, the words, the answers and what each holds
-    editor = source[source.index('function qstEditorHtml('):source.index('/* ---- a product\'s card: its construction condition')]
+    editor = source[source.index('function qstEditorHtml('):source.index('/* ---- a product\'s card: its condition')]
     for needle in ('data-qstf="productId"', 'data-qstf="words"', 'data-qstf="help"', '|label"', '|target"',
                    'hidden from the PWA', 'data-qstadd', 'As the PWA sees it'):
         assert needle in editor, needle

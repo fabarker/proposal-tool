@@ -145,7 +145,7 @@ def _scenarioPayload(state: dict) -> dict:
         'customPortfolio': state.get('customPortfolio') or None,
         # who confirmed each notice, and who declined it (D199)
         'notices': notices.recordOf(state) or None,
-        # the answers under its products' construction conditions (D264)
+        # the answers under its products' conditions (D264)
         'answers': constructionConditions.recordOf(state) or None,
     }
 
@@ -217,7 +217,7 @@ def getScenarioSchema(request: Request, currency: str = 'USD', hedging: str = 'H
 
 
 def _answersOf(scenarioId):
-    """The answers a scenario has given under its products' construction conditions
+    """The answers a scenario has given under its products' conditions
     (D264), {} for none or for a scenario there is not: what a library read
     serves each product by."""
     if not scenarioId:
@@ -360,7 +360,7 @@ def listSleeves(category: str, variant: str = None, currency: str = 'USD',
     *entity* is the custodian chosen under PMG ESG
     (D193, D195): a name with an edition for it is served as that edition.
     *scenario* is the proposal reading the library (D264): a product with a
-    construction condition is served at the mandate its answer there stands for.
+    condition is served at the mandate its answer there stands for.
     """
     basis = BasisInput(currency=currency, hedging=hedging)
     try:
@@ -369,7 +369,7 @@ def listSleeves(category: str, variant: str = None, currency: str = 'USD',
         baseKey = _baseKeyFrom(key)
         entity = entities.effective(entity, variant) or None
         served = list(getScenarioPort().list_sleeves(category, basis, variant, baseKey, entity))
-        # a product with a construction condition is held at the mandate the
+        # a product with a condition is held at the mandate the
         # proposal's answer stands for, and says what it asks (D264)
         answers = _answersOf(scenario)
         for sleeve in served:
@@ -436,7 +436,7 @@ def getRepository(caller=Depends(requireAdmin)):
             'custodyTypes': entities.custodyTypes(),
             # the notices a sleeve or a product attached raises (D199)
             'notices': notices.describe(),
-            # the construction conditions: the question a product asks, and what
+            # the conditions: the question a product asks, and what
             # each answer stands for (D264)
             'constructionConditions': constructionConditions.describe(),
             'store': sleeveRepo.describe(),
@@ -1270,14 +1270,14 @@ def revertNotices(payload: dict = Body(...), caller=Depends(requireAdmin)):
         return _validationError(exc)
 
 
-# ---- the construction conditions (D264) ------------------------------------
-# The console's Construction Conditions screen: the question a product asks before a
+# ---- the conditions (D264) ------------------------------------
+# The console's Conditions screen: the question a product asks before a
 # proposal holds it, its answers, and the mandate code or share class each
 # answer stands for. Admin only, like the rest of the repository.
 
 @router.get('/scenario/repository/construction-conditions')
 def getConstructionConditions(caller=Depends(requireAdmin)):
-    """The construction conditions in force, with the products one may be defined for."""
+    """The conditions in force, with the products one may be defined for."""
     return constructionConditions.describe()
 
 
@@ -1698,7 +1698,7 @@ def updateScenario(scenarioId: str, payload: dict = Body(...),
     Accepts any subset of {mandate, basis, variant, tacticalTilt, volPremium,
     sleeves, includeFees, feeSchedule, feeLevel, customFees, otherCharges}, a
     notice confirmed or declined (noticeAction) and the answer to the
-    question a product's construction condition asks (conditionAnswer). Mandate updates are validated server-side; sleeve
+    question a product's condition asks (conditionAnswer). Mandate updates are validated server-side; sleeve
     maps are checked against the library, and auto-attached categories are
     refused so a client bug cannot store one. The fee schedule and level are
     checked against the framework's lists (D51).
@@ -1765,7 +1765,7 @@ def updateScenario(scenarioId: str, payload: dict = Body(...),
                                      ticked=said.get('ticked'), category=said.get('category'),
                                      sleeve=said.get('sleeve'))
         if 'conditionAnswer' in payload:
-            # the answer under a product's construction condition, as the signed-in
+            # the answer under a product's condition, as the signed-in
             # user and now (D264): {product, answer}
             said = payload['conditionAnswer'] or {}
             if not isinstance(said, dict):
@@ -2198,7 +2198,7 @@ def _assembleExport(scenarioId: str, port):
                       'otherCharges': _otherCharges.withDefaults(state.get('otherCharges')),
                       # the notices confirmed, for the register (D199)
                       'notices': notices.recordOf(state)}
-    # the answers under its products' construction conditions (D264)
+    # the answers under its products' conditions (D264)
     answers = constructionConditions.recordOf(state)
     # The implemented model is built ONCE here and handed to both the
     # writer and the register, so the sheet a client receives and the
@@ -2279,7 +2279,7 @@ def _assembleExport(scenarioId: str, port):
     # every notice the model raises needs confirming (D199)
     implementation['raisedNotices'] = notices.raisedByModel(model)
     _refuseUnconfirmedNotices(state, implementation['raisedNotices'])
-    # and every construction condition its lines come under needs its answer (D264)
+    # and every condition its lines come under needs its answer (D264)
     implementation['constructionConditions'] = constructionConditions.raisedByModel(model, answers)
     _refuseUnanswered(implementation['constructionConditions'])
     # every other check first: the charges are what the page asks for last,
@@ -2422,7 +2422,7 @@ def _assembleCustomExport(state, port):
                              category=p.get('category') or ''))
     implementation['raisedNotices'] = notices.raisedByProducts(held)
     _refuseUnconfirmedNotices(state, implementation['raisedNotices'])
-    # and every construction condition its lines come under needs its answer (D264)
+    # and every condition its lines come under needs its answer (D264)
     implementation['constructionConditions'] = constructionConditions.raisedByModel(model, answers)
     _refuseUnanswered(implementation['constructionConditions'])
     # every other check first: the charges are what the page asks for last,
@@ -2446,7 +2446,7 @@ def _refuseUnconfirmedNotices(state, raised) -> None:
 
 def _refuseUnanswered(raised) -> None:
     """A proposal is not delivered while a product it holds waits for the
-    answer under its construction condition (D264), so the page's card cannot be walked past
+    answer under its condition (D264), so the page's card cannot be walked past
     by calling the endpoint directly."""
     left = constructionConditions.unanswered(raised)
     if left:
