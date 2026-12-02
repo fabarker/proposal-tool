@@ -1,13 +1,20 @@
 {
-  "from": "c14feb8",
-  "to": "29b506c",
+  "from": "29b506c",
+  "to": "ba24251",
   "write": [
-    "package/feeCard.py",
+    "package/accountRequests.py",
+    "package/constructionConditions.py",
+    "package/customPortfolio.py",
     "package/products.py",
+    "package/proposalRegister.py",
+    "package/rules.py",
+    "package/scenarioStore.py",
+    "package/workbook.py",
+    "page/proposalTool.html",
     "page/static/css/proposalTool.css",
     "page/static/js/proposalTool.js"
   ],
   "delete": [],
-  "routerBlock": false,
-  "bytes": 56110
+  "routerBlock": true,
+  "bytes": 118055
 }
