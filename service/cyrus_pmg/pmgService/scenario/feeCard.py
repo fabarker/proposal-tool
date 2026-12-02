@@ -23,7 +23,8 @@ What may be saved, from the Fees tab, a restore or an imported file:
   including 10, since a rate is a percentage and 45 for 0.45 is a slip;
 * fee groups with names, each once;
 * no fee group a live product is priced by taken away - the refusal names
-  the products - and a group renamed carries its products with it, each
+  the products, and of an SMA its mandates price apart the mandates (D263) -
+  and a group renamed carries its products and mandates with it, each
   product taking a revision of its own in the same step (products.py);
 * a note, always: every change to the fee card says why.
 
@@ -304,13 +305,12 @@ def describe() -> dict:
     """What the Fees tab needs: the card in force as the console edits it,
     its version and stamps, the framework's vocabulary, and the products
     each fee group prices - so a group in use is known before a remove is
-    asked for."""
+    asked for. An SMA whose mandates are priced by different groups is under
+    each, with the mandates that group prices (D263)."""
     from . import products
     held = current()
-    usage = {}
-    names = {p['productId']: p['name'] for p in products.all()}
-    for group, ids in products.feeGroupUsage().items():
-        usage[group] = [{'productId': pid, 'name': names.get(pid, pid)} for pid in ids]
+    usage = {group: [dict(h) for h in holders]
+             for group, holders in products.feeGroupHolders().items()}
     return {
         'card': held['body'],
         'revision': held['revision'],
@@ -498,13 +498,15 @@ def _refuseRemovedInUse(conn, before, after, renames) -> None:
     gone = [g for g in before['feeGroups'] if g not in after['feeGroups'] and g not in moved]
     if not gone:
         return
-    usage = products.feeGroupUsage(conn)
+    usage = products.feeGroupHolders(conn)
     for group in gone:
-        ids = usage.get(group) or []
+        held = usage.get(group) or []
+        ids = [h['productId'] for h in held]
         if ids:
-            names = [r['name'] for r in conn.execute(
-                'SELECT name FROM products WHERE productId IN ({}) ORDER BY position'.format(
-                    ','.join('?' * len(ids))), ids)]
+            # an SMA priced by other groups too is named with the mandates
+            # this one prices (D263)
+            names = [h['name'] + (' ({})'.format(', '.join(h['mandates'])) if h['mandates'] else '')
+                     for h in held]
             raise ValidationError('feeGroups', 'The fee group {} prices {} product{}: {}{}. Move '
                                   '{} to another group first, or rename the group instead of '
                                   'removing it.'.format(group, len(ids), '' if len(ids) == 1 else 's',

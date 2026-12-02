@@ -15,7 +15,7 @@ product file*. Changing them on disk changes nothing by itself.
 | `products-listings.xlsx` | The same rows as a workbook (one sheet, *Products*), for a product file started in Excel. The catalogue reads it exactly as it reads the CSV. |
 | `products.csv` | The authored extract in the layout before listings, 73 products, fifteen columns. **The one the catalogue is first loaded from by default.** |
 | `products.xlsx` | `products.csv`'s rows as a workbook, so the XLSX path of the reader and an extract without the optional columns are both exercised. |
-| `buildProductSource.py` | Validates `products.csv` and `products-listings.csv` (an id, a name, a numeric cost and a fee group on every row; a product's listings together; a product's values the same on each of its rows, a share class's on each row of its ISIN) and writes the two workbooks. |
+| `buildProductSource.py` | Validates `products.csv` and `products-listings.csv` (an id, a name, a numeric cost and a fee group on every row; a product's listings together; a product's values the same on each of its rows, but an SMA's fee group, which its mandates each name their own of; a share class's on each row of its ISIN) and writes the two workbooks. |
 | `map-benchmarks-placeholders.csv` | Placeholder rows for MAP Benchmarks (Account Opening): Benchmark, Currency, Risk, Hedging, Mnemonic. |
 
 Point the first load elsewhere with `SCENARIO_PRODUCTS_SOURCE` (CSV or XLSX).

@@ -2042,6 +2042,8 @@ thead .ne-hd[aria-pressed="mixed"]{box-shadow:inset 0 -3px 0 #1F5FBF}
   text-align:left;padding:0 6px 4px 0;white-space:nowrap}
 .prd-lst-t td{padding:4px 6px 4px 0;border-top:1px solid var(--line);white-space:nowrap;vertical-align:top}
 .prd-lst-t .num{text-align:right;font-family:var(--f-num);font-variant-numeric:tabular-nums}
+/* a mandate's fee group, set off from the figures before it (D263) */
+.prd-lst-t .fg{padding-left:16px}
 .prd-lst-t .mv{width:1%;padding-right:8px}
 .prd-lst-t td.mv{padding-top:2px;padding-bottom:2px;vertical-align:middle}
 .prd-lst-t td.mv .repo-mb{width:19px;height:20px}

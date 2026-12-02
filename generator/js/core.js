@@ -4172,6 +4172,7 @@ function openAccountDialog(opener) {
     message: '', proposal: null, requests: [],
     fields: acBlankFields(),
     restrictions: [], chosen: [], rq: '',   /* the list on offer, the ids picked, the search (D203) */
+    rOpen: false,                           /* the list folded away until asked for (D262) */
     fees: {},                               /* a fee typed a row, where the proposal had none (D206) */
     err: null, dirty: false, submitting: false, receipt: null,
     seq: 0, timer: null
@@ -4598,19 +4599,42 @@ function accountFieldsMarkup(busy) {
    What is picked shows as chips beneath the list, each with its way out -
    beneath, so a tick never moves the rows under the pointer; the list
    filters once it is long. The chips and the list redraw on their own, so
-   the search box keeps its caret. */
+   the search box keeps its caret.
+   The list starts folded away (D262): the heading is the switch, so a
+   restriction is applied only by someone who opens it and ticks one. Folded,
+   it says what is applied, which is what the request will carry. */
 var AC_SEARCH_FROM = 9;
 function accountRestrictionsMarkup(busy) {
   var list = account.restrictions || [];
-  var head = '<div class="dlg-sect">Investment Restrictions<span class="dlg-tag ac-fixed-tag">optional · pick any that apply</span></div>';
-  if (!list.length) return head + '<p class="ac-rnone">No restrictions are on offer yet.</p>';
-  return head + '<div class="ac-restr">'
+  var tag = '<span class="dlg-tag ac-fixed-tag">optional · pick any that apply</span>';
+  if (!list.length) return '<div class="dlg-sect">Investment Restrictions' + tag + '</div>'
+    + '<p class="ac-rnone">No restrictions are on offer yet.</p>';
+  var open = !!account.rOpen;
+  var head = '<div class="dlg-sect ac-rsect"><button type="button" class="ac-rtoggle" id="acrtoggle" aria-expanded="' + open + '"'
+    + (open ? ' aria-controls="acrbody"' : '') + (busy ? ' disabled' : '') + '>'
+    + '<span class="ac-rcaret" aria-hidden="true"></span>Investment Restrictions</button>' + tag + '</div>';
+  if (!open) return head + accountRestrictionsSummary();
+  return head + '<div class="ac-restr" id="acrbody">'
     + (list.length >= AC_SEARCH_FROM
         ? '<input type="search" id="acrsearch" class="ac-rsearch" autocomplete="off" placeholder="Search the restrictions…"'
           + ' aria-label="Search the restrictions" aria-controls="acrlist" value="' + esc(account.rq) + '"' + (busy ? ' disabled' : '') + '>'
         : '')
     + '<div class="ac-rlist" id="acrlist" role="group" aria-label="Investment restrictions">' + accountRestrictionListMarkup(busy) + '</div>'
     + '<div class="ac-chips" id="acrchips">' + accountChipsMarkup(busy) + '</div></div>';
+}
+
+/* the folded list's one line: what the request will carry (D262) */
+function accountRestrictionsSummary() {
+  var chosen = accountChosen();
+  if (!chosen.length) return '<p class="ac-rsum" id="acrsum">None applied.</p>';
+  return '<p class="ac-rsum" id="acrsum">' + chosen.length + ' applied: '
+    + chosen.map(function (r) { return '<b>' + esc(r.name) + '</b>'; }).join(' · ') + '</p>';
+}
+
+function toggleAccountRestrictions() {
+  if (!account || account.submitting) return;
+  account.rOpen = !account.rOpen;
+  preserveFocus(renderAccountDialog);
 }
 
 function accountChosen() {
@@ -5328,6 +5352,8 @@ document.addEventListener('click', function (e) {
   if (e.target.id === 'accopy') { copyRequestReference(e.target); return; }
   if (e.target.id === 'acchange') { changeProposal(); return; }
   if (e.target.dataset && e.target.dataset.acnote) { toggleAccountNote(e.target); return; }
+  /* the restrictions opened or folded away (D262) */
+  if (account && e.target.closest && e.target.closest('#acrtoggle')) { toggleAccountRestrictions(); return; }
   /* a restriction ticked, or a chip's way out (D203) */
   if (account && e.target.dataset && e.target.dataset.acr) { chooseRestriction(e.target.dataset.acr, e.target.checked); return; }
   if (account && e.target.dataset && e.target.dataset.acrx) {

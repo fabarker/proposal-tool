@@ -667,11 +667,12 @@ function complete() {
 
 /* ---- rows: every printed figure from the printed weight (spec 8.4) ------ */
 /* what a listing carries, as the server names them: a line holds a
-   product at one of its listings */
+   product at one of its listings - and is priced by that listing's fee
+   group, which an SMA's mandates each name their own of (D263) */
 var HELD_FIELDS = ['className', 'isin', 'shareClass', 'income', 'hedging', 'isg', 'classCurrency', 'exposureCurrency',
                    'domicile', 'ucits', 'replication', 'ukReporting', 'productCost', 'distributionYield',
                    'minimumInvestment', 'benchmark', 'exchange', 'exchangeCountry', 'ric', 'cusip', 'sedol',
-                   'issueCurrency', 'code', 'assetClass'];
+                   'issueCurrency', 'code', 'assetClass', 'feeGroup'];
 /* Which share class or mandate a proposal holds of a product (D239), by
    the category of the line that holds it, the base currency and the
    hedging policy - mirrors the server's heldListing:
@@ -772,7 +773,11 @@ function heldProduct(product, category) {
   if (!pick || pick === all[0]) return product;
   var out = {};
   for (var k in product) if (Object.prototype.hasOwnProperty.call(product, k)) out[k] = product[k];
-  HELD_FIELDS.forEach(function (f) { out[f] = pick[f]; });
+  HELD_FIELDS.forEach(function (f) {
+    /* a listing served without a fee group of its own has the product's (D263) */
+    if (f === 'feeGroup' && !pick[f]) return;
+    out[f] = pick[f];
+  });
   out.listing = '';
   return out;
 }

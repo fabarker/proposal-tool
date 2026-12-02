@@ -108,7 +108,12 @@ def validate(rows, columns=COLUMNS, listings=False):
         dup = sorted({i for i in seen if seen.count(i) > 1})
         if dup:
             sys.exit('listings not together: {}'.format(', '.join(dup)))
-        agree(rows, columns, PRODUCT_COLUMNS, 0, 'product')
+        # what a product is reads the same on each of its rows - but an SMA's
+        # fee group, which its mandates each name their own of (D263)
+        vehicle = columns.index('Vehicle')
+        agree(rows, columns, [c for c in PRODUCT_COLUMNS if c != 'FeeGroup'], 0, 'product')
+        agree([row for row in rows if row[vehicle].strip().lower() not in ('sma', 'separate account')],
+              columns, ['FeeGroup'], 0, 'product')
         agree([row for row in rows if row[columns.index('ISIN')].strip()], columns, CLASS_COLUMNS,
               columns.index('ISIN'), 'share class')
     else:

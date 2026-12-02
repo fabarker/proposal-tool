@@ -112,6 +112,17 @@ DistributionYield, MandateName - are still read, and a file with a Name
 column but no Strategy is one from before the strategy had its heading,
 its Name the strategy's.
 
+An SMA's mandates each name their FEE GROUP (D263): the strategy's EUR
+mandate may be priced by one group of the fee card and its USD mandate by
+another, so a proposal is priced by the group of the mandate it holds. Every
+mandate names one - a save or an import refuses a mandate that does not, or
+one the fee card does not price - and the product carries its first
+mandate's, as it does every value of a listing. A fund's listings all have
+the product's. A mandate stored before reads at the product's, so nothing
+is priced differently until someone gives a mandate another group. The file
+gives the group in its FeeGroup column, on every row as before: an SMA's
+rows may differ in it, a fund's may not.
+
 Each listing names its BENCHMARK (D204), which the account opening request
 reads for an SMA. A file without a Benchmark column leaves the benchmarks
 the catalogue holds as they are, since a file the desk kept before there
@@ -270,10 +281,10 @@ CLASS_FIELDS = ('className', 'isin', 'shareClass', 'income', 'hedging', 'isg', '
 #: it there, and in what currency (D220, D225)
 PLACE_FIELDS = ('exchange', 'exchangeCountry', 'ric', 'cusip', 'sedol', 'issueCurrency')
 #: Every field a listing carries (D207, D218): its class's values - ISG's
-#: tick among them, as the hedging is (D226) - its own, and its mandate
-#: code. A listing holds all of them whole: nothing in one is read from
-#: another.
-LISTING_FIELDS = CLASS_FIELDS + PLACE_FIELDS + ('code', 'assetClass')
+#: tick among them, as the hedging is (D226) - its own, its mandate code,
+#: its asset class (D230) and the fee group it is priced by (D263). A
+#: listing holds all of them whole: nothing in one is read from another.
+LISTING_FIELDS = CLASS_FIELDS + PLACE_FIELDS + ('code', 'assetClass', 'feeGroup')
 #: the ones of those that are figures
 LISTING_FIGURES = ('productCost', 'distributionYield', 'minimumInvestment')
 #: and the ones that are numbers: the figures and the hedging (D224)
@@ -281,9 +292,9 @@ LISTING_NUMBERS = LISTING_FIGURES + ('hedging',)
 #: what the product is, whichever listing is held: the same on every one of
 #: its rows in a file
 PRODUCT_FIELDS = [k for k in KEYS if k not in LISTING_FIELDS]
-#: and with the asset class, which a fund's listings share but an SMA's
-#: mandates may each have their own of (D230)
-FUND_PRODUCT_FIELDS = PRODUCT_FIELDS + ['assetClass']
+#: and with the fee group and the asset class, which a fund's listings share
+#: but an SMA's mandates each have their own of (D230, D263)
+FUND_PRODUCT_FIELDS = PRODUCT_FIELDS + ['feeGroup', 'assetClass']
 #: what a listing is told apart by, where a file names it: the fields an
 #: import matches a file's row to the catalogue's listing on
 LISTING_KEY = ('isin', 'code', 'exchange', 'ric', 'cusip', 'sedol', 'issueCurrency', 'hedging', 'isg', 'shareClass',
@@ -926,7 +937,7 @@ def _assemble(fileName, pid, rows, legacy, feeGroups, strict, categories, classC
                 'currencies, domicile, UCITS compliance, replication, UK reporting, cost, yield, '
                 'minimum and benchmark) and a listing\'s (its exchange and its country, RIC, CUSIP, '
                 'SEDOL, issue currency and mandate code) may differ between them, and an SMA\'s mandates\' '
-                'asset class.'.format(
+                'asset class and fee group.'.format(
                     fileName, n, pid, LABELS[key].lower(), show(key, record[key]), mainRow,
                     show(key, main[key])))
     listings, rowOf = [], []
@@ -1107,21 +1118,32 @@ def clean(fields, feeGroups=None, strict=True, categories=None) -> dict:
                                           'for: {}, or blank for none.'.format(
                                               category, ', '.join(categories)))
     record['category'] = category
+    # the fee group, or its first listing's where it gives none at the top
+    # level: a listing carries one now, an SMA's mandates each their own (D263)
     group = _text(fields.get('feeGroup'))
+    if not group and isinstance(given, list) and given and isinstance(given[0], dict):
+        group = _text(given[0].get('feeGroup'))
     if not group:
         raise ValidationError('feeGroup', 'Choose a fee group: it is how the fee card prices '
                                           'the product.')
+    record['feeGroup'] = _onCard(group, 'feeGroup', feeGroups)
+    given, bare = _listingsGiven(fields)
+    record['listings'] = _listings(given, record, strict, bare, ucits, feeGroups)
+    return _mirrored(record)
+
+
+def _onCard(group, key, feeGroups, where='') -> str:
+    """*group*, a fee group named by a product or by a mandate, as it stands
+    when the fee card prices it: refused, naming *key*, when it does not.
+    *feeGroups* is the card's, or None where there is none to check against."""
     if feeGroups is not None and group not in feeGroups:
         same = [g for g in feeGroups if g.lower() == group.lower()]
         if same:
-            raise ValidationError('feeGroup', 'The fee group {!r} is not on the fee card: it is '
-                                              'spelled {}.'.format(group, same[0]))
-        raise ValidationError('feeGroup', 'The fee group {!r} is not on the fee card, which '
-                                          'prices {}.'.format(group, ', '.join(sorted(feeGroups))))
-    record['feeGroup'] = group
-    given, bare = _listingsGiven(fields)
-    record['listings'] = _listings(given, record, strict, bare, ucits)
-    return _mirrored(record)
+            raise ValidationError(key, 'The fee group {!r}{} is not on the fee card: it is '
+                                       'spelled {}.'.format(group, where, same[0]))
+        raise ValidationError(key, 'The fee group {!r}{} is not on the fee card, which '
+                                   'prices {}.'.format(group, where, ', '.join(sorted(feeGroups))))
+    return group
 
 
 def _vehicle(value, name, strict):
@@ -1194,7 +1216,7 @@ def _listingsGiven(fields):
     return [{f: fields.get(f) for f in LISTING_FIELDS}], True
 
 
-def _listings(value, record, strict=True, bare=False, ucits='') -> list:
+def _listings(value, record, strict=True, bare=False, ucits='', feeGroups=None) -> list:
     """The listings as stored (D207, D218): [{the share class's values, the
     listing's own, and an SMA's code}], in the order given, each whole and
     checked as a product's values always were, and the list against
@@ -1206,7 +1228,9 @@ def _listings(value, record, strict=True, bare=False, ucits='') -> list:
     exposure is its class currency; the rows of one ISIN
     agree on the class's values; and no two listings are the same one.
     *ucits* is what a UCITS or ICAV vehicle gave a class that says
-    nothing of it. Ranks given with a listing are not kept (D214). A refusal
+    nothing of it. Each mandate of an SMA names the fee group it is priced
+    by, one of *feeGroups* where they are given, and a fund's listings all
+    have the product's (D263). Ranks given with a listing are not kept (D214). A refusal
     names the listing's box - listing0sedol, listing2hedging - or, for a product
     given its values at the top level (*bare*), the field."""
     if not isinstance(value, list) or not value or any(not isinstance(l, dict) for l in value):
@@ -1234,6 +1258,20 @@ def _listings(value, record, strict=True, bare=False, ucits='') -> list:
         own = _word(given.get('assetClass'), box('assetClass'), LABELS['assetClass'] + where, strict,
                     required=False)
         listing['assetClass'] = (own if sma and own else '') or _text(record.get('assetClass'))
+        # a mandate names the fee group it is priced by; a fund's listings
+        # all have the product's (D263). A mandate read from a file the tool
+        # has always accepted, or one of a product given its values at the
+        # top level, has the product's where it names none.
+        group = _text(record.get('feeGroup'))
+        if sma:
+            own = _text(given.get('feeGroup'))
+            if not own and (bare or not strict):
+                own = group
+            if not own:
+                raise ValidationError(box('feeGroup'), 'Choose the fee group{}: each mandate of an SMA '
+                                      'names the one the fee card prices it by.'.format(where))
+            group = _onCard(own, box('feeGroup'), feeGroups, where)
+        listing['feeGroup'] = group
         # the class's name, or the mandate's (D222, D225); a listing saved
         # before keeps its mandate name under it
         className = _text(given.get('className', given.get('mandateName')))
@@ -1819,6 +1857,10 @@ def modernise(record, notes=None) -> dict:
         # product's (D230)
         if not _text(listing.get('assetClass')):
             listing['assetClass'] = _text(out.get('assetClass'))
+        # a mandate stored before it named a fee group of its own has the
+        # product's, and a fund's listings always do (D263)
+        if not _text(listing.get('feeGroup')) or (not sma and _text(out.get('feeGroup'))):
+            listing['feeGroup'] = _text(out.get('feeGroup'))
         # a mandate's name, stored as such before a share class had one (D222, D225)
         if 'mandateName' in listing:
             was = listing.pop('mandateName')
@@ -1953,8 +1995,10 @@ def listingLabel(listing, listings=None) -> str:
     return ' · '.join(bits)
 
 
-def showListing(listing, ident=False) -> str:
-    """One listing as a history line or a preview shows it."""
+def showListing(listing, ident=False, feeGroup=False) -> str:
+    """One listing as a history line or a preview shows it - with the fee
+    group it is priced by where *feeGroup* asks, as an SMA's mandate names
+    its own (D263)."""
     bits = [_ident(listing)] if ident else []
     if _text(listing.get('className')):
         bits.append(_text(listing['className']))
@@ -1981,6 +2025,8 @@ def showListing(listing, ident=False) -> str:
             bits.append('{} {}'.format(word, show(field, listing[field])))
     if listing.get('benchmark'):
         bits.append('benchmark {}'.format(listing['benchmark']))
+    if feeGroup and _text(listing.get('feeGroup')):
+        bits.append('fee group {}'.format(listing['feeGroup']))
     return ' · '.join(bits) or '—'
 
 
@@ -2202,7 +2248,7 @@ def changes(before, after) -> list:
     for a, b in pairs:
         label = listingLabel(b, now)
         for field in LISTING_FIELDS:
-            if field == 'assetClass' and not sma:
+            if field in ('assetClass', 'feeGroup') and not sma:
                 continue
             x, y = a.get(field), b.get(field)
             if _sameValue(x, y):
@@ -2213,11 +2259,11 @@ def changes(before, after) -> list:
     for b in came:
         label = listingLabel(b, now)
         out.append({'field': 'listing+:' + label, 'label': 'Listing ' + label, 'before': '—',
-                    'after': showListing(b)})
+                    'after': showListing(b, feeGroup=sma)})
     for a in gone:
         label = listingLabel(a, was)
         out.append({'field': 'listing-:' + label, 'label': 'Listing ' + label,
-                    'before': showListing(a), 'after': 'taken off'})
+                    'before': showListing(a, feeGroup=sma), 'after': 'taken off'})
     if not one and _orderMoved(was, now, pairs):
         out.append({'field': 'order', 'label': LABELS['order'],
                     'before': _orderWords(was), 'after': _orderWords(now)})
@@ -2505,20 +2551,37 @@ def _holders(conn, productId) -> list:
                 (productId, productId)).fetchall()]
 
 
-def feeGroupUsage(conn=None) -> dict:
-    """{fee group: [live product ids]} - what the fee card's groups price."""
+def feeGroupHolders(conn=None) -> dict:
+    """{fee group: [{productId, name, mandates}]} - what the fee card's
+    groups price, the live products in the catalogue's order. An SMA is
+    under every group one of its mandates names (D263), *mandates* the ones
+    that name this group where its others name another, as a person calls
+    them; a fund, or an SMA priced by the one group, has none to name."""
     from . import sleeveRepo
     own = conn is None
     conn = conn or sleeveRepo.connection()
     try:
         out = {}
-        for r in conn.execute("SELECT productId, feeGroup FROM products WHERE withdrawnAt = '' "
-                              "ORDER BY position"):
-            out.setdefault(r['feeGroup'], []).append(r['productId'])
+        for r in conn.execute("SELECT * FROM products WHERE withdrawnAt = '' ORDER BY position"):
+            record = _record(r)
+            listings = record['listings']
+            groups = list(dict.fromkeys(l.get('feeGroup') or record['feeGroup'] for l in listings))
+            for group in groups:
+                mine = [l for l in listings if (l.get('feeGroup') or record['feeGroup']) == group]
+                out.setdefault(group, []).append({
+                    'productId': r['productId'], 'name': r['name'],
+                    'mandates': [listingLabel(l, listings) for l in mine] if len(groups) > 1 else []})
         return out
     finally:
         if own:
             conn.close()
+
+
+def feeGroupUsage(conn=None) -> dict:
+    """{fee group: [live product ids]} - what the fee card's groups price,
+    an SMA under each group a mandate of its names (D263)."""
+    return {group: [h['productId'] for h in held]
+            for group, held in feeGroupHolders(conn).items()}
 
 
 def history(productId: str) -> list:
@@ -2982,10 +3045,13 @@ def restore(productId, user='', note='') -> dict:
             raise ValidationError('productId', '{} is in the catalogue already.'.format(row['name']))
         record = _record(row)
         groups = _groupsOn(conn)
-        if record['feeGroup'] not in groups:
+        # its own, and each of its mandates' (D263)
+        gone = next((g for g in [record['feeGroup']] + [l.get('feeGroup') for l in record['listings']]
+                     if g and g not in groups), None)
+        if gone is not None:
             raise ValidationError('feeGroup', '{} is priced by the fee group {}, which is no longer '
                                   'on the fee card. Add the group back on the Fees tab, then restore '
-                                  'it.'.format(record['name'], record['feeGroup']))
+                                  'it.'.format(record['name'], gone))
         # an identifier another live product took while it was withdrawn (D207)
         _refuseTaken(conn, record)
         revision = row['revision'] + 1
@@ -3039,22 +3105,25 @@ def revert(productId, revision, user='', note='', base=None) -> dict:
 
 def renameFeeGroup(conn, old, new, user, stamp, note) -> int:
     """Move every product priced by the fee group *old* to *new*, inside the
-    fee card's own save (feeCard.save), one revision each. Returns how many
-    products moved."""
-    rows = conn.execute('SELECT * FROM products WHERE feeGroup = ? ORDER BY position',
-                        (old,)).fetchall()
-    for row in rows:
-        record = _record(row)
-        record['feeGroup'] = new
+    fee card's own save (feeCard.save), one revision each - a fund whole, an
+    SMA the mandates that name it (D263), its others left as they are.
+    Returns how many products moved."""
+    moved = 0
+    for row in conn.execute('SELECT * FROM products ORDER BY position').fetchall():
+        stored = _record(row)
+        if stored['feeGroup'] != old and not any(l.get('feeGroup') == old for l in stored['listings']):
+            continue
+        listings = [dict(l, feeGroup=new) if (l.get('feeGroup') or stored['feeGroup']) == old else dict(l)
+                    for l in stored['listings']]
+        record = _mirrored(dict(stored, listings=listings))
         revision = row['revision'] + 1
-        conn.execute('UPDATE products SET feeGroup = ?, revision = ?, updatedBy = ?, '
-                     'updatedAt = ? WHERE productId = ?',
-                     (new, revision, user or '', stamp, row['productId']))
+        _update(conn, record, revision, user or '', stamp)
         _history(conn, row['productId'], revision, 'updated', record, user or '', stamp,
                  note=note)
-    if rows:
+        moved += 1
+    if moved:
         _bump(conn)
-    return len(rows)
+    return moved
 
 
 # ------------------------------------------------------- import / export ---
@@ -3103,11 +3172,18 @@ def _keepStored(incoming, stored, found):
     the listings' order (D214). One without a MandateCode column leaves an
     SMA whose listings carry codes listed as it is, since the file cannot
     say which row is which code; it takes what the product is from the
-    file. One without a Provider column keeps the provider. A
+    file - and its fee group, where its mandates are all priced by one group
+    and the file gives it one (D263). One without a Provider column keeps the provider. A
     ValidationError says the listings kept are wrong for the product as the
     file gives it."""
     if 'MandateCode' not in found and isSma(incoming) and any(l.get('code') for l in stored['listings']):
-        return clean(dict(incoming, listings=stored['listings']), strict=False), True
+        kept = [dict(l) for l in stored['listings']]
+        said = {l.get('feeGroup') for l in incoming['listings']}
+        if len(said) == 1 and len({l.get('feeGroup') for l in kept}) == 1:
+            # priced by one group here and by one in the file: the file's,
+            # as what the product is; mandates priced apart keep theirs (D263)
+            kept = [dict(l, feeGroup=incoming['listings'][0]['feeGroup']) for l in kept]
+        return clean(dict(incoming, feeGroup=kept[0].get('feeGroup'), listings=kept), strict=False), True
     present = set(found)
     # a file's Hedging column says ISG Hedged where it has no ISG column
     missing = [f for f, column in _KEPT_COLUMNS if column not in present

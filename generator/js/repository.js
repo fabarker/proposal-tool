@@ -312,7 +312,7 @@ var CAT_CLASS_FIELDS = ['className', 'isin', 'shareClass', 'income', 'hedging', 
                         'ucits', 'replication', 'ukReporting', 'productCost', 'distributionYield',
                         'minimumInvestment', 'benchmark'];
 var CAT_LISTING_FIELDS = CAT_CLASS_FIELDS.concat(['exchange', 'exchangeCountry', 'ric', 'cusip', 'sedol', 'issueCurrency',
-                                                  'code', 'assetClass']);
+                                                  'code', 'assetClass', 'feeGroup']);
 /* the words a facet gives a class or a listing that says none */
 var CAT_NOT_STATED = { hedging: 1, income: 1, shareClass: 1, domicile: 1, ucits: 1, ukReporting: 1 };
 function catJoin(sleeves) {
@@ -618,6 +618,9 @@ var PRD_CLASS_FIELDS = [
   /* an SMA mandate's own asset class, blank for the strategy's (D230); a
      fund's classes have the product's */
   { key: 'assetClass', label: 'Asset class', short: 'Asset class', kind: 'text', optional: true, smaOnly: true },
+  /* the fee group an SMA mandate is priced by: each names its own, one of
+     the fee card's (D263); a fund's classes have the product's */
+  { key: 'feeGroup', label: 'Fee group', short: 'Fee group', kind: 'group', smaOnly: true },
   { key: 'isin', label: 'ISIN', short: 'ISIN', kind: 'isin', optional: true, fund: true },
   { key: 'shareClass', label: 'Share class', short: 'Class', kind: 'letter', optional: true, fund: true, mf: true },
   { key: 'income', label: 'Income', short: 'Income', kind: 'income', optional: true },
@@ -732,8 +735,9 @@ function prdListingsOf(p) {
 function prdClassKey(l) {
   var isin = prdText(l && l.isin).toUpperCase();
   if (isin) return 'isin:' + isin;
-  /* the asset class, a mandate's own, is no class value (D230) */
-  return 'v:' + PRD_CLASS_FIELDS.filter(function (f) { return f.key !== 'assetClass'; }).map(function (f) {
+  /* the asset class and the fee group, a mandate's own, are no class
+     values (D230, D263) */
+  return 'v:' + PRD_CLASS_FIELDS.filter(function (f) { return !f.smaOnly; }).map(function (f) {
     var v = l ? l[f.key] : '';
     if (PRD_FIGURES[f.key]) {
       var n = typeof v === 'number' ? v : prdNumber(v, f.kind === 'pct');
@@ -784,7 +788,9 @@ function prdNormalise(d) {
   return d;
 }
 /* an SMA's mandate codes are a class each: a class with several listings
-   is split into as many, so a row's boxes are its own */
+   is split into as many, so a row's boxes are its own - and each names its
+   fee group (D263), one that names none taking the product's as the form
+   has it */
 function prdSplitClasses(d) {
   var classes = [];
   d.classes.forEach(function (c) {
@@ -798,8 +804,27 @@ function prdSplitClasses(d) {
       classes.push(copy);
     });
   });
+  classes.forEach(function (c) { if (!prdText(c.feeGroup)) c.feeGroup = prdText(d.feeGroup); });
   d.classes = classes;
   return prdNormalise(d);
+}
+/* a product that is no longer an SMA has one fee group (D263): its first
+   mandate's, where that named one, and its classes none of their own */
+function prdJoinFeeGroups(d) {
+  var first = prdText(((d.classes || [])[0] || {}).feeGroup);
+  if (first) d.feeGroup = first;
+  (d.classes || []).forEach(function (c) { c.feeGroup = ''; });
+  return d;
+}
+/* the fee groups a product is priced by, in its listings' order (D263): a
+   fund's one, an SMA's mandates' - each once */
+function prdFeeGroups(p) {
+  var out = [];
+  prdListingsOf(p).forEach(function (l) {
+    var g = prdText(l.feeGroup) || prdText(p && p.feeGroup);
+    if (g && out.indexOf(g) === -1) out.push(g);
+  });
+  return out;
 }
 /* the boxes of the draft, as the form's fields: for the problems, the
    error boxes and the first problem's focus */
@@ -836,6 +861,8 @@ function prdGetDraft(d, key) {
    its class's box (D218) */
 function prdBoxOf(d, field) {
   var at = PRD_BOX_KEY.exec(field || '');
+  /* an SMA has no fee group box of its own: its first mandate's (D263) */
+  if (field === 'feeGroup' && prdIsSma(d) && (d.classes || []).length) return 'class0feeGroup';
   if (!at || at[1] !== 'listing') return field;
   var l = d.listings[+at[2]];
   if (!l) return field;
@@ -878,6 +905,9 @@ function prdDraftFrom(p) {
     /* a mandate's asset class is shown only where it is its own: the
        strategy's box gives the rest (D230) */
     if (!sma || prdText(row.assetClass) === prdText(p.assetClass)) row.assetClass = '';
+    /* a mandate names its fee group, one stored before the product's; a
+       fund's classes have none of their own (D263) */
+    row.feeGroup = sma ? (prdText(row.feeGroup) || prdText(p.feeGroup)) : '';
     d.classes.push(row);
     g.at.forEach(function (i) { d.listings.push(prdPlaceRow(all[i], row.uid)); });
   });
@@ -948,9 +978,12 @@ function prdProblems(d, ctx) {
   if (d.category && ctx.categories && ctx.categories.indexOf(d.category) === -1) {
     out.category = 'The category ' + d.category + ' is not one the sleeves are built for.';
   }
-  if (!d.feeGroup) out.feeGroup = 'Choose a fee group: it is how the fee card prices the product.';
-  else if ((ctx.feeGroups || []).indexOf(d.feeGroup) === -1) {
-    out.feeGroup = 'The fee group ' + d.feeGroup + ' is not on the fee card.';
+  /* an SMA's mandates each name theirs (D263), checked with the classes */
+  if (!prdIsSma(d)) {
+    if (!d.feeGroup) out.feeGroup = 'Choose a fee group: it is how the fee card prices the product.';
+    else if ((ctx.feeGroups || []).indexOf(d.feeGroup) === -1) {
+      out.feeGroup = 'The fee group ' + d.feeGroup + ' is not on the fee card.';
+    }
   }
   prdClassProblems(d, ctx, out);
   prdListingProblems(d, ctx, out);
@@ -977,6 +1010,12 @@ function prdClassProblems(d, ctx, out) {
     }
     if (prdText(c.className).length > PRD_MAX.className) out[box + 'className'] = 'Keep the name' + of + ' to ' + PRD_MAX.className + ' characters.';
     if (prdText(c.assetClass).length > PRD_MAX.word) out[box + 'assetClass'] = 'Keep the asset class' + of + ' to ' + PRD_MAX.word + ' characters.';
+    if (sma) {
+      /* each mandate names the fee group it is priced by (D263) */
+      var group = prdText(c.feeGroup);
+      if (!group) out[box + 'feeGroup'] = 'Choose the fee group' + of + ': each mandate names the one the fee card prices it by.';
+      else if (((ctx && ctx.feeGroups) || []).indexOf(group) === -1) out[box + 'feeGroup'] = 'The fee group ' + group + of + ' is not on the fee card.';
+    }
     var letter = prdText(c.shareClass);
     if (letter.length > PRD_MAX.shareClass) out[box + 'shareClass'] = 'Keep the share class' + of + ' to ' + PRD_MAX.shareClass + ' characters: the letter or letters the fund names it by, such as A or I.';
     else if (letter && !mf && !sma) out[box + 'shareClass'] = 'An ETF’s classes have no share class letter: take it off, or make the vehicle Mutual Fund, Index Fund, LP or Ltd.';
@@ -1069,7 +1108,7 @@ function prdListingProblems(d, ctx, out) {
    and its listings in their order (D218) - each class's in its class's
    place, with its class's values */
 function prdPayload(d) {
-  var out = {};
+  var out = {}, sma = prdIsSma(d);
   PRD_FIELDS.forEach(function (f) {
     out[f.key] = f.key === 'productId' ? String(d[f.key] || '').trim() : prdText(d[f.key]);
   });
@@ -1084,10 +1123,14 @@ function prdPayload(d) {
       PRD_PLACE_FIELDS.forEach(function (f) { row[f.key] = prdText(l[f.key]); });
       /* a mandate's own asset class, else the strategy's; a fund's
          listings the product's, as the server reads them (D230) */
-      if (!row.assetClass || !prdIsSma(d)) row.assetClass = out.assetClass;
+      if (!row.assetClass || !sma) row.assetClass = out.assetClass;
+      /* a mandate's own fee group; a fund's listings the product's (D263) */
+      if (!sma) row.feeGroup = out.feeGroup;
       out.listings.push(row);
     });
   });
+  /* an SMA carries its first mandate's fee group, as the server reads it (D263) */
+  if (sma && out.listings.length) out.feeGroup = out.listings[0].feeGroup;
   return out;
 }
 /* one field's value as a history line shows it */
@@ -1127,7 +1170,7 @@ function prdListingLabel(l, all) {
   return bits.join(' · ');
 }
 /* one listing as a history line shows it. Mirrors showListing. */
-function prdShowListing(l) {
+function prdShowListing(l, feeGroup) {
   var bits = (prdText(l.className) ? [prdText(l.className)] : [])
     .concat(['exchange', 'issueCurrency', 'hedging', 'income'].map(function (f) { return prdSaid(l, f); }).filter(Boolean));
   [['sedol', 'SEDOL'], ['cusip', 'CUSIP'], ['ric', 'RIC'], ['code', 'code']].forEach(function (f) {
@@ -1144,6 +1187,8 @@ function prdShowListing(l) {
     if (typeof v === 'number' && !isNaN(v)) bits.push(f[1] + ' ' + prdShow(f[0], v));
   });
   if (prdText(l.benchmark)) bits.push('benchmark ' + prdText(l.benchmark));
+  /* the fee group an SMA's mandate names (D263) */
+  if (feeGroup && prdText(l.feeGroup)) bits.push('fee group ' + prdText(l.feeGroup));
   return bits.join(' · ') || '—';
 }
 /* listings in their order, in words: 'GEF-GBPH, then GEF-USD · GBP' */
@@ -1175,9 +1220,11 @@ function prdSameValue(field, a, b) {
    product's fields, then its listings matched by what makes each the one it
    is, then their order where it moved (D214). Mirrors products.changes. */
 function prdChanges(before, d) {
-  var now = prdPayload(d), out = [];
+  var now = prdPayload(d), out = [], smaNow = prdIsSma(d);
   PRD_FIELDS.forEach(function (f) {
     if (f.key === 'productId') return;
+    /* an SMA's fee groups are its mandates', said with them below (D263) */
+    if (f.key === 'feeGroup' && smaNow) return;
     var was = before ? before[f.key] : null;
     if (prdText(was) === now[f.key]) return;
     out.push({ key: f.key, label: f.label, before: prdShow(f.key, was), after: prdShow(f.key, now[f.key]) });
@@ -1207,6 +1254,12 @@ function prdChanges(before, d) {
         if (!prdIsSma(d)) return;
         a = a || (before && before.assetClass); b = b || now.assetClass;
       }
+      /* a fund's fee group is the product's, said once above; a mandate
+         stored before it named one has the product's (D263) */
+      if (f.key === 'feeGroup') {
+        if (!smaNow) return;
+        a = a || (before && before.feeGroup);
+      }
       if (prdSameValue(f.key, a, b)) return;
       out.push({ key: one ? f.key : 'listing:' + label + ':' + f.key, label: one ? f.label : f.label + ' of ' + label,
                  before: prdShow(f.key, a), after: prdShow(f.key, b) });
@@ -1214,11 +1267,11 @@ function prdChanges(before, d) {
   });
   came.forEach(function (l) {
     var label = prdListingLabel(l, is);
-    out.push({ key: 'listing+:' + label, label: 'Listing ' + label, before: '—', after: prdShowListing(l) });
+    out.push({ key: 'listing+:' + label, label: 'Listing ' + label, before: '—', after: prdShowListing(l, smaNow) });
   });
   gone.forEach(function (l) {
     var label = prdListingLabel(l, was);
-    out.push({ key: 'listing-:' + label, label: 'Listing ' + label, before: prdShowListing(l), after: 'taken off' });
+    out.push({ key: 'listing-:' + label, label: 'Listing ' + label, before: prdShowListing(l, smaNow), after: 'taken off' });
   });
   if (!one && prdOrderMoved(was, is, pairs)) {
     out.push({ key: 'order', label: 'Listing order', before: prdOrderWords(was), after: prdOrderWords(is) });
@@ -2817,7 +2870,7 @@ function pickerListHtml() {
       + ' aria-selected="' + (i === idx ? 'true' : 'false') + '">'
       + '<div><b>' + esc(p.name) + '</b><small>' + esc(productMeta(p))
       + (p.liquidity ? ' · ' + esc(p.liquidity) : '') + ' · ' + money2(p.productCost) + '%</small></div>'
-      + '<span class="grp">' + esc(p.feeGroup) + '</span></li>';
+      + '<span class="grp">' + esc(prdFeeGroups(p).join(' / ')) + '</span></li>';
   }).join('');
   var hint = hits.length
     ? hits.length + ' of ' + repo.data.products.length + ' match · ↑↓ to move, Enter to choose'
@@ -2840,7 +2893,7 @@ function productsHtml() {
         + '<ul class="repo-menu" id="repoPickerList" role="listbox">' + pickerListHtml() + '</ul>';
     } else if (p) {
       cell = '<button type="button" class="repo-pick" data-repopick="' + i + '" title="Change product">'
-        + '<b>' + esc(p.name) + '</b><small>' + esc(productMeta(p)) + ' · ' + esc(p.feeGroup) + '</small></button>';
+        + '<b>' + esc(p.name) + '</b><small>' + esc(productMeta(p)) + ' · ' + esc(prdFeeGroups(p).join(' / ')) + '</small></button>';
     } else if (r.productId) {
       cell = '<button type="button" class="repo-pick" data-repopick="' + i + '">'
         + '<b>' + esc(r.productId) + '</b><small class="warn">Not in the catalogue - choose another</small></button>';
@@ -5896,6 +5949,8 @@ function svProdDlgHtml() {
       + '<td>' + esc(sma ? prdText(l.issueCurrency) || '—' : prdText(l.classCurrency) || '—') + '</td>'
       + '<td>' + esc(catHedging(l) || '—') + '</td>'
       + (sma ? '<td>' + esc(prdText(l.assetClass) || p.assetClass || '—') + '</td>' : '')
+      /* the fee group that prices it, the held mandate's (D263) */
+      + (sma ? '<td>' + esc(prdText(l.feeGroup) || p.feeGroup || '—') + '</td>' : '')
       + '<td class="num">' + catFigure(l.productCost, 2) + '</td></tr>';
   };
   /* by the rules for the sleeve's category (D239) */
@@ -5908,7 +5963,7 @@ function svProdDlgHtml() {
     : held[0].policy ? 'by the proposal’s base currency and hedging' : 'by the proposal’s base currency';
   var head = '<tr><th scope="col">Base currency' + (held[0].policy ? ' · hedging' : '') + '</th><th scope="col">' + (sma ? 'Mandate' : 'Class · listing') + '</th>'
     + '<th scope="col">' + (sma ? 'Code' : 'ISIN') + '</th>' + (sma ? '' : '<th scope="col">Listed</th>')
-    + '<th scope="col">Ccy</th><th scope="col">Hedging</th>' + (sma ? '<th scope="col">Asset class</th>' : '')
+    + '<th scope="col">Ccy</th><th scope="col">Hedging</th>' + (sma ? '<th scope="col">Asset class</th><th scope="col">Fee group</th>' : '')
     + '<th scope="col" class="num">Cost %</th></tr>';
   var alt = mine && mine.alternative
     ? '<p class="sv-pnote">Below its minimum of ' + esc(catMoney(all[0].minimumInvestment)) + ', a proposal holds '
@@ -5927,7 +5982,7 @@ function svProdDlgHtml() {
     + alt
     + '<div class="prd-kf">'
     + fact('Category', esc(p.category || '—')) + fact('Asset class', esc(p.assetClass || '—'))
-    + fact('Vehicle', esc(p.vehicle) + ' · ' + esc(p.style)) + fact('Fee group', esc(p.feeGroup || '—'))
+    + fact('Vehicle', esc(p.vehicle) + ' · ' + esc(p.style)) + prdFeeGroupFact(p, fact)
     + fact('Provider', esc(p.provider || '—')) + fact('Source', esc(p.source || '—'))
     + fact('Liquidity', esc(p.liquidity || '—')) + fact('Minimum', esc(catMoney(all[0].minimumInvestment)))
     + '</div>'
@@ -7945,7 +8000,7 @@ function prdViewHtml(row) {
     + fact('Category', esc(p.category || '—'))
     + fact('Asset class', esc(p.assetClass || '—'))
     + fact('Vehicle', esc(p.vehicle) + ' · ' + esc(p.style))
-    + fact('Fee group', esc(p.feeGroup))
+    + prdFeeGroupFact(p, fact)
     + fact('Source', esc(p.source))
     + fact('Liquidity', '<span class="liq' + liqClass(p.liquidity) + '">' + esc(p.liquidity) + '</span>')
     + (bench === null ? '' : fact('Benchmark', bench ? esc(bench) : none))
@@ -8082,10 +8137,16 @@ function prdPlacesHtml(p, row) {
            : 'each class is dealt with the fund in a currency; the first of the first class is held',
     cols, rows);
 }
+/* a product's fee group among a card's facts (D263): its one, or the
+   several an SMA's mandates name, each mandate's in the table below */
+function prdFeeGroupFact(p, fact) {
+  var groups = prdFeeGroups(p);
+  return fact(groups.length > 1 ? 'Fee groups' : 'Fee group', esc(groups.join(', ') || '—'));
+}
 /* an SMA's mandates (D197, D218, D222): one table, a row each in their
    order, the first held. Hedging, the proportion hedged and ISG's tick
-   (D224), is a column where a mandate gives it, and Benchmark only where
-   the codes name different ones. */
+   (D224), is a column where a mandate gives it, Benchmark only where
+   the codes name different ones, and each mandate's fee group always (D263). */
 function prdMandatesHtml(p, row, benchCol) {
   var all = prdListingsOf(p);
   var some = function (k) { return all.some(function (l) { return !!prdText(l[k]); }); };
@@ -8107,6 +8168,8 @@ function prdMandatesHtml(p, row, benchCol) {
     ['TER', function (l) { return catFigure(l.productCost, 2); }, 'num'],
     ['Yield', function (l) { return catFigure(l.distributionYield, 2); }, 'num'],
     ['Min', function (l, i) { return esc(catMoney(l.minimumInvestment)) + (i === 0 && row.tooBig ? ' <span class="flag">above mandate</span>' : ''); }, 'num'],
+    /* the fee group each mandate is priced by (D263) */
+    ['Fee group', function (l) { return esc(prdText(l.feeGroup) || p.feeGroup || '—'); }, 'fg'],
     benchCol ? ['Benchmark', prdBenchCell] : null
   ].filter(Boolean);
   var rows = all.map(function (l, i) {
@@ -8225,7 +8288,16 @@ function prdBoxHtml(d, key, f, value, probs, cls, bare) {
       + invalid + (bare ? named : ' title="ISG\u2019s hedged version"') + '>'
       + '<p class="prd-err" id="prdE-' + key + '" role="status">' + esc(err) + '</p></div>';
   }
-  if (PRD_PICKS[f.kind]) {
+  if (f.kind === 'group') {
+    /* the fee card's groups (D263); one the card no longer has stays
+       offered while the mandate names it, so its problem can be read */
+    var groups = ((repo.data && repo.data.feeGroups) || []).slice();
+    if (value && groups.indexOf(value) === -1) groups.push(value);
+    input = '<select id="prdF-' + key + '" data-prdf="' + key + '"' + invalid + named + '>'
+      + '<option value=""' + (value ? '' : ' selected') + '>Choose…</option>'
+      + groups.map(function (g) { return '<option value="' + esc(g) + '"' + (value === g ? ' selected' : '') + '>' + esc(g) + '</option>'; }).join('')
+      + '</select>';
+  } else if (PRD_PICKS[f.kind]) {
     var options = PRD_PICKS[f.kind].slice();
     if (value && options.indexOf(value) === -1) options.push(value);
     input = '<select id="prdF-' + key + '" data-prdf="' + key + '"' + invalid + named + '>'
@@ -8254,7 +8326,7 @@ function prdHeldText(d) {
 function prdHeldRuleText(p) {
   var words = typeof App !== 'undefined' && App.heldRuleWords ? App.heldRuleWords(p, p.category) : '';
   var sma = prdIsSma(p), what = sma ? 'mandate' : 'listing';
-  return (words ? 'On a ' + (p.category || 'line') + ' line a proposal holds ' + words + '; where none does, the first ' + what + '.'
+  return (words ? 'On a ' + (p.category ? p.category + ' line' : 'line') + ' a proposal holds ' + words + '; where none does, the first ' + what + '.'
       : 'A proposal holds the first ' + what + '.')
     + ' Of several that qualify, the first in this order. In another category\u2019s sleeve, that category\u2019s rule.';
 }
@@ -8365,7 +8437,7 @@ function prdMandatesFormHtml(d, probs) {
   return '<div class="prd-lst" id="prdListings">'
     + '<div class="prd-ccy-h"><b>Mandates · ' + rows.length + '</b>'
     + '<small>Each mandate is a variant of the strategy: the code it is opened under, its name, the currency the account is run in, how much of it is hedged (100% fully, 0% not at all), whether it is ISG\u2019s'
-    + ' and its figures. A mandate with no name of its own goes by the strategy\u2019s. One code may be run in several currencies: a row each. A mandate may have its own asset class: blank for the strategy\u2019s. Of the mandates the rules for its category allow, a proposal holds the first: drag another up to hold it instead.</small></div>'
+    + ' and its figures. A mandate with no name of its own goes by the strategy\u2019s. One code may be run in several currencies: a row each. A mandate may have its own asset class: blank for the strategy\u2019s. Each mandate names the fee group the fee card prices it by, so a proposal is priced by the group of the mandate it holds. Of the mandates the rules for its category allow, a proposal holds the first: drag another up to hold it instead.</small></div>'
     + rows.map(function (l, i) {
         var ci = prdClassIndex(d, l.cls), c = d.classes[ci] || {};
         var cbox = function (k, cls) { return prdBoxHtml(d, 'class' + ci + k, cby[k], c[k], probs, cls); };
@@ -8374,7 +8446,7 @@ function prdMandatesFormHtml(d, probs) {
         return '<div class="prd-lst-row" data-prdcls="' + ci + '" role="group" aria-label="Mandate ' + (i + 1) + '">'
           + prdRowHeadHtml('cls', ci, rows.length, 'Mandate ' + (i + 1), label === '—' ? '' : label, i === 0 && many, many)
           + '<div class="prd-lst-g">'
-          + lbox('code', 'w2') + cbox('className', 'wide') + lbox('issueCurrency') + cbox('assetClass', 'w2')
+          + lbox('code', 'w2') + cbox('feeGroup', 'w2') + cbox('className', 'wide') + lbox('issueCurrency') + cbox('assetClass', 'w2')
           + cbox('hedging') + cbox('isg')
           + (c.income ? cbox('income') : '')
           + cbox('exposureCurrency')
@@ -8444,7 +8516,9 @@ function prdFormHtml() {
     + ' <span class="prd-kind ' + (sma ? 's' : 'f') + '" id="prdKind">' + kind + '</span></span>'
     + '<h4 id="prdTitle">' + esc(title) + '</h4>'
     + start
-    + '<div class="prd-grid">' + PRD_FIELDS.map(function (f) { return prdFieldHtml(f, d, probs); }).join('') + '</div>'
+    /* an SMA's fee groups are its mandates', a box each below (D263) */
+    + '<div class="prd-grid">' + PRD_FIELDS.filter(function (f) { return !(sma && f.key === 'feeGroup'); })
+        .map(function (f) { return prdFieldHtml(f, d, probs); }).join('') + '</div>'
     + prdBoxLists()
     + (sma ? prdMandatesFormHtml(d, probs) : prdClassesFormHtml(d, probs) + prdPlacesFormHtml(d, probs))
     + '<p class="prd-err" id="prdE-listings" role="status">' + esc(probs.listings || '') + '</p>'
@@ -8739,7 +8813,8 @@ function prdClick(el) {
     var d = prd.draft, last = d.classes[d.classes.length - 1] || {}, sma = prdIsSma(d);
     var lastListing = d.listings.filter(function (l) { return l.cls === last.uid; })[0] || {};
     var cls = prdClassRow(last);
-    cls.isin = ''; if (sma) cls.hedging = '';
+    /* a new mandate names its fee group itself (D263) */
+    cls.isin = ''; if (sma) { cls.hedging = ''; cls.feeGroup = ''; }
     var place = prdPlaceRow(null, cls.uid);
     if (!sma) place.issueCurrency = lastListing.issueCurrency || '';
     prdKeep(function () { d.classes.push(cls); d.listings.push(place); prdNormalise(d); });
@@ -14229,7 +14304,10 @@ document.addEventListener('change', function (e) {
     /* the card's template comes with the vehicle (D207, D218): an SMA's
        rows are a mandate code each, a Mutual Fund's classes have letters */
     if (picked === 'vehicle') {
+      /* and the fee group goes with it (D263): an SMA's mandates each
+         name one, anything else has the one */
       if (prdIsSma(prd.draft)) prdKeep(function () { prdSplitClasses(prd.draft); });
+      else prdJoinFeeGroups(prd.draft);
       render(); prdFocus('#prdF-vehicle'); return;
     }
     /* a listing given to another class stands with that class's (D218) */

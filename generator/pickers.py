@@ -456,6 +456,19 @@ p.hf-note.is-done{font-size:12px;color:var(--rail-ink-2);line-height:1.45}
 .ac-ropt b{font-weight:600}
 .ac-ropt small{display:block;color:var(--ink-3);font-size:12px;margin-top:1px}
 .ac-rnone{font-size:13px;color:var(--ink-3);margin:0 0 16px;padding:0 2px}
+/* the list folded away until asked for (D262): the heading is the switch,
+   and folded, one line says what is applied */
+.ac-rtoggle{display:inline-flex;align-items:center;gap:7px;margin:0;padding:2px 4px 2px 0;border:0;border-radius:4px;
+  background:none;font:inherit;letter-spacing:inherit;text-transform:inherit;color:var(--accent);cursor:pointer}
+.ac-rtoggle:hover:not(:disabled){text-decoration:underline;text-underline-offset:3px}
+.ac-rtoggle:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ac-rtoggle:disabled{cursor:default;opacity:.6}
+.ac-rcaret{flex:none;width:0;height:0;border-style:solid;border-width:4.5px 0 4.5px 6px;
+  border-color:transparent transparent transparent currentColor;transition:transform .15s ease}
+.ac-rtoggle[aria-expanded="true"] .ac-rcaret{transform:rotate(90deg)}
+.ac-rsum{font-size:13px;color:var(--ink-3);margin:0 0 16px;padding:0 2px}
+.ac-rsum b{color:var(--ink);font-weight:600}
+@media (prefers-reduced-motion:reduce){.ac-rcaret{transition:none}}
 .ac-rlist .ac-rnone{margin:0;padding:10px 12px}
 /* SMA Details (D206): the mandate, then each SMA; a row that stops the
    request in red, saying why */

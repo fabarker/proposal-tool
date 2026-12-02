@@ -385,7 +385,7 @@ process.stdout.write(JSON.stringify({ before: before, moved: moved, payload: pay
     assert not any('ticker' in l or 'regulation' in l for l in listings)
     assert listings[2]['productCost'] == 0.55 and listings[1]['shareClass'] == 'I' and listings[1]['issueCurrency'] == 'GBP'
     assert got['payload']['assetClass'] == 'Equity' and got['payload']['provider'] == 'GSAM', 'the product\'s own'
-    assert got['fields'] == 10 + 3 * 18 + 4 * 8, 'the product, a class\'s boxes and a listing\'s, no unit (D219), a CUSIP and a SEDOL for the ticker (D220), the ISG tick (D224, a class\'s since D226), a name, an exchange country and a RIC (D225), a mandate\'s asset class (D230)'
+    assert got['fields'] == 10 + 3 * 19 + 4 * 8, 'the product, a class\'s boxes and a listing\'s, no unit (D219), a CUSIP and a SEDOL for the ticker (D220), the ISG tick (D224, a class\'s since D226), a name, an exchange country and a RIC (D225), a mandate\'s asset class (D230) and its fee group (D263)'
     assert [(c['label'], c['before'], c['after']) for c in got['reordered']] == [
         ('Listing order', 'BGF0011 · USD, then BGF0011 · GBP, then BGF0022',
          'BGF0022, then BGF0011 · USD, then BGF0011 · GBP')]

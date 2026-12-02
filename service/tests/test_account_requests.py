@@ -591,7 +591,7 @@ var window = { API_BASE: '/api/v1' };
 ''' + region + r'''
 function fresh() {
   return { uid: '', status: 'idle', message: '', proposal: null, requests: [],
-    fields: acBlankFields(), restrictions: [], chosen: [], rq: '', fees: {},
+    fields: acBlankFields(), restrictions: [], chosen: [], rq: '', rOpen: false, fees: {},
     err: null, dirty: false, submitting: false, receipt: null, seq: 0, timer: null };
 }
 const P = { proposalId: 'pr_bafdb99b80ba', primaryPwa: 'J. Mercer', mandateSize: 25000000,
@@ -612,6 +612,8 @@ function snap(name) {
     chips: (html.match(/<span class="ac-chip">[^<]*/g) || []).map(c => c.slice(22)),
     ticks: (html.match(/data-acr="[^"]*"( checked)?/g) || []),
     rnone: html.includes('No restrictions are on offer yet.'), rsearch: html.includes('id="acrsearch"'),
+    rtoggle: (html.match(/id="acrtoggle" aria-expanded="(true|false)"/) || [])[1] || null,
+    rsum: (html.match(/<p class="ac-rsum" id="acrsum">([^]*?)<\/p>/) || [])[1] || null,
     sma: html.includes('class="ac-sma"'), feeBoxes: (html.match(/data-acfee=/g) || []).length,
     smaName: (html.match(/id="acsmaname">([^<]*)/) || [])[1] || null, blockedRows: (html.match(/<tr class="blocked">/g) || []).length,
     digest: html.includes('class="ac-digest"'), submit: html.includes('id="acsubmit"'),
@@ -641,7 +643,9 @@ account.requests = []; snap('untouched');
 account.restrictions = [{id: 'r1', name: 'Capital/Income Split', description: ''},
                         {id: 'r2', name: 'No UK <Situs> Asset', description: 'Land & buildings'}];
 account.chosen = ['r2'];
-account.fields.mandateName = 'Ashworth'; snap('found');
+account.fields.mandateName = 'Ashworth'; snap('folded');
+account.chosen = []; snap('foldedNone');
+account.chosen = ['r2']; account.rOpen = true; snap('found');
 ['clientRelationship','accountType','mifidClass','taxDomicile','ukRndClient','gsAffiliate',
  'offeringEntity','phasingTimeline'].forEach(k => account.fields[k] = 'x');
 account.fields.custodyPlatform = 'External COD'; snap('external');
@@ -709,6 +713,13 @@ process.stdout.write(JSON.stringify(out));
     assert f['chips'] == ['No UK &lt;Situs&gt; Asset'] and not f['rsearch'], 'a short list needs no search'
     assert f['ticks'] == ['data-acr="r1"', 'data-acr="r2" checked']
     assert got['untouched']['rnone'] and not f['rnone'], 'an empty list says so'
+    assert got['untouched']['rtoggle'] is None, 'nothing on offer, nothing to open'
+    # folded away until asked for: no list, no ticks, one line of what is applied (D262)
+    folded, none = got['folded'], got['foldedNone']
+    assert folded['rtoggle'] == 'false' and f['rtoggle'] == 'true'
+    assert folded['ticks'] == [] and folded['chips'] == [] and not folded['rsearch']
+    assert folded['rsum'] == '1 applied: <b>No UK &lt;Situs&gt; Asset</b>'
+    assert none['rsum'] == 'None applied.' and f['rsum'] is None
     assert not got['untouched']['kept'] and got['untouched']['status'].startswith('10 required fields'), \
         'the default is the card\'s answer, not the user\'s, and is not one left to give'
     # the custodian is asked for only for external custody, and then required
