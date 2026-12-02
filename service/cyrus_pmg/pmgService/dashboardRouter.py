@@ -51,6 +51,7 @@ from cyrus_pmg.pmgService.scenario.types import (
 from cyrus_pmg.pmgService.scenario import assetClassOrder, implementationTypes
 from cyrus_pmg.pmgService.scenario import fxHedging
 from cyrus_pmg.pmgService.scenario.rules import validateVariantCurrency, variantOffersCurrency
+from cyrus_pmg.pmgService.scenario import constructionConditions
 
 router = APIRouter(dependencies=[Depends(requireAuth)])
 
@@ -144,6 +145,8 @@ def _scenarioPayload(state: dict) -> dict:
         'customPortfolio': state.get('customPortfolio') or None,
         # who confirmed each notice, and who declined it (D199)
         'notices': notices.recordOf(state) or None,
+        # the answers under its products' construction conditions (D264)
+        'answers': constructionConditions.recordOf(state) or None,
     }
 
 
@@ -213,9 +216,31 @@ def getScenarioSchema(request: Request, currency: str = 'USD', hedging: str = 'H
         return _analyticsError(exc)
 
 
+def _answersOf(scenarioId):
+    """The answers a scenario has given under its products' construction conditions
+    (D264), {} for none or for a scenario there is not: what a library read
+    serves each product by."""
+    if not scenarioId:
+        return {}
+    try:
+        return constructionConditions.recordOf(scenarioStore.getScenario(scenarioId))
+    except ScenarioNotFound:
+        return {}
+
+
+def _asAnswered(served, record, *held) -> list:
+    """*served*, products as the catalogue has them, each as a proposal
+    holds it (``products.asHeld`` with *held*) at the mandate its answer
+    stands for, saying what it asks and what was answered (D264)."""
+    table = constructionConditions.current()
+    targets = constructionConditions.targets(record, table) if record else None
+    return [constructionConditions.decorate(products.asHeld(p, *held, targets=targets), record, table)
+            for p in served]
+
+
 @router.get('/scenario/products')
 def listCategoryProducts(category: str, variant: str = None, currency: str = None,
-                         caller=Depends(requireAuth)):
+                         scenario: str = None, caller=Depends(requireAuth)):
     """The products a custom sleeve in *category* may hold under *variant*
     (D170): those the category's library sleeves hold under the type, whole
     as the catalogue has them, each at the listing it holds, its first
@@ -226,8 +251,9 @@ def listCategoryProducts(category: str, variant: str = None, currency: str = Non
         if category not in sleeveRepo.categories():
             raise ValidationError('category', 'There is no category {!r}.'.format(category))
         return {'category': category, 'variant': variant,
-                'products': [products.asHeld(p)
-                             for p in customSleeves.categoryProducts(category, variant)],
+                # each at the mandate the proposal's answer stands for (D264)
+                'products': _asAnswered(customSleeves.categoryProducts(category, variant),
+                                        _answersOf(scenario)),
                 'mayBuild': customSleeves.mayBuild(category, isAdmin(caller))}
     except ValidationError as exc:
         return _validationError(exc)
@@ -242,7 +268,8 @@ def listCategoryProducts(category: str, variant: str = None, currency: str = Non
 
 @router.get('/scenario/custom-portfolio')
 def getCustomPortfolioCatalogue(variant: str = None, currency: str = 'USD',
-                                hedging: str = 'Hedged', caller=Depends(requireAuth)):
+                                hedging: str = 'Hedged', scenario: str = None,
+                                caller=Depends(requireAuth)):
     """What a custom portfolio is built from under *variant* (D171): the
     products it may hold, each with its category; every line; the type's
     library sleeves to insert; each risk profile's anchor portfolio and the
@@ -253,8 +280,9 @@ def getCustomPortfolioCatalogue(variant: str = None, currency: str = 'USD',
         basis = BasisInput(currency=currency, hedging=hedging)
         validateBasis(basis)
         body = customPortfolio.catalogue(variant)
-        # each product at the listing it holds, its first (D214)
-        body['products'] = [products.asHeld(p) for p in body['products']]
+        # each product at the listing it holds, its first (D214) - of those
+        # the proposal's answer stands for (D264)
+        body['products'] = _asAnswered(body['products'], _answersOf(scenario))
         body.update(customPortfolio.profiles(getScenarioPort(), basis, variant))
         body['library'] = customPortfolio.library(variant)
         body['mayBuild'] = customPortfolio.mayBuild(variant, isAdmin(caller))
@@ -313,7 +341,8 @@ def searchAdvisors(q: str = '', limit: int = 20):
 
 @router.get('/scenario/sleeves')
 def listSleeves(category: str, variant: str = None, currency: str = 'USD',
-                hedging: str = 'Hedged', key: str = None, entity: str = None):
+                hedging: str = 'Hedged', key: str = None, entity: str = None,
+                scenario: str = None):
     """The sleeve library for one category, under one variant (spec 3.4, D29),
     resolved for the base portfolio *key* (D89).
 
@@ -330,6 +359,8 @@ def listSleeves(category: str, variant: str = None, currency: str = 'USD',
     hedging on a line of that category (D239).
     *entity* is the custodian chosen under PMG ESG
     (D193, D195): a name with an edition for it is served as that edition.
+    *scenario* is the proposal reading the library (D264): a product with a
+    construction condition is served at the mandate its answer there stands for.
     """
     basis = BasisInput(currency=currency, hedging=hedging)
     try:
@@ -338,9 +369,12 @@ def listSleeves(category: str, variant: str = None, currency: str = 'USD',
         baseKey = _baseKeyFrom(key)
         entity = entities.effective(entity, variant) or None
         served = list(getScenarioPort().list_sleeves(category, basis, variant, baseKey, entity))
+        # a product with a construction condition is held at the mandate the
+        # proposal's answer stands for, and says what it asks (D264)
+        answers = _answersOf(scenario)
         for sleeve in served:
-            sleeve['products'] = [products.asHeld(p, currency, hedging, category)
-                                  for p in sleeve.get('products') or []]
+            sleeve['products'] = _asAnswered(sleeve.get('products') or [], answers,
+                                             currency, hedging, category)
         # the order its lines are listed in, every category's, as it stands now (D240)
         return {'category': category, 'variant': variant, 'sleeves': served,
                 'assetClassOrders': assetClassOrder.orders()}
@@ -402,6 +436,9 @@ def getRepository(caller=Depends(requireAdmin)):
             'custodyTypes': entities.custodyTypes(),
             # the notices a sleeve or a product attached raises (D199)
             'notices': notices.describe(),
+            # the construction conditions: the question a product asks, and what
+            # each answer stands for (D264)
+            'constructionConditions': constructionConditions.describe(),
             'store': sleeveRepo.describe(),
             'register': proposalRegister.describe(),
             'user': caller.kerberos,
@@ -1233,6 +1270,48 @@ def revertNotices(payload: dict = Body(...), caller=Depends(requireAdmin)):
         return _validationError(exc)
 
 
+# ---- the construction conditions (D264) ------------------------------------
+# The console's Construction Conditions screen: the question a product asks before a
+# proposal holds it, its answers, and the mandate code or share class each
+# answer stands for. Admin only, like the rest of the repository.
+
+@router.get('/scenario/repository/construction-conditions')
+def getConstructionConditions(caller=Depends(requireAdmin)):
+    """The construction conditions in force, with the products one may be defined for."""
+    return constructionConditions.describe()
+
+
+@router.put('/scenario/repository/construction-conditions')
+def saveConstructionConditions(payload: dict = Body(...), caller=Depends(requireAdmin)):
+    """Put the list in force: {conditions: [{id?, productId, active, words,
+    help, answers: [{id?, label, target}]}], note?, base?}. A condition
+    without an id is new; one left out is removed. Refused (422) when the
+    list is invalid; 409 when *base* is no longer the revision in force."""
+    try:
+        constructionConditions.save({'conditions': payload.get('conditions')}, payload.get('note'),
+                                    user=caller.kerberos, base=payload.get('base'))
+        return {'constructionConditions': constructionConditions.describe()}
+    except ValidationError as exc:
+        return _validationError(exc)
+
+
+@router.get('/scenario/repository/construction-conditions/history')
+def getConstructionConditionsHistory(caller=Depends(requireAdmin)):
+    """Every revision of the list, newest first, with what changed."""
+    return {'history': constructionConditions.history()}
+
+
+@router.post('/scenario/repository/construction-conditions/revert')
+def revertConstructionConditions(payload: dict = Body(...), caller=Depends(requireAdmin)):
+    """Put an earlier revision back in force: {revision, note?, base?}."""
+    try:
+        constructionConditions.revert(payload.get('revision'), payload.get('note'), user=caller.kerberos,
+                                      base=payload.get('base'))
+        return {'constructionConditions': constructionConditions.describe()}
+    except ValidationError as exc:
+        return _validationError(exc)
+
+
 # ---- the private markets minimums (D200) -----------------------------------
 # The console's PM Minimums tab: the mandate a private markets product needs,
 # by allocation type, risk level and currency - APS's, and Other's for every
@@ -1617,7 +1696,9 @@ def updateScenario(scenarioId: str, payload: dict = Body(...),
     """Persist mandate, basis, variant or sleeve updates (deviations D2, D29).
 
     Accepts any subset of {mandate, basis, variant, tacticalTilt, volPremium,
-    sleeves, includeFees, feeSchedule, feeLevel, customFees, otherCharges}. Mandate updates are validated server-side; sleeve
+    sleeves, includeFees, feeSchedule, feeLevel, customFees, otherCharges}, a
+    notice confirmed or declined (noticeAction) and the answer to the
+    question a product's construction condition asks (conditionAnswer). Mandate updates are validated server-side; sleeve
     maps are checked against the library, and auto-attached categories are
     refused so a client bug cannot store one. The fee schedule and level are
     checked against the framework's lists (D51).
@@ -1633,7 +1714,7 @@ def updateScenario(scenarioId: str, payload: dict = Body(...),
         current = scenarioStore.getScenario(scenarioId)
         mandate = basis = sleeves = variant = None
         tacticalTilt = feeSchedule = feeLevel = includeFees = None
-        volPremium = customFees = customs = built = charges = record = None
+        volPremium = customFees = customs = built = charges = record = answers = None
         if 'mandate' in payload:
             mandate = MandateInput.fromDict(payload['mandate'] or {})
             # the custodian (D193): kept when the write does not name it, if
@@ -1683,6 +1764,14 @@ def updateScenario(scenarioId: str, payload: dict = Body(...),
             record = notices.respond(current, said.get('notice'), said.get('action'), caller.kerberos,
                                      ticked=said.get('ticked'), category=said.get('category'),
                                      sleeve=said.get('sleeve'))
+        if 'conditionAnswer' in payload:
+            # the answer under a product's construction condition, as the signed-in
+            # user and now (D264): {product, answer}
+            said = payload['conditionAnswer'] or {}
+            if not isinstance(said, dict):
+                raise ValidationError('condition', 'Choose an answer.')
+            answers = constructionConditions.respond(current, said.get('product'), said.get('answer'),
+                                        caller.kerberos)
         if 'tacticalTilt' in payload:
             tacticalTilt = bool(payload['tacticalTilt'])
         if 'volPremium' in payload:
@@ -1744,7 +1833,8 @@ def updateScenario(scenarioId: str, payload: dict = Body(...),
             includeFees=includeFees, volPremium=volPremium,
             customFees=customFees, customFeesBy=caller.kerberos,
             customSleeves=customs, customPortfolio=built,
-            otherCharges=charges, otherChargesBy=caller.kerberos, notices=record)
+            otherCharges=charges, otherChargesBy=caller.kerberos, notices=record,
+            answers=answers)
         return _scenarioPayload(state)
     except ScenarioNotFound:
         return _notFound(scenarioId)
@@ -1912,7 +2002,8 @@ def customPortfolioApproval(scenarioId: str, payload: dict = Body(...),
             # its products as its currency reads them, the minimums included
             held = BasisInput.fromDict(state['basis'])
             model = customPortfolio.buildModel(built, mandate.mandateSize, variant,
-                                               currency=held.currency, hedging=held.hedging)
+                                               currency=held.currency, hedging=held.hedging,
+                                               answers=constructionConditions.recordOf(state))
             if check['status'] == 'bad' or model['breaches']:
                 raise ValidationError('approval', 'It cannot be delivered yet, so there is nothing to '
                                                   'approve: {}'.format(' '.join(check['problems'])
@@ -2107,6 +2198,8 @@ def _assembleExport(scenarioId: str, port):
                       'otherCharges': _otherCharges.withDefaults(state.get('otherCharges')),
                       # the notices confirmed, for the register (D199)
                       'notices': notices.recordOf(state)}
+    # the answers under its products' construction conditions (D264)
+    answers = constructionConditions.recordOf(state)
     # The implemented model is built ONCE here and handed to both the
     # writer and the register, so the sheet a client receives and the
     # record kept of it are the same model rather than two builds (D69).
@@ -2117,7 +2210,7 @@ def _assembleExport(scenarioId: str, port):
         implementation['tacticalTilt'], feeSchedule if includeFees else None, feeLevel,
         mandate.topAccountSize, implementation['volPremium'], basis.currency,
         customFees=implementation['customFees'], overlayEntry=overlayEntry,
-        customSleeves=customs, entity=entity, hedging=basis.hedging)
+        customSleeves=customs, entity=entity, hedging=basis.hedging, answers=answers)
     # the level the book is priced at: a fee group the card leaves without
     # the chosen source moves it to Management (D185), and the files and
     # the register say what priced it
@@ -2186,6 +2279,9 @@ def _assembleExport(scenarioId: str, port):
     # every notice the model raises needs confirming (D199)
     implementation['raisedNotices'] = notices.raisedByModel(model)
     _refuseUnconfirmedNotices(state, implementation['raisedNotices'])
+    # and every construction condition its lines come under needs its answer (D264)
+    implementation['constructionConditions'] = constructionConditions.raisedByModel(model, answers)
+    _refuseUnanswered(implementation['constructionConditions'])
     # every other check first: the charges are what the page asks for last,
     # as Download opens their card (D177)
     _otherCharges.required(implementation['otherCharges'], includeFees)
@@ -2251,9 +2347,12 @@ def _assembleCustomExport(state, port):
     if check['status'] == 'bad':
         raise ValidationError('customPortfolio', ' '.join(check['problems']))
     customFees = state.get('customFees') or {}
+    # each product at the mandate its answer stands for (D264)
+    answers = constructionConditions.recordOf(state)
     model = customPortfolio.buildModel(
         built, mandate.mandateSize, variant, feeSchedule if includeFees else None, feeLevel,
-        mandate.topAccountSize, basis.currency, customFees=customFees, hedging=basis.hedging)
+        mandate.topAccountSize, basis.currency, customFees=customFees, hedging=basis.hedging,
+        answers=answers)
     # the level the book is priced at (D185)
     if model.get('feeLevel'):
         feeLevel = model['feeLevel']
@@ -2323,6 +2422,9 @@ def _assembleCustomExport(state, port):
                              category=p.get('category') or ''))
     implementation['raisedNotices'] = notices.raisedByProducts(held)
     _refuseUnconfirmedNotices(state, implementation['raisedNotices'])
+    # and every construction condition its lines come under needs its answer (D264)
+    implementation['constructionConditions'] = constructionConditions.raisedByModel(model, answers)
+    _refuseUnanswered(implementation['constructionConditions'])
     # every other check first: the charges are what the page asks for last,
     # as Download opens their card (D177)
     _otherCharges.required(implementation['otherCharges'], includeFees)
@@ -2340,6 +2442,18 @@ def _refuseUnconfirmedNotices(state, raised) -> None:
                 'the notice' if len(left) == 1 else 'the notices',
                 '; '.join('{} (raised by {})'.format(n['name'], ', '.join(n['holds'][:3]))
                           for n in left[:4])))
+
+
+def _refuseUnanswered(raised) -> None:
+    """A proposal is not delivered while a product it holds waits for the
+    answer under its construction condition (D264), so the page's card cannot be walked past
+    by calling the endpoint directly."""
+    left = constructionConditions.unanswered(raised)
+    if left:
+        raise ValidationError(
+            'condition', '{} before downloading: {}.'.format(
+                'One detail is needed' if len(left) == 1 else 'Some details are needed',
+                '; '.join('{} ({})'.format(q['name'], q['words']) for q in left[:4])))
 
 
 _PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'

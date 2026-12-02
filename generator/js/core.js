@@ -19,6 +19,7 @@ var state = {
      title, ticked, tickWords, category, sleeve} or null, declined: [{by, at,
      category, sleeve}]}} */
   notices: {},
+  answers: {},          /* the answers under its products' construction conditions (D264) */
   basis: { currency: 'USD', hedging: 'Hedged' },
   schema: null,
   schemaStatus: 'idle',             /* 'idle'|'loading'|'ready'|'error' */
@@ -477,6 +478,11 @@ function custodian() {
 /* the custodian as a query parameter (D193); nothing where none is in force */
 function entityQuery() {
   return custodian() ? '&entity=' + encodeURIComponent(custodian()) : '';
+}
+/* the proposal a library is read for (D264): a product with a construction
+   condition is served at the mandate this proposal's answer stands for */
+function scenarioQuery() {
+  return state.scenarioId ? '&scenario=' + encodeURIComponent(state.scenarioId) : '';
 }
 function entityName(id) {
   var found = (opt('options.entities', []) || []).filter(function (e) { return e.id === id; })[0];
@@ -1050,7 +1056,7 @@ function ensureSleeveLib(category, onReady) {
       + '&variant=' + encodeURIComponent(state.variant)
       + '&currency=' + encodeURIComponent(state.basis.currency)
       + '&hedging=' + encodeURIComponent(state.basis.hedging)
-      + (base ? '&key=' + encodeURIComponent(keyStr(base.key)) : '') + entityQuery())
+      + (base ? '&key=' + encodeURIComponent(keyStr(base.key)) : '') + entityQuery() + scenarioQuery())
     .then(function (body) {
       state.sleeveLib[category] = { status: 'ready', sleeves: body.sleeves || [], error: null };
       if (body.assetClassOrders) state.assetClassOrders = body.assetClassOrders;
@@ -1312,7 +1318,8 @@ function chooseSleeve(category, name) {
     var lib = state.sleeveLib[category];
     var picked = lib && lib.status === 'ready'
       ? lib.sleeves.filter(function (s) { return s.name === name; })[0] : null;
-    if (noticeGate(category, name, picked ? picked.products : [], function () { attachSleeve(category, name); })) return;
+    /* and one holding a product with a construction condition, for its answer (D264) */
+    if (attachGate(category, name, picked ? picked.products : [], function () { attachSleeve(category, name); })) return;
   }
   attachSleeve(category, name);
 }
@@ -1348,7 +1355,7 @@ function ensureCustomLib(category, onReady) {
      each (D180) */
   apiFetch('/scenario/products?category=' + encodeURIComponent(category)
       + '&variant=' + encodeURIComponent(state.variant)
-      + '&currency=' + encodeURIComponent(state.basis.currency) + entityQuery())
+      + '&currency=' + encodeURIComponent(state.basis.currency) + entityQuery() + scenarioQuery())
     .then(function (body) {
       state.customLib[category] = { status: 'ready', products: body.products || [],
                                     mayBuild: !!body.mayBuild, error: null };
@@ -1387,9 +1394,9 @@ async function setCustomSleeve(category, definition) {
      declined, the builder stays open and says why */
   if (definition) {
     var asked = await new Promise(function (resolve) {
-      var gated = noticeGate(category, customSleeveName(definition), customProductsOf(category, definition),
+      var gated = attachGate(category, customSleeveName(definition), customProductsOf(category, definition),
         function () { resolve(null); },
-        function () { resolve('The notice was not confirmed, so this sleeve is not in force.'); });
+        function () { resolve('The notice was not confirmed, or a detail it needs was not given, so this sleeve is not in force.'); });
       if (!gated) resolve(null);
     });
     if (asked) return asked;
@@ -1465,7 +1472,7 @@ function ensureCpLib() {
   state.cpLib = { key: key, status: 'loading', data: null, error: null };
   apiFetch('/scenario/custom-portfolio?variant=' + encodeURIComponent(state.variant)
       + '&currency=' + encodeURIComponent(state.basis.currency)
-      + '&hedging=' + encodeURIComponent(state.basis.hedging) + entityQuery())
+      + '&hedging=' + encodeURIComponent(state.basis.hedging) + entityQuery() + scenarioQuery())
     .then(function (body) {
       if (state.cpLib.key !== key) return;
       state.cpLib = { key: key, status: 'ready', data: body, error: null };
@@ -1923,6 +1930,7 @@ async function boot() {
       state.customSleeves = stored.customSleeves || {};
       state.customPortfolio = stored.customPortfolio || null;
       state.notices = stored.notices || {};
+      state.answers = stored.answers || {};
       state.phase = 'workspace';
       await fetchSchema();                /* now with the mandate size */
       var keys = [];
@@ -3696,7 +3704,7 @@ function setBackgroundInert(on) {
 /* the cards that hold the page while they are open */
 var DIALOG_HOSTS = ['mandateDialog', 'accountDialog', 'feeDialog', 'priceDialog', 'customDialog',
                     'chargesDialog', 'cslDialog', 'cpDialog', 'greetDialog', 'repoDialog',
-                    'custodyDialog', 'noticeDialog'];
+                    'custodyDialog', 'noticeDialog', 'questionDialog'];
 function anyDialogOpen(except) {
   return DIALOG_HOSTS.some(function (id) {
     var host = id !== except && document.getElementById(id);
@@ -4057,6 +4065,212 @@ async function declineNotice() {
   } catch (err) {
     showAlert('error', 'The decline was not recorded: ' + ((err && err.message) || String(err)));
   }
+}
+
+/* =============================================================================
+   The construction conditions (D264): the question a product asks. Kept on
+   the console's Construction Conditions screen and served with each
+   product: the words to ask and the answers on offer - never what an
+   answer stands for, which the service applies. When
+   a product that asks one goes into a proposal - a library sleeve attached,
+   a custom sleeve put in force, a product added to a custom portfolio - a
+   card asks it before the product goes in, one product after another where
+   several ask. Continue records the answer as the signed-in user; Cancel
+   leaves what was being attached off. Once a product: one answered in this
+   proposal does not ask again. There is no answer nobody gave, and the
+   download needs every one, so a product that came to ask some other way -
+   a question made since, a sleeve's edition changed - says so in the rail,
+   with Answer; an answer given shows there with Change.
+   ========================================================================== */
+var questionCard = null;   /* { product, queue, sleeve, proceed, cancel, opener, chosen, was, saving, err } */
+
+function answerRecord(productId) { return (state.answers || {})[productId] || null; }
+/* what *product*, as served, asks - or null */
+function productQuestion(product) {
+  var q = product && product.question;
+  return q && (q.answers || []).length ? q : null;
+}
+/* the answer the proposal holds to it, as the question stands now: {id,
+   label, by, at}, or null */
+function productAnswer(product) {
+  var q = productQuestion(product), mine = q ? answerRecord(product.productId) : null;
+  if (!q || !mine || mine.condition !== q.id) return null;
+  var found = q.answers.filter(function (a) { return a.id === mine.answer; })[0];
+  return found ? { id: found.id, label: found.label, by: mine.by || '', at: mine.at || '' } : null;
+}
+/* the products among *products* that ask a question the proposal has yet
+   to answer, each once, in their order */
+function questionsOpen(products) {
+  var out = [], seen = {};
+  (products || []).forEach(function (p) {
+    if (!p || seen[p.productId]) return;
+    seen[p.productId] = true;
+    if (productQuestion(p) && !productAnswer(p)) out.push(p);
+  });
+  return out;
+}
+
+/* true when a card stands in the way: *proceed* runs once every question
+   is answered, *cancel* on Cancel. False when nothing asks. */
+function questionGate(sleeve, products, proceed, cancel) {
+  if (!canEdit() || !state.scenarioId) return false;
+  var queue = questionsOpen(products);
+  if (!queue.length) return false;
+  openQuestionCard({ queue: queue, sleeve: sleeve || '', proceed: proceed, cancel: cancel || null });
+  return true;
+}
+/* everything that may stand between a sleeve and the proposal: the notices
+   it raises (D199), then the questions its products ask */
+function attachGate(category, sleeve, products, proceed, cancel) {
+  var then = function () { if (!questionGate(sleeve, products, proceed, cancel)) proceed(); };
+  if (noticeGate(category, sleeve, products, then, cancel)) return true;
+  return questionGate(sleeve, products, proceed, cancel);
+}
+/* the same for products added one by one, each under its own line - a
+   custom portfolio's (D171): *items* is [{category, product}] */
+function attachGateFor(items, sleeve, proceed, cancel) {
+  var products = (items || []).map(function (it) { return it.product; });
+  var then = function () { if (!questionGate(sleeve, products, proceed, cancel)) proceed(); };
+  if (noticeGateFor(items, sleeve, then, cancel)) return true;
+  return questionGate(sleeve, products, proceed, cancel);
+}
+
+function openQuestionCard(card) {
+  var queue = card.queue.slice(), first = queue.shift();
+  var held = productAnswer(first);
+  questionCard = Object.assign({ opener: document.activeElement }, card,
+    { product: first, queue: queue, chosen: held ? held.id : '', was: held ? held.id : '', saving: false, err: null });
+  announce('assertive', 'One detail needed for ' + first.name + ': ' + first.question.words);
+  renderQuestionDialog();
+  var to = document.querySelector('#questionDialog input[name="qsans"]:checked')
+    || document.querySelector('#questionDialog input[name="qsans"]');
+  if (to) to.focus();
+}
+
+function renderQuestionDialog() {
+  var host = document.getElementById('questionDialog'); if (!host) return;
+  if (!questionCard) {
+    host.innerHTML = ''; host.hidden = true;
+    if (!anyDialogOpen('questionDialog')) setBackgroundInert(false);
+    return;
+  }
+  host.hidden = false;
+  setBackgroundInert(true);
+  var c = questionCard, q = c.product.question, dis = c.saving ? ' disabled' : '';
+  var more = c.queue.length;
+  host.innerHTML = '<div class="scrim" data-qsscrim></div>'
+    + '<div class="dialog cust qst" role="dialog" aria-modal="true" aria-labelledby="qsTitle" aria-describedby="qsLede">'
+    + '<p class="cust-eyebrow">One detail needed' + (more ? ' · ' + (more + 1) + ' to answer' : '') + '</p>'
+    + '<h2 id="qsTitle">' + esc(q.words) + '</h2>'
+    + '<p class="cust-lede" id="qsLede"><b>' + esc(c.product.name) + '</b>' + (c.sleeve ? ' · in ' + esc(c.sleeve) : '') + '.'
+    + (q.help ? ' ' + esc(q.help) : '') + '</p>'
+    + '<fieldset class="cust-list"><legend>Answer</legend>'
+    + q.answers.map(function (a) {
+        return '<label class="cust-opt"><input type="radio" name="qsans" value="' + esc(a.id) + '"'
+          + (a.id === c.chosen ? ' checked' : '') + dis
+          + (c.err ? ' aria-describedby="qserr"' : '') + '><span>' + esc(a.label) + '</span></label>';
+      }).join('')
+    + '</fieldset>'
+    + (c.err ? '<p class="md-err" id="qserr" role="alert">' + esc(c.err) + '</p>' : '')
+    + '<p class="field-hint qst-hint">Asked once for this product. You can change the answer later.</p>'
+    + '<div class="dlg-actions split">'
+    + '<button type="button" class="btn btn-primary" id="qsok"' + dis + '>' + (c.saving ? 'Working…' : 'Continue') + '</button>'
+    + '<button type="button" class="btn btn-ghost" id="qscancel"' + dis + '>' + (c.proceed ? 'Cancel' : 'Not now') + '</button></div>'
+    + '</div>';
+}
+
+/* back where the card was opened from, unless what it led to put focus
+   somewhere itself */
+function questionFocusBack(card) {
+  var free = !document.activeElement || document.activeElement === document.body;
+  if (!free) return;
+  var from = card.opener && card.opener !== document.body ? card.opener : null;
+  var back = from && from.isConnected ? from : (from && from.id ? document.getElementById(from.id) : null);
+  if (back && back.focus) back.focus();
+}
+
+async function commitQuestion() {
+  var card = questionCard;
+  if (!card || card.saving) return;
+  if (!card.chosen) {
+    card.err = 'Choose an answer.';
+    renderQuestionDialog();
+    var first = document.querySelector('#questionDialog input[name="qsans"]'); if (first) first.focus();
+    return;
+  }
+  var answer = card.product.question.answers.filter(function (a) { return a.id === card.chosen; })[0];
+  var moved = card.chosen !== card.was;
+  if (moved) {
+    card.saving = true; card.err = null;
+    renderQuestionDialog();
+    try {
+      var body = await trackWrite(apiFetch('/scenario/' + encodeURIComponent(state.scenarioId), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conditionAnswer: { product: card.product.productId, answer: card.chosen } })
+      }));
+      state.answers = (body && body.answers) || state.answers;
+    } catch (err) {
+      card.saving = false;
+      card.err = 'The answer was not saved, so nothing is attached: ' + ((err && err.message) || String(err));
+      renderQuestionDialog();
+      var again = document.getElementById('qsok'); if (again) again.focus();
+      return;
+    }
+    announce('polite', card.product.name + ': ' + (answer ? answer.label : 'answered') + '.');
+  }
+  /* the next product that asks, if any, then what was asked for */
+  var left = card.queue.filter(function (p) { return !productAnswer(p); });
+  if (left.length) {
+    openQuestionCard(Object.assign({}, card, { queue: left, opener: card.opener }));
+    return;
+  }
+  questionCard = null;
+  renderQuestionDialog();
+  if (moved) {
+    /* every library is read again: each product is served at the mandate
+       its answer stands for */
+    state.sleeveLib = {}; state.customLib = {};
+    if (state.cpLib) state.cpLib = { key: '', status: 'idle', data: null, error: null };
+    /* an answer changed, not first given: say what follows from it */
+    if (card.was && !card.proceed) {
+      showAlert('info', card.product.name + ' is now held for the answer “' + (answer ? answer.label : '')
+        + '”. Its lines and their fees have been updated.');
+    }
+  }
+  if (card.proceed) card.proceed(); else refresh();
+  questionFocusBack(card);
+}
+
+function declineQuestion() {
+  var card = questionCard;
+  if (!card || card.saving) return;
+  questionCard = null;
+  renderQuestionDialog();
+  if (card.cancel) card.cancel();
+  refresh();
+  if (card.proceed) announce('polite', 'Not attached: ' + card.product.name + ' needs an answer first.');
+  questionFocusBack(card);
+}
+
+/* the rail's lines for them on the implementation step: each product in
+   the proposal that asks a question, with its answer and who gave it and
+   Change, or - not yet answered - Answer. *asking* is the products, as
+   served. */
+function questionsNoteHtml(asking) {
+  if (!(asking || []).length) return '';
+  return asking.map(function (p) {
+    var a = productAnswer(p), q = productQuestion(p);
+    if (!q) return '';
+    if (a) {
+      return '<div class="hf-note is-done qst-note" role="note"><span>' + esc(p.name) + ': <b>' + esc(a.label) + '</b>'
+        + (a.by ? ' · answered by ' + esc(a.by) : '') + (a.at ? ', ' + esc(String(a.at).replace('T', ' ').slice(0, 16)) : '') + '</span>'
+        + '<button type="button" class="btn-inline" data-qschange="' + esc(p.productId) + '"' + (canEdit() ? '' : ' disabled') + '>Change</button></div>';
+    }
+    return '<div class="mkt-note hf-note qst-note" role="note"><b>One detail needed</b>'
+      + '<span>' + esc(p.name) + ': ' + esc(q.words) + ' The download needs the answer.</span>'
+      + '<button type="button" class="btn-inline" data-qschange="' + esc(p.productId) + '"' + (canEdit() ? '' : ' disabled') + '>Answer</button></div>';
+  }).join('');
 }
 
 /* the rail's line for them on the implementation step: the notices the
@@ -4527,6 +4741,12 @@ function accountProposalMarkup(busy) {
     + encodeURIComponent(p.proposalId) + '/download') + '" download>Download proposal</a></div>'
     + '<div class="dlg-sect">The proposal<span class="dlg-tag">from the register</span></div>'
     + accountDigestMarkup(terms)
+    /* the construction conditions its products came under, and the answers given (D264) */
+    + ((p.constructionConditions || []).length
+        ? accountDigestMarkup(p.constructionConditions.map(function (q) {
+            return [q.name + ': ' + q.words, (q.label || 'Not answered') + (q.by ? ' · answered by ' + q.by : ''), true];
+          }), 'ac-fixed', 'Answers given with the proposal')
+        : '')
     + (info
         ? '<div class="dlg-sect">Allocation info<span class="dlg-tag ac-fixed-tag">inferred · cannot be edited</span></div>'
           + accountDigestMarkup([
@@ -5006,6 +5226,7 @@ function saveSnapshot() {
       customSleeves: state.customSleeves,
       customPortfolio: state.customPortfolio,
       notices: state.notices,
+      answers: state.answers,
       columns: state.columns.filter(function (c) { return c.status === 'ready'; })
     }));
   } catch (e) { /* private mode, or full: the page simply has no fallback */ }
@@ -5039,6 +5260,7 @@ function restoreSnapshot(snap) {
   state.customSleeves = snap.customSleeves || {};
   state.customPortfolio = snap.customPortfolio || null;
   state.notices = snap.notices || {};
+  state.answers = snap.answers || {};
   state.columns = snap.columns || [];
   state.phase = 'workspace';
   state.fromCache = true;
@@ -5323,6 +5545,17 @@ document.addEventListener('click', function (e) {
     if (custody && !custody.saving) closeCustodyDialog();
     return;
   }
+  /* the question a product's construction condition asks (D264) */
+  if (e.target.id === 'qsok') { commitQuestion(); return; }
+  if (e.target.id === 'qscancel') { declineQuestion(); return; }
+  if (e.target.dataset && e.target.dataset.qschange && !questionCard) {
+    /* asked again from the rail: to answer, or to change the answer */
+    var asking = (App.askingProducts ? App.askingProducts() : []).filter(function (p) {
+      return p.productId === e.target.dataset.qschange;
+    })[0];
+    if (asking) openQuestionCard({ queue: [asking], sleeve: '', proceed: null, cancel: null, opener: e.target });
+    return;
+  }
   /* the notices (D199) */
   if (e.target.id === 'ntok') { confirmNotice(); return; }
   if (e.target.id === 'ntcancel') { declineNotice(); return; }
@@ -5461,12 +5694,31 @@ document.addEventListener('change', function (e) {
   if (noticeCard && e.target && e.target.id === 'nttick') tickNotice(e.target.checked);
 });
 
+/* an answer picked on a question's card (D264): its error, if it had one, goes */
+document.addEventListener('change', function (e) {
+  if (!questionCard || !e.target || e.target.name !== 'qsans') return;
+  questionCard.chosen = e.target.value;
+  if (questionCard.err) {
+    questionCard.err = null;
+    var said = document.getElementById('qserr'); if (said) said.remove();
+  }
+});
+
 /* selects report through change rather than input */
 document.addEventListener('change', function (e) {
   if (account && e.target && e.target.dataset && e.target.dataset.acf) onAccountInput(e);
 });
 
 document.addEventListener('keydown', function (e) {
+  /* a question's card (D264): Escape is Cancel, Enter on an answer Continue */
+  if (questionCard) {
+    /* it may stand over a builder: the keys are its alone while it is up */
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape') { e.preventDefault(); declineQuestion(); return; }
+    if (e.key === 'Enter' && e.target && e.target.name === 'qsans') { e.preventDefault(); commitQuestion(); return; }
+    if (e.key === 'Tab') trapFocus(e, document.getElementById('questionDialog'));
+    return;
+  }
   /* a notice closes by a button; Escape is Cancel (D199) */
   if (noticeCard) {
     /* it may stand over a builder: the keys are its alone while it is up */
@@ -5676,7 +5928,12 @@ return {
   noticeGate: noticeGate,
   noticeGateFor: noticeGateFor,
   noticeBodyHtml: noticeBodyHtml,
-  noticeOpen: function () { return !!noticeCard; },
+  noticeOpen: function () { return !!noticeCard || !!questionCard; },
+  /* the question a product's construction condition asks (D264) */
+  attachGateFor: attachGateFor,
+  productQuestion: productQuestion,
+  productAnswer: productAnswer,
+  questionsNoteHtml: questionsNoteHtml,
   /* the custodian in force, and its name (D193, D195); whether its card is up */
   entity: function () { return custodian(); },
   custodyOpen: function () { return !!custody; },

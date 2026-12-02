@@ -539,6 +539,23 @@ function raisedNotices() {
   return order.map(function (id) { return out[id]; });
 }
 App.raisedNotices = raisedNotices;
+/* the products in the implementation as it stands that have a construction
+   condition (D264), as served, each once: every line's sleeve in force - library,
+   custom, or a custom portfolio's products */
+function askingProducts() {
+  if (!App.variant()) return [];
+  var out = [], seen = {};
+  implementedLines().forEach(function (c) {
+    var s = sleeveFor(c.name);
+    ((s && s.products) || []).forEach(function (p) {
+      if (!p || seen[p.productId] || !App.productQuestion(p)) return;
+      seen[p.productId] = true;
+      out.push(p);
+    });
+  });
+  return out;
+}
+App.askingProducts = askingProducts;
 App.heldListingOf = heldListingOf;  /* the sleeve card and the catalogue choose as the table does (D239) */
 App.heldRuleWords = heldRuleWords;
 
@@ -827,7 +844,10 @@ function implItem(product, level, category) {
     ownCategory: product.ownCategory || '',
     cost: product.productCost, feeGroup: product.feeGroup,
     minimumInvestment: product.minimumInvestment,
-    mgmt: managementFee(product.feeGroup, level)
+    mgmt: managementFee(product.feeGroup, level),
+    /* what it asks before a proposal holds it, and the answer given (D264) */
+    question: App.productQuestion ? App.productQuestion(product) : null,
+    answer: App.productAnswer ? App.productAnswer(product) : null
   };
 }
 
@@ -3097,6 +3117,8 @@ function renderRail() {
      the note below say it is in the model (D53). */
   /* the notices (D199): confirmed, or wanted for what is held */
   html += App.noticesNoteHtml(raisedNotices());
+  /* its products' construction conditions (D264): answered, or waiting */
+  html += App.questionsNoteHtml(askingProducts());
   html += '<div class="sl-list">';
   /* the lines as implemented: a custom sleeve weighted against the portfolio
      shows its own weight, the strategic one struck through (D170) */
@@ -3335,6 +3357,18 @@ function customStuck() {
   });
 }
 
+/* the products among the table's lines whose construction condition nobody
+   has answered yet (D264), by name */
+function unansweredLines(groups) {
+  var out = [];
+  (groups || []).forEach(function (group) {
+    (group.items || []).forEach(function (item) {
+      if (item.question && !item.answer && out.indexOf(item.name) === -1) out.push(item.name);
+    });
+  });
+  return out;
+}
+
 function exportGate(groups, t, done, columnsBusy, fees, schedule, exporting) {
   var breached = breaches(groups);
   var pmShort = pmShortfalls(groups);
@@ -3374,6 +3408,11 @@ function exportGate(groups, t, done, columnsBusy, fees, schedule, exporting) {
       + ', not 100%. Change a custom sleeve set as % of the portfolio until it does.';
   }
   else if (columnsBusy) reason = 'Wait for every portfolio column to finish resolving.';
+  /* a product with a construction condition waits for its answer (D264) */
+  else if (unansweredLines(groups).length) {
+    reason = 'One detail needed for ' + unansweredLines(groups).join(', ')
+      + ': answer it in the rail to enable the download.';
+  }
   /* A hard block: a position below the minimum of the listing it holds
      cannot be bought, so the materials cannot be produced. The server
      refuses it too. */
@@ -3782,6 +3821,12 @@ function renderView() {
         + (item.standsIn && item.standsIn.length
             ? ' <span class="bdg b-slack sm">alternative</span><span class="stands-in">'
               + App.esc(standsInText(item)) + '</span>' : '')
+        /* the answer its mandate was chosen by, or that one is wanted (D264) */
+        + (item.question
+            ? (item.answer
+                ? ' <span class="bdg b-bind sm" title="' + App.esc(item.question.words + ' ' + item.answer.label) + '">'
+                  + App.esc(item.answer.label) + '</span>'
+                : ' <span class="bdg b-breach sm" title="' + App.esc(item.question.words) + '">needs an answer</span>') : '')
         + (custom ? App.cpNameExtras(item, group) : '')
         + '</td>'
         + '<td class="num">' + (custom ? App.cpWeightCell(item) : App.num(item.weight, 2, '%')) + '</td>'

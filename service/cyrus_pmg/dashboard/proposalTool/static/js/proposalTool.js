@@ -113,6 +113,7 @@ var state = {
      title, ticked, tickWords, category, sleeve} or null, declined: [{by, at,
      category, sleeve}]}} */
   notices: {},
+  answers: {},          /* the answers under its products' construction conditions (D264) */
   basis: { currency: 'USD', hedging: 'Hedged' },
   schema: null,
   schemaStatus: 'idle',             /* 'idle'|'loading'|'ready'|'error' */
@@ -571,6 +572,11 @@ function custodian() {
 /* the custodian as a query parameter (D193); nothing where none is in force */
 function entityQuery() {
   return custodian() ? '&entity=' + encodeURIComponent(custodian()) : '';
+}
+/* the proposal a library is read for (D264): a product with a construction
+   condition is served at the mandate this proposal's answer stands for */
+function scenarioQuery() {
+  return state.scenarioId ? '&scenario=' + encodeURIComponent(state.scenarioId) : '';
 }
 function entityName(id) {
   var found = (opt('options.entities', []) || []).filter(function (e) { return e.id === id; })[0];
@@ -1144,7 +1150,7 @@ function ensureSleeveLib(category, onReady) {
       + '&variant=' + encodeURIComponent(state.variant)
       + '&currency=' + encodeURIComponent(state.basis.currency)
       + '&hedging=' + encodeURIComponent(state.basis.hedging)
-      + (base ? '&key=' + encodeURIComponent(keyStr(base.key)) : '') + entityQuery())
+      + (base ? '&key=' + encodeURIComponent(keyStr(base.key)) : '') + entityQuery() + scenarioQuery())
     .then(function (body) {
       state.sleeveLib[category] = { status: 'ready', sleeves: body.sleeves || [], error: null };
       if (body.assetClassOrders) state.assetClassOrders = body.assetClassOrders;
@@ -1406,7 +1412,8 @@ function chooseSleeve(category, name) {
     var lib = state.sleeveLib[category];
     var picked = lib && lib.status === 'ready'
       ? lib.sleeves.filter(function (s) { return s.name === name; })[0] : null;
-    if (noticeGate(category, name, picked ? picked.products : [], function () { attachSleeve(category, name); })) return;
+    /* and one holding a product with a construction condition, for its answer (D264) */
+    if (attachGate(category, name, picked ? picked.products : [], function () { attachSleeve(category, name); })) return;
   }
   attachSleeve(category, name);
 }
@@ -1442,7 +1449,7 @@ function ensureCustomLib(category, onReady) {
      each (D180) */
   apiFetch('/scenario/products?category=' + encodeURIComponent(category)
       + '&variant=' + encodeURIComponent(state.variant)
-      + '&currency=' + encodeURIComponent(state.basis.currency) + entityQuery())
+      + '&currency=' + encodeURIComponent(state.basis.currency) + entityQuery() + scenarioQuery())
     .then(function (body) {
       state.customLib[category] = { status: 'ready', products: body.products || [],
                                     mayBuild: !!body.mayBuild, error: null };
@@ -1481,9 +1488,9 @@ async function setCustomSleeve(category, definition) {
      declined, the builder stays open and says why */
   if (definition) {
     var asked = await new Promise(function (resolve) {
-      var gated = noticeGate(category, customSleeveName(definition), customProductsOf(category, definition),
+      var gated = attachGate(category, customSleeveName(definition), customProductsOf(category, definition),
         function () { resolve(null); },
-        function () { resolve('The notice was not confirmed, so this sleeve is not in force.'); });
+        function () { resolve('The notice was not confirmed, or a detail it needs was not given, so this sleeve is not in force.'); });
       if (!gated) resolve(null);
     });
     if (asked) return asked;
@@ -1559,7 +1566,7 @@ function ensureCpLib() {
   state.cpLib = { key: key, status: 'loading', data: null, error: null };
   apiFetch('/scenario/custom-portfolio?variant=' + encodeURIComponent(state.variant)
       + '&currency=' + encodeURIComponent(state.basis.currency)
-      + '&hedging=' + encodeURIComponent(state.basis.hedging) + entityQuery())
+      + '&hedging=' + encodeURIComponent(state.basis.hedging) + entityQuery() + scenarioQuery())
     .then(function (body) {
       if (state.cpLib.key !== key) return;
       state.cpLib = { key: key, status: 'ready', data: body, error: null };
@@ -2017,6 +2024,7 @@ async function boot() {
       state.customSleeves = stored.customSleeves || {};
       state.customPortfolio = stored.customPortfolio || null;
       state.notices = stored.notices || {};
+      state.answers = stored.answers || {};
       state.phase = 'workspace';
       await fetchSchema();                /* now with the mandate size */
       var keys = [];
@@ -3790,7 +3798,7 @@ function setBackgroundInert(on) {
 /* the cards that hold the page while they are open */
 var DIALOG_HOSTS = ['mandateDialog', 'accountDialog', 'feeDialog', 'priceDialog', 'customDialog',
                     'chargesDialog', 'cslDialog', 'cpDialog', 'greetDialog', 'repoDialog',
-                    'custodyDialog', 'noticeDialog'];
+                    'custodyDialog', 'noticeDialog', 'questionDialog'];
 function anyDialogOpen(except) {
   return DIALOG_HOSTS.some(function (id) {
     var host = id !== except && document.getElementById(id);
@@ -4151,6 +4159,212 @@ async function declineNotice() {
   } catch (err) {
     showAlert('error', 'The decline was not recorded: ' + ((err && err.message) || String(err)));
   }
+}
+
+/* =============================================================================
+   The construction conditions (D264): the question a product asks. Kept on
+   the console's Construction Conditions screen and served with each
+   product: the words to ask and the answers on offer - never what an
+   answer stands for, which the service applies. When
+   a product that asks one goes into a proposal - a library sleeve attached,
+   a custom sleeve put in force, a product added to a custom portfolio - a
+   card asks it before the product goes in, one product after another where
+   several ask. Continue records the answer as the signed-in user; Cancel
+   leaves what was being attached off. Once a product: one answered in this
+   proposal does not ask again. There is no answer nobody gave, and the
+   download needs every one, so a product that came to ask some other way -
+   a question made since, a sleeve's edition changed - says so in the rail,
+   with Answer; an answer given shows there with Change.
+   ========================================================================== */
+var questionCard = null;   /* { product, queue, sleeve, proceed, cancel, opener, chosen, was, saving, err } */
+
+function answerRecord(productId) { return (state.answers || {})[productId] || null; }
+/* what *product*, as served, asks - or null */
+function productQuestion(product) {
+  var q = product && product.question;
+  return q && (q.answers || []).length ? q : null;
+}
+/* the answer the proposal holds to it, as the question stands now: {id,
+   label, by, at}, or null */
+function productAnswer(product) {
+  var q = productQuestion(product), mine = q ? answerRecord(product.productId) : null;
+  if (!q || !mine || mine.condition !== q.id) return null;
+  var found = q.answers.filter(function (a) { return a.id === mine.answer; })[0];
+  return found ? { id: found.id, label: found.label, by: mine.by || '', at: mine.at || '' } : null;
+}
+/* the products among *products* that ask a question the proposal has yet
+   to answer, each once, in their order */
+function questionsOpen(products) {
+  var out = [], seen = {};
+  (products || []).forEach(function (p) {
+    if (!p || seen[p.productId]) return;
+    seen[p.productId] = true;
+    if (productQuestion(p) && !productAnswer(p)) out.push(p);
+  });
+  return out;
+}
+
+/* true when a card stands in the way: *proceed* runs once every question
+   is answered, *cancel* on Cancel. False when nothing asks. */
+function questionGate(sleeve, products, proceed, cancel) {
+  if (!canEdit() || !state.scenarioId) return false;
+  var queue = questionsOpen(products);
+  if (!queue.length) return false;
+  openQuestionCard({ queue: queue, sleeve: sleeve || '', proceed: proceed, cancel: cancel || null });
+  return true;
+}
+/* everything that may stand between a sleeve and the proposal: the notices
+   it raises (D199), then the questions its products ask */
+function attachGate(category, sleeve, products, proceed, cancel) {
+  var then = function () { if (!questionGate(sleeve, products, proceed, cancel)) proceed(); };
+  if (noticeGate(category, sleeve, products, then, cancel)) return true;
+  return questionGate(sleeve, products, proceed, cancel);
+}
+/* the same for products added one by one, each under its own line - a
+   custom portfolio's (D171): *items* is [{category, product}] */
+function attachGateFor(items, sleeve, proceed, cancel) {
+  var products = (items || []).map(function (it) { return it.product; });
+  var then = function () { if (!questionGate(sleeve, products, proceed, cancel)) proceed(); };
+  if (noticeGateFor(items, sleeve, then, cancel)) return true;
+  return questionGate(sleeve, products, proceed, cancel);
+}
+
+function openQuestionCard(card) {
+  var queue = card.queue.slice(), first = queue.shift();
+  var held = productAnswer(first);
+  questionCard = Object.assign({ opener: document.activeElement }, card,
+    { product: first, queue: queue, chosen: held ? held.id : '', was: held ? held.id : '', saving: false, err: null });
+  announce('assertive', 'One detail needed for ' + first.name + ': ' + first.question.words);
+  renderQuestionDialog();
+  var to = document.querySelector('#questionDialog input[name="qsans"]:checked')
+    || document.querySelector('#questionDialog input[name="qsans"]');
+  if (to) to.focus();
+}
+
+function renderQuestionDialog() {
+  var host = document.getElementById('questionDialog'); if (!host) return;
+  if (!questionCard) {
+    host.innerHTML = ''; host.hidden = true;
+    if (!anyDialogOpen('questionDialog')) setBackgroundInert(false);
+    return;
+  }
+  host.hidden = false;
+  setBackgroundInert(true);
+  var c = questionCard, q = c.product.question, dis = c.saving ? ' disabled' : '';
+  var more = c.queue.length;
+  host.innerHTML = '<div class="scrim" data-qsscrim></div>'
+    + '<div class="dialog cust qst" role="dialog" aria-modal="true" aria-labelledby="qsTitle" aria-describedby="qsLede">'
+    + '<p class="cust-eyebrow">One detail needed' + (more ? ' · ' + (more + 1) + ' to answer' : '') + '</p>'
+    + '<h2 id="qsTitle">' + esc(q.words) + '</h2>'
+    + '<p class="cust-lede" id="qsLede"><b>' + esc(c.product.name) + '</b>' + (c.sleeve ? ' · in ' + esc(c.sleeve) : '') + '.'
+    + (q.help ? ' ' + esc(q.help) : '') + '</p>'
+    + '<fieldset class="cust-list"><legend>Answer</legend>'
+    + q.answers.map(function (a) {
+        return '<label class="cust-opt"><input type="radio" name="qsans" value="' + esc(a.id) + '"'
+          + (a.id === c.chosen ? ' checked' : '') + dis
+          + (c.err ? ' aria-describedby="qserr"' : '') + '><span>' + esc(a.label) + '</span></label>';
+      }).join('')
+    + '</fieldset>'
+    + (c.err ? '<p class="md-err" id="qserr" role="alert">' + esc(c.err) + '</p>' : '')
+    + '<p class="field-hint qst-hint">Asked once for this product. You can change the answer later.</p>'
+    + '<div class="dlg-actions split">'
+    + '<button type="button" class="btn btn-primary" id="qsok"' + dis + '>' + (c.saving ? 'Working…' : 'Continue') + '</button>'
+    + '<button type="button" class="btn btn-ghost" id="qscancel"' + dis + '>' + (c.proceed ? 'Cancel' : 'Not now') + '</button></div>'
+    + '</div>';
+}
+
+/* back where the card was opened from, unless what it led to put focus
+   somewhere itself */
+function questionFocusBack(card) {
+  var free = !document.activeElement || document.activeElement === document.body;
+  if (!free) return;
+  var from = card.opener && card.opener !== document.body ? card.opener : null;
+  var back = from && from.isConnected ? from : (from && from.id ? document.getElementById(from.id) : null);
+  if (back && back.focus) back.focus();
+}
+
+async function commitQuestion() {
+  var card = questionCard;
+  if (!card || card.saving) return;
+  if (!card.chosen) {
+    card.err = 'Choose an answer.';
+    renderQuestionDialog();
+    var first = document.querySelector('#questionDialog input[name="qsans"]'); if (first) first.focus();
+    return;
+  }
+  var answer = card.product.question.answers.filter(function (a) { return a.id === card.chosen; })[0];
+  var moved = card.chosen !== card.was;
+  if (moved) {
+    card.saving = true; card.err = null;
+    renderQuestionDialog();
+    try {
+      var body = await trackWrite(apiFetch('/scenario/' + encodeURIComponent(state.scenarioId), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conditionAnswer: { product: card.product.productId, answer: card.chosen } })
+      }));
+      state.answers = (body && body.answers) || state.answers;
+    } catch (err) {
+      card.saving = false;
+      card.err = 'The answer was not saved, so nothing is attached: ' + ((err && err.message) || String(err));
+      renderQuestionDialog();
+      var again = document.getElementById('qsok'); if (again) again.focus();
+      return;
+    }
+    announce('polite', card.product.name + ': ' + (answer ? answer.label : 'answered') + '.');
+  }
+  /* the next product that asks, if any, then what was asked for */
+  var left = card.queue.filter(function (p) { return !productAnswer(p); });
+  if (left.length) {
+    openQuestionCard(Object.assign({}, card, { queue: left, opener: card.opener }));
+    return;
+  }
+  questionCard = null;
+  renderQuestionDialog();
+  if (moved) {
+    /* every library is read again: each product is served at the mandate
+       its answer stands for */
+    state.sleeveLib = {}; state.customLib = {};
+    if (state.cpLib) state.cpLib = { key: '', status: 'idle', data: null, error: null };
+    /* an answer changed, not first given: say what follows from it */
+    if (card.was && !card.proceed) {
+      showAlert('info', card.product.name + ' is now held for the answer “' + (answer ? answer.label : '')
+        + '”. Its lines and their fees have been updated.');
+    }
+  }
+  if (card.proceed) card.proceed(); else refresh();
+  questionFocusBack(card);
+}
+
+function declineQuestion() {
+  var card = questionCard;
+  if (!card || card.saving) return;
+  questionCard = null;
+  renderQuestionDialog();
+  if (card.cancel) card.cancel();
+  refresh();
+  if (card.proceed) announce('polite', 'Not attached: ' + card.product.name + ' needs an answer first.');
+  questionFocusBack(card);
+}
+
+/* the rail's lines for them on the implementation step: each product in
+   the proposal that asks a question, with its answer and who gave it and
+   Change, or - not yet answered - Answer. *asking* is the products, as
+   served. */
+function questionsNoteHtml(asking) {
+  if (!(asking || []).length) return '';
+  return asking.map(function (p) {
+    var a = productAnswer(p), q = productQuestion(p);
+    if (!q) return '';
+    if (a) {
+      return '<div class="hf-note is-done qst-note" role="note"><span>' + esc(p.name) + ': <b>' + esc(a.label) + '</b>'
+        + (a.by ? ' · answered by ' + esc(a.by) : '') + (a.at ? ', ' + esc(String(a.at).replace('T', ' ').slice(0, 16)) : '') + '</span>'
+        + '<button type="button" class="btn-inline" data-qschange="' + esc(p.productId) + '"' + (canEdit() ? '' : ' disabled') + '>Change</button></div>';
+    }
+    return '<div class="mkt-note hf-note qst-note" role="note"><b>One detail needed</b>'
+      + '<span>' + esc(p.name) + ': ' + esc(q.words) + ' The download needs the answer.</span>'
+      + '<button type="button" class="btn-inline" data-qschange="' + esc(p.productId) + '"' + (canEdit() ? '' : ' disabled') + '>Answer</button></div>';
+  }).join('');
 }
 
 /* the rail's line for them on the implementation step: the notices the
@@ -4621,6 +4835,12 @@ function accountProposalMarkup(busy) {
     + encodeURIComponent(p.proposalId) + '/download') + '" download>Download proposal</a></div>'
     + '<div class="dlg-sect">The proposal<span class="dlg-tag">from the register</span></div>'
     + accountDigestMarkup(terms)
+    /* the construction conditions its products came under, and the answers given (D264) */
+    + ((p.constructionConditions || []).length
+        ? accountDigestMarkup(p.constructionConditions.map(function (q) {
+            return [q.name + ': ' + q.words, (q.label || 'Not answered') + (q.by ? ' · answered by ' + q.by : ''), true];
+          }), 'ac-fixed', 'Answers given with the proposal')
+        : '')
     + (info
         ? '<div class="dlg-sect">Allocation info<span class="dlg-tag ac-fixed-tag">inferred · cannot be edited</span></div>'
           + accountDigestMarkup([
@@ -5100,6 +5320,7 @@ function saveSnapshot() {
       customSleeves: state.customSleeves,
       customPortfolio: state.customPortfolio,
       notices: state.notices,
+      answers: state.answers,
       columns: state.columns.filter(function (c) { return c.status === 'ready'; })
     }));
   } catch (e) { /* private mode, or full: the page simply has no fallback */ }
@@ -5133,6 +5354,7 @@ function restoreSnapshot(snap) {
   state.customSleeves = snap.customSleeves || {};
   state.customPortfolio = snap.customPortfolio || null;
   state.notices = snap.notices || {};
+  state.answers = snap.answers || {};
   state.columns = snap.columns || [];
   state.phase = 'workspace';
   state.fromCache = true;
@@ -5417,6 +5639,17 @@ document.addEventListener('click', function (e) {
     if (custody && !custody.saving) closeCustodyDialog();
     return;
   }
+  /* the question a product's construction condition asks (D264) */
+  if (e.target.id === 'qsok') { commitQuestion(); return; }
+  if (e.target.id === 'qscancel') { declineQuestion(); return; }
+  if (e.target.dataset && e.target.dataset.qschange && !questionCard) {
+    /* asked again from the rail: to answer, or to change the answer */
+    var asking = (App.askingProducts ? App.askingProducts() : []).filter(function (p) {
+      return p.productId === e.target.dataset.qschange;
+    })[0];
+    if (asking) openQuestionCard({ queue: [asking], sleeve: '', proceed: null, cancel: null, opener: e.target });
+    return;
+  }
   /* the notices (D199) */
   if (e.target.id === 'ntok') { confirmNotice(); return; }
   if (e.target.id === 'ntcancel') { declineNotice(); return; }
@@ -5555,12 +5788,31 @@ document.addEventListener('change', function (e) {
   if (noticeCard && e.target && e.target.id === 'nttick') tickNotice(e.target.checked);
 });
 
+/* an answer picked on a question's card (D264): its error, if it had one, goes */
+document.addEventListener('change', function (e) {
+  if (!questionCard || !e.target || e.target.name !== 'qsans') return;
+  questionCard.chosen = e.target.value;
+  if (questionCard.err) {
+    questionCard.err = null;
+    var said = document.getElementById('qserr'); if (said) said.remove();
+  }
+});
+
 /* selects report through change rather than input */
 document.addEventListener('change', function (e) {
   if (account && e.target && e.target.dataset && e.target.dataset.acf) onAccountInput(e);
 });
 
 document.addEventListener('keydown', function (e) {
+  /* a question's card (D264): Escape is Cancel, Enter on an answer Continue */
+  if (questionCard) {
+    /* it may stand over a builder: the keys are its alone while it is up */
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape') { e.preventDefault(); declineQuestion(); return; }
+    if (e.key === 'Enter' && e.target && e.target.name === 'qsans') { e.preventDefault(); commitQuestion(); return; }
+    if (e.key === 'Tab') trapFocus(e, document.getElementById('questionDialog'));
+    return;
+  }
   /* a notice closes by a button; Escape is Cancel (D199) */
   if (noticeCard) {
     /* it may stand over a builder: the keys are its alone while it is up */
@@ -5770,7 +6022,12 @@ return {
   noticeGate: noticeGate,
   noticeGateFor: noticeGateFor,
   noticeBodyHtml: noticeBodyHtml,
-  noticeOpen: function () { return !!noticeCard; },
+  noticeOpen: function () { return !!noticeCard || !!questionCard; },
+  /* the question a product's construction condition asks (D264) */
+  attachGateFor: attachGateFor,
+  productQuestion: productQuestion,
+  productAnswer: productAnswer,
+  questionsNoteHtml: questionsNoteHtml,
   /* the custodian in force, and its name (D193, D195); whether its card is up */
   entity: function () { return custodian(); },
   custodyOpen: function () { return !!custody; },
@@ -6658,6 +6915,23 @@ function raisedNotices() {
   return order.map(function (id) { return out[id]; });
 }
 App.raisedNotices = raisedNotices;
+/* the products in the implementation as it stands that have a construction
+   condition (D264), as served, each once: every line's sleeve in force - library,
+   custom, or a custom portfolio's products */
+function askingProducts() {
+  if (!App.variant()) return [];
+  var out = [], seen = {};
+  implementedLines().forEach(function (c) {
+    var s = sleeveFor(c.name);
+    ((s && s.products) || []).forEach(function (p) {
+      if (!p || seen[p.productId] || !App.productQuestion(p)) return;
+      seen[p.productId] = true;
+      out.push(p);
+    });
+  });
+  return out;
+}
+App.askingProducts = askingProducts;
 App.heldListingOf = heldListingOf;  /* the sleeve card and the catalogue choose as the table does (D239) */
 App.heldRuleWords = heldRuleWords;
 
@@ -6946,7 +7220,10 @@ function implItem(product, level, category) {
     ownCategory: product.ownCategory || '',
     cost: product.productCost, feeGroup: product.feeGroup,
     minimumInvestment: product.minimumInvestment,
-    mgmt: managementFee(product.feeGroup, level)
+    mgmt: managementFee(product.feeGroup, level),
+    /* what it asks before a proposal holds it, and the answer given (D264) */
+    question: App.productQuestion ? App.productQuestion(product) : null,
+    answer: App.productAnswer ? App.productAnswer(product) : null
   };
 }
 
@@ -9216,6 +9493,8 @@ function renderRail() {
      the note below say it is in the model (D53). */
   /* the notices (D199): confirmed, or wanted for what is held */
   html += App.noticesNoteHtml(raisedNotices());
+  /* its products' construction conditions (D264): answered, or waiting */
+  html += App.questionsNoteHtml(askingProducts());
   html += '<div class="sl-list">';
   /* the lines as implemented: a custom sleeve weighted against the portfolio
      shows its own weight, the strategic one struck through (D170) */
@@ -9454,6 +9733,18 @@ function customStuck() {
   });
 }
 
+/* the products among the table's lines whose construction condition nobody
+   has answered yet (D264), by name */
+function unansweredLines(groups) {
+  var out = [];
+  (groups || []).forEach(function (group) {
+    (group.items || []).forEach(function (item) {
+      if (item.question && !item.answer && out.indexOf(item.name) === -1) out.push(item.name);
+    });
+  });
+  return out;
+}
+
 function exportGate(groups, t, done, columnsBusy, fees, schedule, exporting) {
   var breached = breaches(groups);
   var pmShort = pmShortfalls(groups);
@@ -9493,6 +9784,11 @@ function exportGate(groups, t, done, columnsBusy, fees, schedule, exporting) {
       + ', not 100%. Change a custom sleeve set as % of the portfolio until it does.';
   }
   else if (columnsBusy) reason = 'Wait for every portfolio column to finish resolving.';
+  /* a product with a construction condition waits for its answer (D264) */
+  else if (unansweredLines(groups).length) {
+    reason = 'One detail needed for ' + unansweredLines(groups).join(', ')
+      + ': answer it in the rail to enable the download.';
+  }
   /* A hard block: a position below the minimum of the listing it holds
      cannot be bought, so the materials cannot be produced. The server
      refuses it too. */
@@ -9901,6 +10197,12 @@ function renderView() {
         + (item.standsIn && item.standsIn.length
             ? ' <span class="bdg b-slack sm">alternative</span><span class="stands-in">'
               + App.esc(standsInText(item)) + '</span>' : '')
+        /* the answer its mandate was chosen by, or that one is wanted (D264) */
+        + (item.question
+            ? (item.answer
+                ? ' <span class="bdg b-bind sm" title="' + App.esc(item.question.words + ' ' + item.answer.label) + '">'
+                  + App.esc(item.answer.label) + '</span>'
+                : ' <span class="bdg b-breach sm" title="' + App.esc(item.question.words) + '">needs an answer</span>') : '')
         + (custom ? App.cpNameExtras(item, group) : '')
         + '</td>'
         + '<td class="num">' + (custom ? App.cpWeightCell(item) : App.num(item.weight, 2, '%')) + '</td>'
@@ -11224,7 +11526,8 @@ function addProducts(ids) {
   var fresh = ids.filter(function (id) { return !rowsNow().some(function (r) { return r.productId === id; }); });
   var items = fresh.map(function (id) { var p = productOf(id); return { category: lineFor(p), product: p }; })
     .filter(function (it) { return it.product; });
-  if (App.noticeGateFor(items, 'Custom portfolio', function () { putProducts(ids); }, function () {})) return;
+  /* its notices, then its products' construction conditions (D264) */
+  if (App.attachGateFor(items, 'Custom portfolio', function () { putProducts(ids); }, function () {})) return;
   putProducts(ids);
 }
 
@@ -11248,7 +11551,7 @@ function applyPaste(mode) {
   var r = parsePaste(ui.dlg.text);
   if (r.errors.length) return;
   var items = r.rows.map(function (x) { return { category: lineFor(x.p), product: x.p }; });
-  if (App.noticeGateFor(items, 'Custom portfolio', function () { takePaste(mode, r); }, function () {})) return;
+  if (App.attachGateFor(items, 'Custom portfolio', function () { takePaste(mode, r); }, function () {})) return;
   takePaste(mode, r);
 }
 
@@ -13599,6 +13902,8 @@ function hashFor(view) {
   if (view === 'fees') return '#fees';
   /* the notices (D199) */
   if (view === 'notices') return '#notices';
+  /* the construction conditions (D264) */
+  if (view === 'conditions') return '#construction-conditions';
   /* the private markets minimums (D200) */
   if (view === 'minimums') return '#minimums';
   if (view === 'classOrder') return '#classOrder';
@@ -13615,7 +13920,7 @@ function repoNavGroups(d) {
   return [
     { label: 'Models', items: [{ view: 'sleeves', label: 'Sleeves' }, { view: 'types', label: 'Implementation Types' }] },
     { label: 'Products', items: [{ view: 'catalogue', label: 'Product Catalogue' }, { view: 'classOrder', label: 'Asset Class Order' },
-                                 { view: 'fees', label: 'Fees' }] },
+                                 { view: 'fees', label: 'Fees' }, { view: 'conditions', label: 'Construction Conditions' }] },
     { label: 'Proposals', items: [{ view: 'minimums', label: 'Private Market Minimums' },
                                   { view: 'uncalled', label: 'Uncalled Capital Allocation' },
                                   { view: 'overlays', label: 'Overlay Funding' }, { view: 'notices', label: 'Notices' },
@@ -13629,7 +13934,7 @@ function repoNavGroups(d) {
   ];
 }
 function repoNavOn(item) {
-  var view = ['catalogue', 'classOrder', 'types', 'fxHedging', 'fees', 'notices', 'minimums', 'accountOpening', 'archive', 'activity', 'proposals', 'uncalled', 'overlays']
+  var view = ['catalogue', 'classOrder', 'types', 'fxHedging', 'fees', 'notices', 'conditions', 'minimums', 'accountOpening', 'archive', 'activity', 'proposals', 'uncalled', 'overlays']
     .indexOf(repo.view) !== -1 ? repo.view : 'sleeves';
   return item.view === view && (!item.sub || ao.view === item.sub);
 }
@@ -13715,7 +14020,7 @@ function openRepository(trigger, view, at) {
   if (!canAdmin()) return;
   repo.open = true; repo.error = null; repo.trigger = trigger || document.activeElement;
   repo.view = view === 'marketing' ? 'notices' : view;
-  repo.view = ['catalogue', 'classOrder', 'types', 'fxHedging', 'fees', 'notices', 'minimums', 'accountOpening', 'archive', 'activity', 'proposals', 'uncalled', 'overlays'].indexOf(repo.view) !== -1 ? repo.view : 'sleeves';
+  repo.view = ['catalogue', 'classOrder', 'types', 'fxHedging', 'fees', 'notices', 'conditions', 'minimums', 'accountOpening', 'archive', 'activity', 'proposals', 'uncalled', 'overlays'].indexOf(repo.view) !== -1 ? repo.view : 'sleeves';
   /* where to land, when the caller knows: the sleeve tier's shortcut opens on
      the implementation type the proposal is already using (D62) */
   repo.pending = at || null;
@@ -13725,6 +14030,7 @@ function openRepository(trigger, view, at) {
   loadRepository();
   /* opened straight onto a tab that keeps a history */
   if (repo.view === 'notices' && !ntc.history) loadNoticesHistory();
+  if (repo.view === 'conditions') loadQuestions();
   if (repo.view === 'minimums') loadMinimums();
   if (repo.view === 'accountOpening') loadRestrictions();
   if (repo.view === 'accountOpening' && ao.view === 'codes') loadMandateCodes();
@@ -13738,6 +14044,8 @@ function switchView(view) {
   if (repo.view === 'catalogue' && prdDirty()) { prd.leaving = true; render(); prdFocus('#prdSave'); return; }
   if (repo.view === 'fees' && feeDirty()) { fct.flash = 'Save or discard the changes to the card first.'; render(); return; }
   if (repo.view === 'notices' && ntcDirty()) { ntc.error = 'Save or cancel the changes to the notice first.'; render(); return; }
+  if (repo.view === 'conditions' && qstDirty()) { qst.error = 'Save or cancel the changes to the condition first.'; render(); return; }
+  if (repo.view === 'conditions') qstClose();
   /* changes to the minimums not confirmed are discarded on leaving the tab (D200) */
   if (repo.view === 'minimums' && view !== 'minimums') pmmForget();
   /* and so are changes to the restrictions (D203) */
@@ -13758,6 +14066,7 @@ function switchView(view) {
   if (view === 'overlays' && !ovl.loaded) loadOverlays();
   if (view === 'fees' && !fct.loaded) loadFeeCard();
   if (view === 'notices' && !ntc.history) loadNoticesHistory();
+  if (view === 'conditions') loadQuestions();
   if (view === 'minimums' && !pmm.loaded) loadMinimums();
   if (view === 'accountOpening' && !aor.loaded) loadRestrictions();
   if (view === 'accountOpening' && ao.view === 'codes' && !aoc.loaded) loadMandateCodes();
@@ -13862,7 +14171,7 @@ function closeRepository(force) {
   repo.open = false; repo.data = null; repo.draft = null; repo.dirty = false;
   repo.picker = null; repo.leaving = null; repo.confirmDelete = false; forgetJoins();
   cat.openChip = null; cat.detail = null; cat.compare = false;
-  if (/^#(repository|catalogue|fees|notices|marketing|minimums|account-opening|archive|activity|proposals|uncalled|overlays)/.test(window.location.hash)) {
+  if (/^#(repository|catalogue|fees|notices|construction-conditions|marketing|minimums|account-opening|archive|activity|proposals|uncalled|overlays)/.test(window.location.hash)) {
     try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) { /* file: */ }
   }
   render();
@@ -17496,12 +17805,29 @@ function svProdDlgHtml() {
   /* by the rules for the sleeve's category (D239) */
   var lineCategory = (entry && entry.category) || (repo.draft && repo.draft.category) || repo.category || p.category || '';
   var held = all.length > 1 ? prdHeldRows(p, lineCategory) : [{ ccy: 'Any', policy: '', listing: all[0] }];
+  /* a product with a construction condition (D264): by its answer first -
+     the rows the answer stands for - then the base currency among them */
+  var asked = qstFor(p.productId);
+  asked = asked && asked.active ? asked : null;
+  if (asked) {
+    held = [];
+    asked.answers.forEach(function (a) {
+      var mine = all.filter(function (l) { return prdText(sma ? l.code : l.isin).toLowerCase() === String(a.target).toLowerCase(); });
+      var narrowed = Object.assign({}, p, { listings: mine.length ? mine : all });
+      (narrowed.listings.length > 1 ? prdHeldRows(narrowed, lineCategory) : [{ ccy: 'Any', policy: '', listing: narrowed.listings[0] }])
+        .forEach(function (r) { held.push({ answer: a.label, ccy: r.ccy, policy: r.policy, listing: r.listing }); });
+    });
+  }
+  var byCcy = held.some(function (r) { return r.ccy !== 'Any'; });
   var rows = held.map(function (r) {
-    return heldRow(r.ccy + (r.policy ? ' · ' + r.policy : ''), r.listing, '');
+    return heldRow(asked ? r.answer + (r.ccy === 'Any' ? '' : ' · ' + r.ccy) + (r.policy ? ' · ' + r.policy : '')
+                         : r.ccy + (r.policy ? ' · ' + r.policy : ''), r.listing, '');
   }).join('');
-  var heldBy = held.length === 1 ? 'the same in every proposal'
+  var heldBy = asked ? 'by the answer to its construction condition' + (byCcy ? ', then the proposal’s base currency' : '')
+    : held.length === 1 ? 'the same in every proposal'
     : held[0].policy ? 'by the proposal’s base currency and hedging' : 'by the proposal’s base currency';
-  var head = '<tr><th scope="col">Base currency' + (held[0].policy ? ' · hedging' : '') + '</th><th scope="col">' + (sma ? 'Mandate' : 'Class · listing') + '</th>'
+  var head = '<tr><th scope="col">' + (asked ? 'Answer' + (byCcy ? ' · base currency' : '') : 'Base currency' + (held[0].policy ? ' · hedging' : ''))
+    + '</th><th scope="col">' + (sma ? 'Mandate' : 'Class · listing') + '</th>'
     + '<th scope="col">' + (sma ? 'Code' : 'ISIN') + '</th>' + (sma ? '' : '<th scope="col">Listed</th>')
     + '<th scope="col">Ccy</th><th scope="col">Hedging</th>' + (sma ? '<th scope="col">Asset class</th><th scope="col">Fee group</th>' : '')
     + '<th scope="col" class="num">Cost %</th></tr>';
@@ -18607,6 +18933,11 @@ function regDetailHtml() {
               + (c.ticked ? ' · box ticked' : '') + ' · revision ' + esc(String(c.revision || 0))
               : '<b class="warn">not confirmed</b>') + '</p>';
       }).join('')
+    /* the construction conditions its products came under, and the answers given (D264) */
+    + (r.constructionConditions || []).map(function (q) {
+        return '<p class="repo-prov reg-mkt"><b>Construction condition</b> ' + esc(q.name) + ' · ' + esc(q.words) + ' <b>' + esc(q.label || 'not answered') + '</b>'
+          + (q.at ? ' · answered by ' + esc(q.by || 'someone') + ' ' + esc(shortDate(q.at)) + ' ' + esc((q.at || '').slice(11, 16)) : '') + '</p>';
+      }).join('')
     /* the hedge fund notice, for a proposal delivered before the notices (D198) */
     + (r.hedgeFundNotice
         ? '<p class="repo-prov reg-mkt"><b class="warn">Hedge fund notice</b> '
@@ -19547,6 +19878,7 @@ function prdViewHtml(row) {
     + '</div>'
     + (sma ? prdMandatesHtml(p, row, bench === null) : prdClassesHtml(p, row, bench === null) + prdPlacesHtml(p, row))
     + prdHeldHtml(p)
+    + prdQuestionHtml(p)
     + '<dl class="cat-dl">'
     + '<dt>Offered in</dt><dd>' + (row.books.length ? esc(row.books.join(', ')) : '—') + '</dd>'
     + '<dt>Added</dt><dd>' + esc(shortDate(p.createdAt)) + (p.createdBy ? ' · ' + esc(prdWho(p.createdBy)) : '') + '</dd></dl>'
@@ -19731,7 +20063,12 @@ function prdHeldHtml(p) {
   var all = prdListingsOf(p), sma = prdIsSma(p);
   var several = all.length > 1, movable = several && !p.withdrawn;
   if (!several) return '<p class="prd-held">A proposal holds <b>' + esc(prdListingLabel(all[0], all)) + '</b>.</p>';
-  return '<p class="prd-held">' + prdHeldRuleText(p)
+  /* the answer under its construction condition comes first, where it has one (D264) */
+  var asked = qstFor(p.productId);
+  return '<p class="prd-held">'
+    + (asked && asked.active ? 'The answer to its construction condition says which ' + (sma ? 'mandate code' : 'share class')
+        + ' a proposal holds. Among that one\u2019s rows: ' : '')
+    + prdHeldRuleText(p)
     + (movable ? ' Drag a row by its grip, or move it with its arrows, to change the order: it is saved as it moves.' : '') + '</p>';
 }
 /* the card's listings put in a new order (D214), saved as a new version;
@@ -20773,9 +21110,9 @@ function render() {
   var onArchive = repo.view === 'archive', onActivity = repo.view === 'activity';
   var onRegister = repo.view === 'proposals', onUncalled = repo.view === 'uncalled';
   var onOverlays = repo.view === 'overlays', onFees = repo.view === 'fees';
-  var onNotices = repo.view === 'notices', onMinimums = repo.view === 'minimums';
+  var onNotices = repo.view === 'notices', onMinimums = repo.view === 'minimums', onQuestions = repo.view === 'conditions';
   var onAccount = repo.view === 'accountOpening', onClassOrder = repo.view === 'classOrder', onTypes = repo.view === 'types', onFxh = repo.view === 'fxHedging';
-  var onSleeves = !onCatalogue && !onArchive && !onActivity && !onRegister && !onUncalled && !onOverlays && !onFees && !onNotices && !onMinimums && !onAccount && !onClassOrder && !onTypes && !onFxh;
+  var onSleeves = !onCatalogue && !onArchive && !onActivity && !onRegister && !onUncalled && !onOverlays && !onFees && !onNotices && !onQuestions && !onMinimums && !onAccount && !onClassOrder && !onTypes && !onFxh;
 
   /* The header's navigation (D212): five places, the plain ones a button
      and the rest a menu that opens on hover (or on focus, for the keyboard
@@ -20810,6 +21147,8 @@ function render() {
     body = feesViewHtml();
   } else if (onNotices) {
     body = noticesViewHtml();
+  } else if (onQuestions) {
+    body = questionsViewHtml();
   } else if (onMinimums) {
     body = minimumsViewHtml();
   } else if (onAccount) {
@@ -21040,6 +21379,7 @@ function renderEntryLinks() {
     if (show && window.location.hash.indexOf('#overlays') === 0) openRepository(null, 'overlays');
     if (show && window.location.hash.indexOf('#fees') === 0) openRepository(null, 'fees');
     if (show && (window.location.hash.indexOf('#notices') === 0 || window.location.hash.indexOf('#marketing') === 0)) openRepository(null, 'notices');
+    if (show && window.location.hash.indexOf('#construction-conditions') === 0) openRepository(null, 'conditions');
     if (show && window.location.hash.indexOf('#minimums') === 0) openRepository(null, 'minimums');
     if (show && window.location.hash.indexOf('#classOrder') === 0) openRepository(null, 'classOrder');
     if (show && window.location.hash.indexOf('#types') === 0) openRepository(null, 'types');
@@ -21180,6 +21520,330 @@ function fundBarHtml(rows) {
     return '<span style="width:' + (w / total * 100) + '%;background:' + FUND_COLOURS[i % 3] + '">'
       + esc(String(+w.toFixed(FUND_PLACES))) + '%</span>';
   }).join('');
+}
+
+/* ---- the construction conditions (D264) -----------------------------------
+   What a product needs to be told before a proposal holds it, as tiles: the
+   product, the question it asks, and each answer with the mandate code or
+   share class it stands for - the map a PWA never sees. A tile opens the
+   condition's editor, with the card as the PWA will see it beside the form.
+   Every save is a revision of the whole list, with an optional note; a
+   condition removed stays in the history, and an earlier revision can be
+   put back. */
+var qst = { editing: null, draft: null, note: '', saving: false, error: null, flash: '', history: null, askRemove: false };
+
+function qstData() { return (repo.data && repo.data.constructionConditions) || { revision: 0, conditions: [], products: [] }; }
+function qstList() { return qstData().conditions || []; }
+function qstProduct(id) { return (qstData().products || []).filter(function (p) { return p.id === id; })[0] || null; }
+function qstProductName(id) { var p = qstProduct(id); return p ? p.name : id; }
+function qstTargets(id) { var p = qstProduct(id); return p ? p.targets || [] : []; }
+/* what an answer stands for, in a word: a mandate code, or a fund's share class */
+function qstWhat(id) { var p = qstProduct(id); return p && !p.sma ? 'share class' : 'mandate code'; }
+function qstBlank() {
+  return { id: '', productId: '', active: true, words: '', help: '',
+           answers: [{ id: '', label: '', target: '' }, { id: '', label: '', target: '' }] };
+}
+function qstStored(id) { return qstList().filter(function (q) { return q.id === id; })[0] || null; }
+/* the construction condition of *productId*, in force or disabled, or null */
+function qstFor(productId) { return qstList().filter(function (q) { return q.productId === productId; })[0] || null; }
+/* a condition as the form holds it: what the admin may change, no more */
+function qstDraftOf(q) {
+  return { id: q.id || '', productId: q.productId || '', active: q.active !== false, words: q.words || '', help: q.help || '',
+           answers: (q.answers || []).map(function (a) { return { id: a.id || '', label: a.label || '', target: a.target || '' }; }) };
+}
+function qstDirty() {
+  if (!qst.editing || !qst.draft) return false;
+  var was = qst.editing === 'new' ? qstBlank() : qstDraftOf(qstStored(qst.editing) || qstBlank());
+  return JSON.stringify(qst.draft) !== JSON.stringify(was) || !!qst.note.trim();
+}
+function qstOpen(id, productId) {
+  var found = id === 'new' ? qstBlank() : qstStored(id);
+  if (!found) return;
+  qst.editing = id; qst.draft = qstDraftOf(found); qst.note = ''; qst.error = null; qst.flash = ''; qst.askRemove = false;
+  if (id === 'new' && productId) qst.draft.productId = productId;
+  sv.focus = id === 'new' && !productId ? '#qstProduct' : '#qstWords'; render();
+}
+function qstClose() { qst.editing = null; qst.draft = null; qst.note = ''; qst.error = null; qst.askRemove = false; }
+/* the mandates of a condition's product that no answer stands for */
+function qstUnmapped(q) {
+  var used = (q.answers || []).map(function (a) { return String(a.target || '').toLowerCase(); });
+  return qstTargets(q.productId).filter(function (t) { return used.indexOf(t.value.toLowerCase()) === -1; });
+}
+function qstUnmappedWords(q) {
+  var left = qstUnmapped(q);
+  if (!left.length) return '';
+  return left.map(function (t) { return t.value; }).join(', ') + (left.length === 1 ? ' is' : ' are')
+    + ' the answer to nothing, so no proposal holds ' + (left.length === 1 ? 'it' : 'them') + ' while the condition is in force.';
+}
+/* the answers and what each stands for, as a list: the map */
+function qstMapHtml(q) {
+  return '<ul class="qst-map">' + (q.answers || []).map(function (a) {
+    return '<li><b>' + esc(a.label) + '</b> <span aria-hidden="true">→</span><span class="sr-only"> holds </span> <span class="qst-code">' + esc(a.target) + '</span></li>';
+  }).join('') + '</ul>';
+}
+
+/* ---- rendering: the tiles ---- */
+function qstTileHtml(q) {
+  var gone = !qstProduct(q.productId), left = gone ? '' : qstUnmappedWords(q);
+  return '<li class="ntc-tile qst-tile' + (q.active ? '' : ' is-off') + '">'
+    + '<div class="ntc-pills"><span class="ntc-pill ' + (q.active ? 'live' : 'off') + '">' + (q.active ? 'Active' : 'Disabled') + '</span>'
+    + (gone ? '<span class="ntc-pill off">Product withdrawn</span>' : '<span class="ntc-pill act">' + esc(qstWhat(q.productId)) + '</span>') + '</div>'
+    + '<h4>' + esc(qstProductName(q.productId)) + '</h4>'
+    + '<p class="ntc-when">“' + esc(q.words) + '”</p>'
+    + qstMapHtml(q)
+    + (left ? '<p class="qst-left">' + esc(left) + '</p>' : '')
+    + '<div class="ntc-foot"><button type="button" class="btn" data-qstedit="' + esc(q.id) + '"' + (gone ? ' disabled' : '') + '>Edit</button>'
+    + '<button type="button" class="btn btn-ghost" data-qsttoggle="' + esc(q.id) + '"' + (qst.saving || gone ? ' disabled' : '') + '>'
+    + (q.active ? 'Disable' : 'Make active') + '</button></div>'
+    + '</li>';
+}
+function qstHistoryHtml() {
+  if (qst.history === null) return '<p class="repo-loading">Loading the history…</p>';
+  if (!qst.history.length) return '<p class="sv-hint">Nothing saved yet.</p>';
+  return '<ol class="ent-hist">' + qst.history.map(function (h) {
+    return '<li><b>Revision ' + h.revision + '</b> · ' + esc(shortDateTime(h.at)) + (h.actor ? ' · ' + esc(h.actor) : '')
+      + (h.current ? ' <span class="sv-chip info">in force</span>'
+         : ' <button type="button" class="cat-link" data-qstrestore="' + h.revision + '">Restore this revision</button>')
+      + '<small>' + esc((h.changes && h.changes.length ? h.changes.join('; ') : h.action) + (h.note ? ' — ' + h.note : '')) + '</small></li>';
+  }).join('') + '</ol>';
+}
+function questionsViewHtml() {
+  if (qst.editing && qst.draft) return qstEditorHtml();
+  var d = qstData(), all = qstList();
+  return '<div class="repo-b ent-b ntc-b qst-b">'
+    + '<p class="ent-lead">A construction condition belongs to one product. It asks the PWA a question when that product goes into a proposal - a sleeve holding it attached, '
+    + 'or the product added to a custom sleeve or a custom portfolio - and the answer decides which of the product’s mandate codes, or for a fund which '
+    + 'share class, the proposal holds. The PWA sees the question and its answers, never what each stands for. It is asked once a product, '
+    + 'the download waits for the answer, and the register keeps it with who gave it.</p>'
+    + (qst.flash ? '<p class="prd-flash" role="status">' + esc(qst.flash) + '</p>' : '')
+    + (qst.error ? '<p class="md-err" role="alert">' + esc(qst.error) + '</p>' : '')
+    + '<ul class="ntc-tiles" id="qstTiles">' + all.map(qstTileHtml).join('')
+    + '<li class="ntc-tile ntc-add"><button type="button" class="btn btn-primary" data-qstnew>+ New condition</button></li></ul>'
+    + '<p class="sv-hint">Revision ' + (d.revision || 0) + (d.updatedBy ? ', saved by ' + esc(d.updatedBy) + ' ' + esc(shortDateTime(d.updatedAt)) : '') + '</p>'
+    + '<h3 class="sv-h3">History</h3>' + qstHistoryHtml()
+    + '</div>';
+}
+
+/* ---- rendering: the editor ---- */
+function qstPreviewHtml(q) {
+  return '<div class="ntc-prev qst-prev" id="qstPreview"><p class="mkt-eyebrow">One detail needed</p>'
+    + '<h5>' + esc(q.words || 'The question') + '</h5>'
+    + '<p class="qst-prev-p"><b>' + esc(q.productId ? qstProductName(q.productId) : 'The product') + '</b>.' + (q.help ? ' ' + esc(q.help) : '') + '</p>'
+    + '<div class="qst-opts">' + q.answers.map(function (a) {
+        return '<span class="qst-opt"><i></i>' + esc(a.label || 'An answer') + '</span>';
+      }).join('') + '</div>'
+    + '<div class="ntc-prev-acts"><span class="btn btn-primary">Continue</span><span class="btn btn-ghost">Cancel</span></div></div>';
+}
+function qstEditorHtml() {
+  var d = qstData(), q = qst.draft, isNew = qst.editing === 'new';
+  var taken = {};
+  qstList().forEach(function (x) { if (x.id !== q.id) taken[x.productId] = true; });
+  var options = (d.products || []).filter(function (p) { return !taken[p.id]; })
+    .slice().sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
+  var product = qstProduct(q.productId), targets = qstTargets(q.productId), what = qstWhat(q.productId);
+  var min = d.minAnswers || 2, max = d.maxAnswers || 12, left = q.productId ? qstUnmappedWords(q) : '';
+  var productBox = isNew
+    ? '<select id="qstProduct" data-qstf="productId"><option value="">Choose a product…</option>'
+      + options.map(function (p) {
+          return '<option value="' + esc(p.id) + '"' + (p.id === q.productId ? ' selected' : '') + '>' + esc(p.name) + ' · ' + esc(p.vehicle || '')
+            + ' · ' + p.targets.length + ' ' + (p.sma ? 'mandate code' : 'share class') + (p.targets.length === 1 ? '' : (p.sma ? 's' : 'es')) + '</option>';
+        }).join('') + '</select>'
+    : '<span class="prd-locked">' + esc(qstProductName(q.productId)) + '</span><small class="prd-hint">Fixed: the answers stand for this product’s own '
+      + esc(what) + 's.</small>';
+  var noTargets = q.productId && !targets.length
+    ? '<p class="md-err" role="status">' + esc(qstProductName(q.productId)) + ' has no ' + esc(what) + (product && !product.sma ? ' with an ISIN' : '')
+      + ' yet, so an answer has nothing to stand for. Give its ' + (product && !product.sma ? 'share classes their ISINs' : 'mandates their codes') + ' in the catalogue first.</p>' : '';
+  var rows = q.answers.map(function (a, i) {
+    var held = a.target && !targets.some(function (t) { return t.value.toLowerCase() === String(a.target).toLowerCase(); });
+    return '<div class="qst-row"><span class="qst-n">' + (i + 1) + '</span>'
+      + '<input type="text" data-qsta="' + i + '|label" maxlength="' + (d.labelMax || 80) + '" value="' + esc(a.label) + '" aria-label="Answer ' + (i + 1) + '" placeholder="' + (i === 0 ? 'For example: A partner' : 'An answer') + '">'
+      + '<select data-qsta="' + i + '|target" aria-label="What answer ' + (i + 1) + ' holds"' + (targets.length ? '' : ' disabled') + '>'
+      + '<option value="">' + (targets.length ? 'Choose the ' + esc(what) + '…' : 'Choose a product first') + '</option>'
+      + targets.map(function (t) {
+          return '<option value="' + esc(t.value) + '"' + (String(a.target).toLowerCase() === t.value.toLowerCase() ? ' selected' : '') + '>' + esc(t.label) + '</option>';
+        }).join('')
+      + (held ? '<option value="' + esc(a.target) + '" selected>' + esc(a.target) + ' (no longer on the product)</option>' : '')
+      + '</select>'
+      + '<span class="repo-mv"><button type="button" class="repo-mb" data-qstmv="' + i + '|-1"' + (i ? '' : ' disabled') + ' aria-label="Move answer ' + (i + 1) + ' up">↑</button>'
+      + '<button type="button" class="repo-mb" data-qstmv="' + i + '|1"' + (i < q.answers.length - 1 ? '' : ' disabled') + ' aria-label="Move answer ' + (i + 1) + ' down">↓</button></span>'
+      + '<button type="button" class="cat-link x" data-qstrm="' + i + '"' + (q.answers.length > min ? '' : ' disabled') + ' aria-label="Take off answer ' + (i + 1) + '" title="Take it off">×</button>'
+      + '</div>';
+  }).join('');
+  return '<div class="repo-b ent-b ntc-b ntc-ed qst-b">'
+    + '<p><button type="button" class="cat-link" data-qstback>← All construction conditions</button></p>'
+    + '<h3 class="sv-h3">' + (isNew ? 'New construction condition' : 'Construction condition for ' + esc(qstProductName(q.productId))) + '</h3>'
+    + '<div class="ntc-ed-g"><div class="ntc-form qst-form">'
+    + '<div class="mkt-f"><label class="mkt-k" for="qstProduct">Product</label>' + productBox + '</div>'
+    + noTargets
+    + '<label class="ntc-check"><input type="checkbox" data-qstf="active"' + (q.active ? ' checked' : '') + '> Active: it is asked when the product goes into a proposal</label>'
+    + '<div class="mkt-f"><label class="mkt-k" for="qstWords">The question, as the PWA reads it</label>'
+    + '<input type="text" id="qstWords" data-qstf="words" maxlength="' + (d.wordsMax || 200) + '" value="' + esc(q.words) + '" placeholder="For example: Who is this proposal for?"></div>'
+    + '<div class="mkt-f"><label class="mkt-k" for="qstHelp">A line of help <small>optional</small></label>'
+    + '<input type="text" id="qstHelp" data-qstf="help" maxlength="' + (d.helpMax || 300) + '" value="' + esc(q.help) + '" placeholder="Shown under the question"></div>'
+    + '<div class="mkt-f"><span class="mkt-k">Answers</span>'
+    + '<p class="sv-hint">Each answer holds one of the product’s ' + esc(what) + (what === 'share class' ? 'es' : 's') + '. Several answers may hold the same one. The PWA sees the answers, in this order, and never what they hold.</p>'
+    + '<div class="qst-rows" role="group" aria-label="Answers"><div class="qst-row qst-hd" aria-hidden="true"><span></span><span>Answer</span><span>Holds <small>hidden from the PWA</small></span><span></span><span></span></div>'
+    + rows + '</div>'
+    + '<p><button type="button" class="btn" data-qstadd' + (q.answers.length < max ? '' : ' disabled') + '>+ Add an answer</button></p>'
+    + (left ? '<p class="qst-left" role="status">' + esc(left) + '</p>' : '')
+    + '</div>'
+    + '</div><div class="ntc-side"><span class="mkt-k">As the PWA sees it</span>' + qstPreviewHtml(q) + '</div></div>'
+    + (qst.error ? '<p class="md-err" role="alert">' + esc(qst.error) + '</p>' : '')
+    + (qst.askRemove ? '<div class="prd-ask" role="alertdialog" aria-label="Remove the construction condition"><p>Remove the construction condition for ' + esc(qstProductName(q.productId))
+        + '? It stops being asked, and a proposal holds the product as it did before there was one. It stays in the history, where it can be restored. '
+        + 'Proposals already delivered keep the answer they recorded.</p>'
+        + '<button type="button" class="btn btn-danger" data-qstremoveyes>Remove</button><button type="button" class="btn" data-qstunask>Keep it</button></div>' : '')
+    + '<div class="ent-save"><label for="qstNote">Note <small>optional</small></label>'
+    + '<input type="text" id="qstNote" data-qstnote maxlength="' + (d.noteMax || 240) + '" value="' + esc(qst.note) + '" placeholder="Why it is changing">'
+    + '<button type="button" class="btn btn-primary" data-qstsave' + (qst.saving ? ' disabled' : '') + '>' + (qst.saving ? 'Saving…' : isNew ? 'Add the condition' : 'Save') + '</button>'
+    + '<button type="button" class="btn" data-qstback>Cancel</button>'
+    + (isNew ? '' : '<button type="button" class="btn btn-ghost prd-wd" data-qstremove>Remove</button>')
+    + '</div></div>';
+}
+
+/* ---- a product's card: its construction condition, and the map (D264) ---- */
+function prdQuestionHtml(p) {
+  if (!p || p.withdrawn) return '';
+  var q = qstFor(p.productId);
+  if (!q) {
+    /* a product with mandates to choose between may be given one */
+    return qstTargets(p.productId).length > 1
+      ? '<p class="prd-held qst-offer">This product has no construction condition, so every proposal holds it by the rule above. '
+        + '<button type="button" class="cat-link" data-qstgo="new|' + esc(p.productId) + '">Add a construction condition to choose its ' + esc(qstWhat(p.productId)) + ' →</button></p>' : '';
+  }
+  var left = qstUnmappedWords(q);
+  return '<div class="prd-lst-v qst-card"><div class="h">Construction condition <small>'
+    + (q.active ? 'asked when the product goes into a proposal; the answer says which ' + esc(qstWhat(p.productId)) + ' is held'
+                : 'disabled: not asked, and the product is held by the rule above') + '</small></div>'
+    + '<p class="qst-words">“' + esc(q.words) + '”' + (q.active ? '' : ' <span class="ntc-pill off">Disabled</span>') + '</p>'
+    + qstMapHtml(q)
+    + (left ? '<p class="qst-left">' + esc(left) + '</p>' : '')
+    + '<p class="qst-go"><button type="button" class="cat-link" data-qstgo="' + esc(q.id) + '">Change it on the Construction Conditions screen →</button></p></div>';
+}
+
+/* ---- writing ---- */
+async function loadQuestions() {
+  /* the list as it stands: a product's save may have carried a renamed code into it */
+  var r = await api('GET', '/scenario/repository/construction-conditions');
+  if (r && r.ok && repo.data) repo.data.constructionConditions = r.body;
+  var h = await api('GET', '/scenario/repository/construction-conditions/history');
+  qst.history = h && h.ok ? (h.body.history || []) : [];
+  render();
+}
+async function qstWrite(list, note, done, path, extra) {
+  if (qst.saving) return false;
+  qst.saving = true; qst.error = null; render();
+  var ok = false;
+  try {
+    var r = await api(path === 'revert' ? 'POST' : 'PUT', '/scenario/repository/construction-conditions' + (path === 'revert' ? '/revert' : ''),
+                      Object.assign({ note: note || '', base: qstData().revision }, path === 'revert' ? extra : { conditions: list }));
+    if (r && !r.ok) qst.error = r.body.error || ('Could not save the construction conditions (' + r.status + ')');
+    else if (r) {
+      repo.data.constructionConditions = r.body.constructionConditions;
+      qst.flash = done + ' Revision ' + r.body.constructionConditions.revision + '.';
+      qst.history = null; loadQuestions();
+      ok = true;
+    }
+  } catch (err) { qst.error = err.message; }
+  qst.saving = false; render();
+  return ok;
+}
+/* the draft's own problem, before the server is asked: the first one */
+function qstProblem(q) {
+  if (!q.productId) return 'Choose the product the condition is for.';
+  if (!String(q.words || '').trim()) return 'Give the question, as the PWA reads it.';
+  var labels = {};
+  for (var i = 0; i < q.answers.length; i += 1) {
+    var label = String(q.answers[i].label || '').replace(/\s+/g, ' ').trim();
+    if (!label) return 'Answer ' + (i + 1) + ' needs its words.';
+    if (labels[label.toLowerCase()]) return 'Two answers say ' + label + '.';
+    labels[label.toLowerCase()] = true;
+    if (!q.answers[i].target) return 'Say which ' + qstWhat(q.productId) + ' the answer ' + label + ' holds.';
+  }
+  return '';
+}
+async function qstSave() {
+  var q = qst.draft, problem = qstProblem(q);
+  if (problem) { qst.error = problem; render(); return; }
+  var list = qstList().map(qstDraftOf);
+  var at = list.map(function (x) { return x.id; }).indexOf(qst.editing);
+  if (qst.editing === 'new') list.push(q); else if (at !== -1) list[at] = q;
+  var name = qstProductName(q.productId);
+  if (await qstWrite(list, qst.note.trim(), 'The construction condition for ' + name + (qst.editing === 'new' ? ' was added.' : ' was saved.'))) { qstClose(); render(); }
+}
+async function qstRemove() {
+  var q = qst.draft, list = qstList().filter(function (x) { return x.id !== qst.editing; }).map(qstDraftOf);
+  if (await qstWrite(list, qst.note.trim(), 'The construction condition for ' + qstProductName(q.productId) + ' was removed: it is in the history.')) { qstClose(); render(); }
+}
+async function qstToggle(id) {
+  var list = qstList().map(function (x) { var d = qstDraftOf(x); if (x.id === id) d.active = !d.active; return d; });
+  var q = list.filter(function (x) { return x.id === id; })[0];
+  await qstWrite(list, '', 'The construction condition for ' + qstProductName(q.productId) + (q.active ? ' is active.' : ' is disabled.'));
+  sv.focus = '[data-qsttoggle="' + id + '"]'; render();
+}
+function qstClick(ds) {
+  if (ds.qstgo !== undefined) {
+    /* from a product's card: to its construction condition, or to a new one for it */
+    var go = ds.qstgo.split('|');
+    if (repo.view === 'catalogue' && prdDirty()) { prd.leaving = true; render(); return true; }
+    switchView('conditions');
+    if (repo.view === 'conditions') { if (go[0] === 'new') qstOpen('new', go[1]); else qstOpen(go[0]); }
+    return true;
+  }
+  if (ds.qstnew !== undefined) { qstOpen('new'); return true; }
+  if (ds.qstedit !== undefined) { qstOpen(ds.qstedit); return true; }
+  if (ds.qsttoggle !== undefined) { qstToggle(ds.qsttoggle); return true; }
+  if (ds.qstback !== undefined) { qstClose(); qst.flash = ''; render(); return true; }
+  if (ds.qstsave !== undefined) { qstSave(); return true; }
+  if (ds.qstremove !== undefined) { qst.askRemove = true; render(); return true; }
+  if (ds.qstunask !== undefined) { qst.askRemove = false; render(); return true; }
+  if (ds.qstremoveyes !== undefined) { qstRemove(); return true; }
+  if (ds.qstrestore !== undefined) { qstWrite(null, '', 'Restored.', 'revert', { revision: parseInt(ds.qstrestore, 10) }); return true; }
+  if (!qst.draft) return false;
+  if (ds.qstadd !== undefined) {
+    qst.draft.answers.push({ id: '', label: '', target: '' });
+    qst.error = null; sv.focus = '[data-qsta="' + (qst.draft.answers.length - 1) + '|label"]'; render(); return true;
+  }
+  if (ds.qstrm !== undefined) {
+    qst.draft.answers.splice(parseInt(ds.qstrm, 10), 1);
+    qst.error = null; sv.focus = '[data-qstadd]'; render(); return true;
+  }
+  if (ds.qstmv !== undefined) {
+    var mv = ds.qstmv.split('|'), from = parseInt(mv[0], 10), to = from + parseInt(mv[1], 10);
+    if (to >= 0 && to < qst.draft.answers.length) {
+      qst.draft.answers.splice(to, 0, qst.draft.answers.splice(from, 1)[0]);
+      sv.focus = '[data-qstmv="' + to + '|' + mv[1] + '"]:not([disabled]),[data-qsta="' + to + '|label"]'; render();
+    }
+    return true;
+  }
+  return false;
+}
+function qstChange(ds, el) {
+  if (!qst.draft) return false;
+  if (ds.qstf === 'productId') {
+    /* another product has other mandates: what the answers hold is chosen again */
+    qst.draft.productId = el.value;
+    qst.draft.answers.forEach(function (a) { a.target = ''; });
+    qst.error = null; sv.focus = '#qstProduct'; render(); return true;
+  }
+  if (ds.qstf === 'active') { qst.draft.active = el.checked; sv.focus = '[data-qstf="active"]'; render(); return true; }
+  if (ds.qsta !== undefined && el.tagName === 'SELECT') {
+    var at = ds.qsta.split('|'), a = qst.draft.answers[parseInt(at[0], 10)];
+    if (a) { a.target = el.value; qst.error = null; sv.focus = '[data-qsta="' + ds.qsta + '"]'; render(); }
+    return true;
+  }
+  return false;
+}
+function qstInput(eds, el) {
+  if (eds.qstnote !== undefined) { qst.note = el.value; return true; }
+  if (!qst.draft) return false;
+  if (eds.qstf === 'words' || eds.qstf === 'help') { qst.draft[eds.qstf] = el.value; }
+  else if (eds.qsta !== undefined && el.tagName === 'INPUT') {
+    var at = eds.qsta.split('|'), a = qst.draft.answers[parseInt(at[0], 10)];
+    if (a) a.label = el.value;
+  } else return false;
+  var prev = document.getElementById('qstPreview'); if (prev) prev.outerHTML = qstPreviewHtml(qst.draft);
+  return true;
 }
 
 /* ---- the notices (D199) ---------------------------------------------------
@@ -25917,6 +26581,8 @@ document.addEventListener('click', function (e) {
   if (!host || !repo.open || !host.contains(e.target)) return;
   var el = e.target.closest ? e.target.closest(
     '[data-repoclose],[data-reposcrim],[data-repoview],[data-repogo],[data-rnopen],[data-repovariant],'
+    + '[data-qstgo],[data-qstnew],[data-qstedit],[data-qsttoggle],[data-qstback],[data-qstsave],[data-qstremove],[data-qstunask],'
+    + '[data-qstremoveyes],[data-qstrestore],[data-qstadd],[data-qstrm],[data-qstmv],'
     + '[data-ntcnew],[data-ntcedit],[data-ntctoggle],[data-ntcfilter],[data-ntcback],[data-ntcsave],[data-ntcremove],[data-ntcunask],'
     + '[data-ntcremoveyes],[data-ntcrestore],[data-ntcadd],[data-ntcrm],[data-pmm],[data-aor],[data-aormove],[data-aoc],[data-aosub],[data-pbm],'
     + '[data-svmode],[data-svtile],[data-svcard],[data-svcrumb],[data-svedit],[data-svcancel],[data-svrow],[data-svclose],[data-svprod],[data-svprodclose],[data-svprodcat],'
@@ -25975,6 +26641,7 @@ document.addEventListener('click', function (e) {
   if (fundClick(ds)) return;
   if (acoClick(ds)) return;
   if (typClick(ds)) return;
+  if (qstClick(ds)) return;
   if (ntcClick(ds)) return;
   /* the PM Minimums tab (D200) */
   if (pmmClick(ds)) return;
@@ -26366,6 +27033,7 @@ document.addEventListener('change', function (e) {
   if (ds.svfv !== undefined) { sv.fv = e.target.value; sv.focus = '[data-svfv]'; render(); return; }
   if (ds.svsplittype !== undefined) { sv.splitType = e.target.value; return; }
   /* the Notices tab (D199) */
+  if (qstChange(ds, e.target)) return;
   if (ntcChange(ds, e.target)) return;
   if (pmmChange(e.target)) return;
   if (aocChange(e.target)) return;
@@ -26462,6 +27130,7 @@ document.addEventListener('input', function (e) {
   /* the Notices tab (D199): typing changes the draft and the preview,
      not the page under the caret */
   var eds = el.dataset || {};
+  if (qstInput(eds, el)) return;
   if (ntcInput(eds, el)) return;
   /* the PM Minimums tab (D200): a value typed changes its cell, not the grid */
   if (pmmInput(eds, el)) return;

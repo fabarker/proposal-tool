@@ -503,7 +503,7 @@ def approved(state_cp, variant) -> bool:
 
 
 def buildModel(definition, mandateSize, variant=None, feeSchedule=None, feeLevel=None,
-               topAccountSize=None, currency=None, customFees=None, hedging=None) -> dict:
+               topAccountSize=None, currency=None, customFees=None, hedging=None, answers=None) -> dict:
     """The implemented model of a custom portfolio: the build's lines as the
     categories, each implemented by its own products weighted as a share of
     the portfolio, through the very rounding, pricing, minimums and initial
@@ -522,7 +522,8 @@ def buildModel(definition, mandateSize, variant=None, feeSchedule=None, feeLevel
     model = buildImplementationRows(
         base, {}, [], mandateSize, variant, False, feeSchedule, feeLevel, topAccountSize, False,
         currency, customFees=customFees,
-        overlayEntry={'scope': '', 'revision': 0, 'rules': []}, customSleeves=customs, hedging=hedging)
+        overlayEntry={'scope': '', 'revision': 0, 'rules': []}, customSleeves=customs, hedging=hedging,
+        answers=answers)
     for group in model['groups']:
         group['sleeve'] = 'Custom portfolio' if group.get('sleeve') else None
         group.pop('custom', None)

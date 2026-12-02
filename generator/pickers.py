@@ -346,6 +346,19 @@ dl.md-kv dd.cust-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .hf-tick input{flex:none;width:20px;height:20px;margin:1px 0 0;accent-color:var(--accent);cursor:pointer}
 .hf-acts{align-items:center;gap:10px;flex-wrap:wrap}
 .hf-why{flex:1 1 140px;margin:0;font-size:12px;color:var(--ink-3)}
+/* ── the construction conditions: the question a product asks (D264) ──
+   A card of its own, over everything as a notice is: the words, the
+   answers as a list to pick one from, Continue and Cancel. In the rail, a
+   line for each product that asks: its answer and Change, or Answer. */
+#questionDialog[hidden]{display:none}
+#questionDialog .scrim{z-index:99}
+#questionDialog .dialog{z-index:100}
+.dialog.qst{width:min(520px,calc(100vw - 32px))}
+.dialog.qst .qst-hint{display:block;margin:10px 0 0}
+div.hf-note.is-done.qst-note{display:flex;align-items:baseline;gap:4px 8px;flex-wrap:wrap;font-size:12px;
+  color:var(--rail-ink-2);line-height:1.45}
+div.hf-note.is-done.qst-note b{color:var(--rail-ink);font-weight:600}
+div.hf-note.is-done.qst-note .btn-inline{color:inherit;font-weight:600;text-decoration:underline;text-underline-offset:2px}
 .hf-note{margin:0 0 12px}
 p.hf-note.is-done{font-size:12px;color:var(--rail-ink-2);line-height:1.45}
 .hf-note .btn-inline{color:#8A4B08;font-weight:600}

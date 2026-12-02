@@ -2083,10 +2083,25 @@ def _hedgedAsPolicy(listing, policy) -> bool:
     return not tick and level is not None and abs(level - wanted[0]) < 1e-9
 
 
-def heldListing(product, currency=None, hedging=None, category=None) -> dict:
+def answeredListings(product, target, listings=None) -> list:
+    """The listings of *product* an answer under its construction condition stands for (D264):
+    an SMA's rows under the mandate code *target*, a fund's under the share
+    class of that ISIN - or every listing, where there is no answer or the
+    product has none it names."""
+    listings = _listingsOf(product) if listings is None else listings
+    wanted = _text(target).lower()
+    if not wanted:
+        return listings
+    field = 'code' if isSma(product) else 'isin'
+    mine = [l for l in listings if _text(l.get(field)).lower() == wanted]
+    return mine or listings
+
+
+def heldListing(product, currency=None, hedging=None, category=None, target=None) -> dict:
     """The listing of *product* a proposal holds (D239) - on a line of
     *category* (the product's own where none is given), in base *currency*
-    under hedging policy *hedging*:
+    under hedging policy *hedging*, and among the listings the answer to the
+    product's construction condition stands for, where it has one (*target*, D264):
 
     - Hybrid, Investment Grade and Other Fixed Income: the class whose
       exposure currency is the base currency;
@@ -2104,7 +2119,7 @@ def heldListing(product, currency=None, hedging=None, category=None) -> dict:
     product's order; where none does - or a line of another category - an
     SMA its first mandate in the base currency, a fund its first listing,
     as before (D214, D230)."""
-    listings = _listingsOf(product)
+    listings = answeredListings(product, target)
     ccy = _text(currency).upper()
     rule = _heldRule(product, category or product.get('category') or product.get('ownCategory'))
     up = lambda l, f: _text(l.get(f)).upper()
@@ -2134,19 +2149,24 @@ def heldListing(product, currency=None, hedging=None, category=None) -> dict:
     return pick or listings[0]
 
 
-def asHeld(product, currency=None, hedging=None, category=None):
+def asHeld(product, currency=None, hedging=None, category=None, targets=None):
     """*product* as a proposal in *currency* under *hedging* holds it on a
     line of *category*: with the values of the listing it holds
     (``heldListing``). A sleeve's product carries the one held instead below
-    its minimum (D192), read the same way."""
+    its minimum (D192), read the same way. *targets* is {productId: the
+    mandate code or ISIN the proposal's answer stands for} (D264): a product
+    named there is served with the listings its answer stands for and no
+    others, so whoever holds it next chooses among those."""
     if not product:
         return product
     out = {k: v for k, v in product.items() if k not in ('ranked', 'ticker', 'regulation')}
     listings = _listingsOf(product)
-    out['listings'] = listings
-    out.update(_held(heldListing(product, currency, hedging, category), listings))
+    target = (targets or {}).get(product.get('productId'))
+    mine = answeredListings(product, target, listings)
+    out['listings'] = mine
+    out.update(_held(heldListing(product, currency, hedging, category, target), listings))
     if isinstance(product.get('alternative'), dict):
-        out['alternative'] = asHeld(product['alternative'], currency, hedging, category)
+        out['alternative'] = asHeld(product['alternative'], currency, hedging, category, targets)
     return out
 
 
@@ -2907,12 +2927,22 @@ def update(productId, fields, user='', note='', base=None) -> dict:
         _refuseTaken(conn, record)
         revision = row['revision'] + 1
         stamp = _now()
+        # its construction condition still has a mandate for every answer (D264)
+        _conditionInStep(conn, stored, record, user, stamp)
         _update(conn, record, revision, user or '', stamp)
         _history(conn, productId, revision, 'updated', record, user or '', stamp, note=note)
         _bump(conn)
         return _entryOn(conn, productId)
 
     return _writing(work)
+
+
+def _conditionInStep(conn, before, after, user, stamp) -> None:
+    """A product about to be stored still has a mandate for every answer
+    under its construction condition (D264): a code or an ISIN renamed
+    carries the condition with it, one taken away refuses the save."""
+    from . import constructionConditions
+    constructionConditions.keepInStep(conn, before, after, user or '', stamp)
 
 
 def reorder(productId, order, user='', note='', base=None) -> dict:
@@ -3094,6 +3124,7 @@ def revert(productId, revision, user='', note='', base=None) -> dict:
         _refuseTaken(conn, record)
         top = row['revision'] + 1
         stamp = _now()
+        _conditionInStep(conn, current, record, user, stamp)
         _update(conn, record, top, user or '', stamp)
         _history(conn, productId, top, 'reverted', record, user or '', stamp,
                  note=note or 'Restored version {}'.format(revision))
@@ -3238,6 +3269,12 @@ def _compare(conn, byId, order, fileName='', found=()) -> dict:
         if row is None:
             added.append({'productId': pid, 'name': incoming['name']})
             continue
+        # its construction condition must still have a mandate for every answer (D264)
+        try:
+            from . import constructionConditions
+            constructionConditions.keepInStep(conn, stored, incoming, '', '', write=False)
+        except ValidationError as exc:
+            raise BadCatalogue('{}: {} ({}): {}'.format(fileName, incoming['name'], pid, exc.message))
         moved = changes(stored, incoming)
         if row['withdrawnAt']:
             back.append({'productId': pid, 'name': incoming['name'], 'changes': moved,
@@ -3345,6 +3382,12 @@ def importFile(name, content, user='', withdraw=None, note='', base=None) -> dic
             row = _row(conn, item['productId'])
             record = byId[item['productId']]
             revision = row['revision'] + 1
+            # its construction condition still has a mandate for every answer (D264)
+            try:
+                _conditionInStep(conn, _record(row), record, user, stamp)
+            except ValidationError as exc:
+                raise ValidationError('file', '{}: {} ({}): {}'.format(name, record['name'],
+                                                                       record['productId'], exc.message))
             _update(conn, record, revision, user or '', stamp)
             if row['withdrawnAt']:
                 conn.execute("UPDATE products SET withdrawnBy = '', withdrawnAt = '' "

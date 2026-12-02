@@ -465,7 +465,7 @@ def test_the_register_records_the_rules_a_proposal_was_built_with(store, monkeyp
     conn = sqlite3.connect(str(store / 'proposals.db'))
     version = conn.execute("SELECT value FROM meta WHERE key = 'schemaVersion'").fetchone()[0]
     conn.close()
-    assert int(version) == proposalRegister.SCHEMA_VERSION == 14   # the versions (D165, D166), custom sleeves (D170), custom portfolios (D171), the other charges (D177), the entity (D193), the marketing warnings (D196), the hedge fund notice (D198), the notices (D199), the benchmark (D211)
+    assert int(version) == proposalRegister.SCHEMA_VERSION == 15   # the construction conditions answered (D264), the versions (D165, D166), custom sleeves (D170), custom portfolios (D171), the other charges (D177), the entity (D193), the marketing warnings (D196), the hedge fund notice (D198), the notices (D199), the benchmark (D211)
 
 
 def test_the_schema_serves_the_list_in_force_for_the_type(store):

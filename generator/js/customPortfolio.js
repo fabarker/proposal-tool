@@ -922,7 +922,8 @@ function addProducts(ids) {
   var fresh = ids.filter(function (id) { return !rowsNow().some(function (r) { return r.productId === id; }); });
   var items = fresh.map(function (id) { var p = productOf(id); return { category: lineFor(p), product: p }; })
     .filter(function (it) { return it.product; });
-  if (App.noticeGateFor(items, 'Custom portfolio', function () { putProducts(ids); }, function () {})) return;
+  /* its notices, then its products' construction conditions (D264) */
+  if (App.attachGateFor(items, 'Custom portfolio', function () { putProducts(ids); }, function () {})) return;
   putProducts(ids);
 }
 
@@ -946,7 +947,7 @@ function applyPaste(mode) {
   var r = parsePaste(ui.dlg.text);
   if (r.errors.length) return;
   var items = r.rows.map(function (x) { return { category: lineFor(x.p), product: x.p }; });
-  if (App.noticeGateFor(items, 'Custom portfolio', function () { takePaste(mode, r); }, function () {})) return;
+  if (App.attachGateFor(items, 'Custom portfolio', function () { takePaste(mode, r); }, function () {})) return;
   takePaste(mode, r);
 }
 

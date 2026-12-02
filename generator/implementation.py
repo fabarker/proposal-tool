@@ -613,6 +613,9 @@ body.has-rail.step-impl .shell{max-width:none}
   margin-left:6px;vertical-align:1px}
 /* a product held in place of one whose minimum the line falls short of
    (D192): said beside the name, as the breach is, in the slack colours */
+/* the answer a line's mandate was chosen by (D264) */
+.bdg.b-bind.sm{font-size:9.5px;letter-spacing:.04em;padding:0 5px;line-height:15px;margin-left:8px;vertical-align:middle;
+  max-width:16em;overflow:hidden;text-overflow:ellipsis}
 .bdg.b-slack.sm{font-size:9.5px;letter-spacing:.07em;padding:0 5px;line-height:15px;
   margin-left:6px;vertical-align:1px}
 .stands-in{display:block;font-size:11px;color:var(--ink-3);line-height:1.3;margin-top:1px}

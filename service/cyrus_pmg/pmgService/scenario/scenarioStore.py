@@ -159,7 +159,7 @@ def updateScenario(scenarioId: str, mandate: MandateInput = None,
                    customFees: dict = None, customFeesBy: str = None,
                    customSleeves: dict = None, customPortfolio: dict = None,
                    otherCharges: dict = None, otherChargesBy: str = None,
-                   marketing: dict = None, notices: dict = None) -> dict:
+                   marketing: dict = None, notices: dict = None, answers: dict = None) -> dict:
     """Apply a partial state update (the PUT endpoint - deviation D2).
 
     *customFees* replaces the whole map (D96) and records who wrote it and
@@ -170,7 +170,9 @@ def updateScenario(scenarioId: str, mandate: MandateInput = None,
     acknowledged and the allocation they were shown for (D196).
     *notices* replaces the record of the notices: for each, who confirmed it
     and when, and who declined it (D199); a record of the hedge fund notice
-    on its own (D198) is folded into it.
+    on its own (D198) is folded into it. *answers* replaces the answers to
+    the construction conditions of the proposal's products (D264): for each product,
+    which answer, who gave it and when.
 
     A variant change clears the sleeve map in the same write unless the caller
     supplied one, because sleeve names are only meaningful under the variant
@@ -234,6 +236,8 @@ def updateScenario(scenarioId: str, mandate: MandateInput = None,
         if notices is not None:
             state['notices'] = dict(notices)
             state.pop('hedgeFundNotice', None)
+        if answers is not None:
+            state['answers'] = dict(answers)
         return _save(state)
 
 

@@ -1136,6 +1136,8 @@ PAGE_SHELL = """<!doctype html>
 <!-- The notices (D199), last so a card stands over a builder that asked
      for it. -->
 <div id="noticeDialog" hidden></div>
+<!-- The question a product's construction condition asks (D264): over a builder too, as a notice is. -->
+<div id="questionDialog" hidden></div>
 
 <script src="static/js/{slug}.js"></script>
 </body>

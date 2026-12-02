@@ -1278,6 +1278,33 @@ body.rail-collapsed .rail-admin-btn{width:30px;height:30px}
 .ntc-pill.off{border-color:#E0C9C9;background:#FBF3F3;color:#8A3A3A}
 .ntc-pill.act{border-color:#C5D6F2;background:#EEF3FC;color:#1B4F9E}
 .ntc-foot{display:flex;gap:8px;justify-content:space-between;border-top:1px solid var(--line);padding-top:8px;margin-top:auto}
+/* the questions (D264): a tile's map of answers to what each holds, the
+   editor's rows of an answer and its mandate, and the card as a PWA sees it */
+.qst-map{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:13px}
+.qst-map li{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
+.qst-map b{font-weight:600}
+.qst-code{font-family:var(--f-num);font-weight:700;color:#5B2E91;background:#F1EAFA;border-radius:4px;padding:0 5px}
+.qst-left{margin:0;font-size:12.5px;color:#8A4B08;background:#FFF8EB;border-left:3px solid #B45309;padding:5px 8px;border-radius:0 4px 4px 0}
+.qst-tile .ntc-when{font-weight:600}
+.qst-form select,.qst-rows select{width:100%;box-sizing:border-box;font:inherit;font-size:13.5px;padding:6px 9px;
+  border:1px solid var(--line-strong);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink)}
+.qst-rows{display:grid;gap:6px}
+.qst-row{display:grid;grid-template-columns:20px minmax(0,1.1fr) minmax(0,1fr) auto 22px;gap:8px;align-items:center}
+.qst-row.qst-hd{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--sv-ink2,var(--ink-3))}
+.qst-row.qst-hd small{font-weight:600;letter-spacing:0;text-transform:none;color:#5B2E91}
+.qst-n{font-family:var(--f-num);font-size:12px;color:var(--sv-ink2,var(--ink-3));text-align:right}
+.qst-rows select{border-color:#C9B3E6;background:#FAF6FE}
+.qst-rows select:disabled{background:var(--surface-2);border-color:var(--line)}
+@media (max-width:640px){.qst-row{grid-template-columns:20px minmax(0,1fr) auto 22px}.qst-row select{grid-column:2 / -1}.qst-row.qst-hd span:nth-child(3){display:none}}
+.qst-prev h5{margin:0 0 6px;font-size:17px;line-height:1.3}
+.qst-prev-p{margin:0 0 10px;font-size:13px;color:var(--sv-ink2,var(--ink-2));line-height:1.5}
+.qst-opts{display:grid;gap:6px;margin:0 0 12px}
+.qst-opt{display:flex;align-items:center;gap:9px;border:1px solid var(--line-strong);border-radius:var(--radius-sm);padding:7px 10px;font-size:13.5px}
+.qst-opt i{flex:none;width:13px;height:13px;border-radius:50%;border:2px solid var(--line-strong)}
+.qst-card .qst-words{margin:6px 0;font-size:14px;font-weight:600}
+.qst-card .qst-go{margin:8px 0 0}
+.qst-card .qst-left{margin-top:6px}
+.qst-offer .cat-link{margin-left:4px}
 .ntc-foot .btn{padding:6px 12px;font-size:11.5px}
 .ntc-add{border-style:dashed;align-items:center;justify-content:center;min-height:150px}
 .ntc-ed-g{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:18px;align-items:start}

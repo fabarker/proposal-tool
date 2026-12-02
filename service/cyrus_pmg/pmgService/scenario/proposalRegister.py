@@ -53,7 +53,7 @@ from . import products as _products
 from .types import PortfolioKey, ValidationError
 from .workbook import stampedProposalId
 
-SCHEMA_VERSION = 14         # 2: customFees (D96); 3: the deck (D123); 4: the funding split (D148);
+SCHEMA_VERSION = 15         # 2: customFees (D96); 3: the deck (D123); 4: the funding split (D148);
                             # 5: the overlay rules (D155); 6: the catalogue and fee card versions (D165, D166);
                             # 7: custom sleeves, and whether the strategic allocation was left out (D170);
                             # 8: custom portfolios (D171); 9: the other charges (D177);
@@ -61,7 +61,8 @@ SCHEMA_VERSION = 14         # 2: customFees (D96); 3: the deck (D123); 4: the fu
                             # 11: the marketing warnings (D196);
                             # 12: the hedge fund notice confirmed (D198);
                             # 13: the notices raised and confirmed (D199);
-                            # 14: the portfolio's benchmark and its mnemonic (D211)
+                            # 14: the portfolio's benchmark and its mnemonic (D211);
+                            # 15: the construction conditions its products came under, and the answers (D264)
 LIST_LIMIT_MAX = 500
 
 _DEFAULT_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -111,6 +112,7 @@ CREATE TABLE IF NOT EXISTS proposals (
     notices           TEXT,
     benchmark         TEXT,
     benchmarkMnemonic TEXT,
+    constructionConditions TEXT,
     UNIQUE (scenarioId, sequence)
 );
 CREATE TABLE IF NOT EXISTS proposalSleeves (
@@ -142,7 +144,7 @@ _LIST_COLUMNS = ('proposalId, scenarioId, sequence, exportedAt, exportedBy, crea
                  'feeSchedule, feeLevel, customFees, workbookName, workbookBytes, workbookSha, '
                  'deckName, deckBytes, deckSha, fundingSplit, overlays, catalogueRevision, '
                  'feeCardRevision, departs, customPortfolio, entity, marketing, hedgeFundNotice, notices, '
-                 'benchmark, benchmarkMnemonic')
+                 'benchmark, benchmarkMnemonic, constructionConditions')
 
 #: what the implemented picture keeps of a product: identity and description,
 #: never a fee or a cost
@@ -249,6 +251,11 @@ def _connect() -> sqlite3.Connection:
         # (D199); NULL for none, and for anything delivered before
         if 'notices' not in held:
             conn.execute('ALTER TABLE proposals ADD COLUMN notices TEXT')
+        # the construction conditions the delivered proposal's products came under, each with
+        # its answer and who gave it (D264); NULL for none, and for anything
+        # delivered before
+        if 'constructionConditions' not in held:
+            conn.execute('ALTER TABLE proposals ADD COLUMN constructionConditions TEXT')
         # the portfolio's benchmark the files named (D211); NULL for none,
         # and for anything delivered before
         if 'benchmark' not in held:
@@ -455,8 +462,8 @@ def record(proposalId: str, scenarioId: str, user: str, createdBy: str, basis, m
                 'feeLevel, customFees, allocation, implemented, workbook, workbookName, '
                 'workbookSha, workbookBytes, deck, deckName, deckSha, deckBytes, fundingSplit, '
                 'overlays, catalogueRevision, feeCardRevision, departs, customPortfolio, '
-                'otherCharges, entity, notices, benchmark, benchmarkMnemonic) '
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                'otherCharges, entity, notices, benchmark, benchmarkMnemonic, constructionConditions) '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 (proposalId, scenarioId, sequence, stamp, user or '', createdBy or '',
                  mandate.primaryPwa, float(mandate.topAccountSize), float(mandate.mandateSize),
                  basis.currency, basis.hedging, implementation.get('variant') or '',
@@ -493,7 +500,10 @@ def record(proposalId: str, scenarioId: str, user: str, createdBy: str, basis, m
                  json.dumps(raised) if raised else None,
                  # the portfolio's benchmark the files named (D211)
                  implementation.get('benchmark') or None,
-                 implementation.get('benchmarkMnemonic') or None))
+                 implementation.get('benchmarkMnemonic') or None,
+                 # the construction conditions its products came under and the answers given (D264)
+                 (json.dumps(implementation.get('constructionConditions'))
+                  if implementation.get('constructionConditions') else None)))
             conn.executemany(
                 'INSERT INTO proposalSleeves (proposalId, category, sleeveId, revision, sleeveName, '
                 'custom) VALUES (?,?,?,?,?,?)',
@@ -530,6 +540,9 @@ def _rowToEntry(row) -> dict:
                                     if entry['hedgeFundNotice'] else None)
     if 'notices' in entry:
         entry['notices'] = json.loads(entry['notices']) if entry['notices'] else None
+    if 'constructionConditions' in entry:
+        entry['constructionConditions'] = (json.loads(entry['constructionConditions'])
+                                           if entry['constructionConditions'] else None)
     return entry
 
 
@@ -900,7 +913,7 @@ EXPORT_COLUMNS = ['ProposalId', 'ScenarioId', 'Sequence', 'ExportedAt', 'Exporte
                   'WorkbookBytes', 'WorkbookSha', 'FundingSplit', 'Overlays',
                   'CatalogueVersion', 'FeeCardVersion', 'CustomSleeves', 'StrategicAllocation',
                   'CustomPortfolio', 'Entity', 'MarketingWarnings', 'HedgeFundNotice', 'Notices',
-                  'Benchmark', 'BenchmarkMnemonic']
+                  'Benchmark', 'BenchmarkMnemonic', 'ConstructionConditions']
 
 
 def marketingText(warnings) -> str:
@@ -944,6 +957,15 @@ def noticesText(raised) -> str:
             if done.get('at') else 'not confirmed')
         out.append('{} - {} - raised by {}'.format(n.get('name'), said, ', '.join(n.get('holds') or [])))
     return '; '.join(out)
+
+
+def conditionsText(asked) -> str:
+    """The construction conditions a proposal's products came under in one line (D264):
+    ``Strategy X SMA - Who is this proposal for? A partner (jtaylor
+    2026-12-02 14:05)``. Blank for none."""
+    return '; '.join('{} - {} {} ({} {})'.format(
+        q.get('name'), q.get('words'), q.get('label') or 'not answered', q.get('by') or 'someone',
+        (q.get('at') or '').replace('T', ' ')[:16]) for q in asked or [])
 
 
 def customPortfolioText(custom) -> str:
@@ -998,7 +1020,9 @@ def exportRows(**filters) -> list:
                         hedgeFundNoticeText(e.get('hedgeFundNotice')),
                         noticesText(e.get('notices')),
                         # the portfolio's benchmark the files named (D211)
-                        e.get('benchmark') or '', e.get('benchmarkMnemonic') or ''))
+                        e.get('benchmark') or '', e.get('benchmarkMnemonic') or '',
+                        # the construction conditions its products came under, and the answers (D264)
+                        conditionsText(e.get('constructionConditions'))))
         if not page['next'] or not page['entries']:
             return out
         before = page['next']

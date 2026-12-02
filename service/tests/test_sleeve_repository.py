@@ -485,6 +485,11 @@ def test_every_repository_route_requires_the_admin_role():
         ('/scenario/repository/notices', ('PUT',)),
         ('/scenario/repository/notices/history', ('GET',)),
         ('/scenario/repository/notices/revert', ('POST',)),
+        # the construction conditions (D264)
+        ('/scenario/repository/construction-conditions', ('GET',)),
+        ('/scenario/repository/construction-conditions', ('PUT',)),
+        ('/scenario/repository/construction-conditions/history', ('GET',)),
+        ('/scenario/repository/construction-conditions/revert', ('POST',)),
         # the private markets minimums (D200)
         ('/scenario/repository/pm-minimums', ('GET',)),
         ('/scenario/repository/pm-minimums', ('PUT',)),

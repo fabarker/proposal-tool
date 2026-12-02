@@ -52,6 +52,7 @@ from openpyxl.formatting.rule import CellIsRule
 from . import assetClassOrder as _assetClassOrder
 from . import customSleeves as _custom
 from . import products as _products
+from . import constructionConditions as _conditions
 from . import fees, fundingSplit, overlayRules, rules
 from . import portfolio_weights as pw
 from .payloads import roundWeightsLargestRemainder
@@ -214,7 +215,8 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
                             overlayEntry: dict = None,
                             customSleeves: dict = None,
                             entity: str = None,
-                            hedging: str = None) -> dict:
+                            hedging: str = None,
+                            answers: dict = None) -> dict:
     """The implementation model's numbers, derived per spec 8.4.
 
     Returns {'groups': [...], 'total': {...}, 'complete': bool, 'priced': bool,
@@ -238,8 +240,14 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
     category's weight, and nothing else moves. ``balanced`` says whether the
     implemented portfolio still adds to 100%, and ``departs`` whether a custom
     sleeve has changed a category's weight from the strategic one.
+
+    *answers* is the proposal's answers under its products' construction
+    conditions (D264): a product that has one is held at the mandate its
+    answer stands for, and until it is answered as it always was.
     """
     autoCategories = set(autoCategories or [])
+    # what each answer stands for, read once for the whole model
+    targets = _conditions.targets(answers) if answers else None
     groups = []
     lineItems = []
     priced = feeSchedule is not None
@@ -319,7 +327,7 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
                 # the listing it holds, by the line's category, the base
                 # currency and the hedging policy (D239)
                 item = _products.asHeld(product, currency or (baseKey.currency if baseKey else None),
-                                        hedging, name)
+                                        hedging, name, targets)
                 item['exactPct'] = catWeight * float(product['weight'])
                 items.append(item)
             # by the category's asset class order, the sleeve's own order

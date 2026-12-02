@@ -18,6 +18,7 @@ from . import assetClassOrder as _assetClassOrder
 from . import implementationTypes as _implementationTypes
 from . import entities as _entities
 from . import notices as _notices
+from . import constructionConditions as _conditions
 from . import privateMarkets as _privateMarkets
 from . import fees
 from . import otherCharges as _otherCharges
@@ -1025,6 +1026,10 @@ def schemaPayload(basis: BasisInput, mandateSize, capabilities: dict,
             'custodyTypes': _entities.custodyTypes(),
             # the notices a sleeve or a product attached may raise (D199)
             'notices': _notices.served(),
+            # the construction conditions (D264): the question a product asks
+            # before a proposal holds it, and its answers - never what an
+            # answer stands for
+            'constructionConditions': _conditions.served(),
             # the types a PWA is offered (D241): one not offered yet, or removed, is not
             'implementationVariants': _implementationTypes.offered(),
             'variantAllocations': VARIANT_ALLOCATIONS,
