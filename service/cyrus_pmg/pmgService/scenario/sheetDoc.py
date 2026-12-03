@@ -1297,6 +1297,13 @@ def buildReturnRiskDoc(results) -> SheetDoc:
 # --------------------------------------------------------------------- #
 
 FEE_STRUCTURE_NOTE = '¹ Each weight times the product cost plus the management fee.'
+#: the fee structure's dress (D271): the brand's supporting warm grey behind a
+#: category, its supporting grey for the column names, a navy rule under each
+#: group's name and around the total, and a white gap parting the groups
+FEE_BAND = 'F0EBE6'
+FEE_COLUMN_INK = '727375'
+FEE_GROUP_RULE = ('names', DECK_NAMES)
+FEE_GAP = ('gap', 'FFFFFF')
 
 
 def _oneTo100(values):
@@ -1323,31 +1330,60 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
         if initial else [('Allocation', 'printedPct')]
     costs = ([('Initial Allocation', 'initialWtdFeeBp'), ('Target Allocation', 'wtdFeeBp')]
              if initial else [(None, 'wtdFeeBp')]) if priced else []
-    heads = ([''] * 2 + [w for w, _ in weights]
-             + (['Product Cost', 'Portfolio Management Fee'] if priced else [])
-             + ['Weighted Average Cost¹'] * len(costs))
+    # Three groups (D271): each pair of figures named above
+    # it - Allocation, Cost/Fees, Weighted Average Cost¹ (D268) - its columns
+    # named beneath, and a gap parting one group from the next; a column
+    # standing alone is named itself
+    groups = []                                   # (heading, [column names])
+    groups.append(('Allocation', ['Initial', 'Target']) if len(weights) > 1
+                  else (None, [weights[0][0]]))
+    if priced:
+        groups.append(('Cost/Fees', ['Product Cost', 'Mgmt Fee']))
+    if len(costs) > 1:
+        groups.append(('Weighted Average Cost¹', ['Initial', 'Target']))
+    elif costs:
+        groups.append((None, ['Weighted Average Cost¹']))
+    heads = [''] * 2 + [name for _, names in groups for name in names]
     columns = len(heads)
     plain = dict(DECK_FONT, color=DECK_TEXT)
     bold = dict(plain, bold=True)
+    named = dict(plain, bold=True, color=DECK_NAMES)
     head = dict(DECK_FONT, size=10, bold=True, color=DECK_NAMES)
+    under = dict(DECK_FONT, size=10, color=FEE_COLUMN_INK)
     firstCost = columns - len(costs) + 1
+    starts, at = [], 3
+    for _, names in groups:
+        starts.append(at)
+        at += len(names)
+    gaps = starts[1:]
 
-    def dress(row, font, border=None):
+    def dress(row, font, border=None, parted=False):
         for index in range(1, columns + 1):
             cell = doc.cell(row, index)
             cell.font = font
-            cell.border = dict(border) if border else None
+            edges = dict(border) if border else {}
+            if parted and index in gaps:
+                edges['left'] = FEE_GAP
+            if parted and index + 1 in gaps:
+                edges['right'] = FEE_GAP
+            cell.border = edges or None
             cell.align = {'horizontal': 'left' if index <= 2 else 'center',
                           'vertical': 'center', 'wrap': True}
 
     row = 0
-    if len(costs) > 1:
+    if any(heading for heading, _ in groups):
         row += 1
-        dress(row, head)
-        for offset, (label, _) in enumerate(costs):
-            doc.cell(row, firstCost + offset).value = label
+        dress(row, head, parted=True)
+        for start, (heading, names) in zip(starts, groups):
+            if not heading:
+                continue
+            doc.cell(row, start).value = heading
+            for index in range(start, start + len(names)):
+                doc.cell(row, index).border = dict(doc.cell(row, index).border or {},
+                                                   bottom=FEE_GROUP_RULE)
+            doc.merges.append((row, start, row, start + len(names) - 1))
     row += 1
-    dress(row, head, {'bottom': DECK_RULE})
+    dress(row, under, {'bottom': DECK_HAIR}, parted=True)
     for index, text in enumerate(heads, start=1):
         doc.cell(row, index).value = text or None
 
@@ -1359,7 +1395,9 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
             continue
         row += 1
         doc.sections.add(row)
-        dress(row, bold, {'bottom': DECK_HAIR})
+        dress(row, named, parted=True)
+        for index in range(1, columns + 1):
+            doc.cell(row, index).fill = FEE_BAND
         doc.cell(row, 1).value = group['category']
         doc.merges.append((row, 1, row, 2))
         for offset, (_, field) in enumerate(weights):
@@ -1388,7 +1426,7 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
                         cell = doc.cell(row, firstCost + offset)
                         cell.value, cell.fmt = item[field] / 100.0 / 100.0, '0.00%'
     row += 1
-    dress(row, bold, {'top': DECK_RULE, 'bottom': DECK_RULE})
+    dress(row, named, {'top': FEE_GROUP_RULE, 'bottom': FEE_GROUP_RULE})
     doc.cell(row, 1).value = 'Total Portfolio'
     doc.merges.append((row, 1, row, 2))
     for offset in range(len(weights)):

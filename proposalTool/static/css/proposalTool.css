@@ -528,11 +528,13 @@ dl.md-kv dd{margin:0;color:var(--rail-ink);font-weight:500;overflow-wrap:anywher
 .colcount{font-family:var(--f-num);font-size:12.5px;color:var(--ink-2)}
 
 /* ── charts ───────────────────────────────────────────────────────────────
-   Categorical slots are the validated default theme, assigned in fixed order.
-   The house green/amber/red are NOT used here: they are reserved as status
-   colours, and a status hue must never impersonate a series. */
-:root{--cat-1:#2a78d6;--cat-2:#eb6834;--cat-3:#1baf7a;--cat-4:#eda100;--cat-5:#e87ba4;
-  --cat-6:#4a3aa7;--cat-7:#e34948}
+   Categorical slots are the brand's Data Visualization and Sequencing
+   colours, its first seven in its order (D270), assigned in fixed order; the
+   workbook and the deck draw from the same seven (DONUT_PALETTE). The house
+   green/amber/red are NOT used here: they are reserved as status colours,
+   and a status hue must never impersonate a series. */
+:root{--cat-1:#092c61;--cat-2:#7297c5;--cat-3:#a6428c;--cat-4:#159788;--cat-5:#e0731a;
+  --cat-6:#7537ad;--cat-7:#b03030}
 .viz{--viz-grid:#E4EAF0;--viz-axis:#C3CDD8;--viz-ink:var(--ink);--viz-mut:var(--ink-2)}
 .viz-grid{display:grid;grid-template-columns:1fr;gap:18px}
 @media (min-width:1180px){.viz-grid{grid-template-columns:1fr 1fr}}
@@ -559,6 +561,8 @@ dl.md-kv dd{margin:0;color:var(--rail-ink);font-weight:500;overflow-wrap:anywher
 .viz .rr-lead{stroke:var(--viz-mut);stroke-width:1}
 .viz-legend .viz-note{color:var(--ink-3);margin-left:auto}
 .viz .lbl{font-size:12px;fill:#fff;font-weight:700}
+/* the one light slot (114:151:197) takes the brand navy, white on it reading too faintly (D270) */
+.viz .lbl.on-light{fill:#092c61}
 .viz .plbl{font-size:12.5px;fill:var(--ink);font-weight:600}
 .viz .tick{font-size:11.5px;fill:var(--ink-3)}
 .viz-tip{position:fixed;z-index:90;pointer-events:none;background:#16243A;color:#fff;

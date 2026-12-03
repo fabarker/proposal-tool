@@ -88,7 +88,8 @@ _ASSUMPTION_COLUMNS = sheetDoc.ASSUMPTION_COLUMNS
 # breakdown() does, so a chart in the workbook is the chart on the screen.
 DONUT_DIMENSIONS = [('style', 'Style'), ('vehicle', 'Vehicle'), ('source', 'Source'),
                     ('liquidity', 'Liquidity'), ('exposureCurrency', 'Exposure currency')]
-DONUT_PALETTE = ['2A78D6', 'EB6834', '1BAF7A', 'EDA100', 'E87BA4', '4A3AA7', 'E34948']
+# the brand's Data Visualization and Sequencing colours, its first seven (D270)
+DONUT_PALETTE = ['092C61', '7297C5', 'A6428C', '159788', 'E0731A', '7537AD', 'B03030']
 _CHART_SHEET = 'chartData'
 
 # The columns of spec 9.3, less the two that left the sheet on request while

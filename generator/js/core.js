@@ -3373,6 +3373,8 @@ function slotFor(name) {
   return PALETTE_SLOT[name];
 }
 function catColor(name) { return 'var(--cat-' + slotFor(name) + ')'; }
+/* the brand's light blue, the one slot dark words read on (D270) */
+var LIGHT_SLOT = 2;
 /* a category's colour when it has a slot of its own, else null - for the
    console, which draws overlay categories that have none and must not have
    the fallback warn about them (D155) */
@@ -3450,7 +3452,7 @@ function renderCharts() {
           + ' data-tip="' + esc(headerName(col.key) + ' \u00b7 ' + category.name) + '|'
           + v.toFixed(1) + '%"></rect>';
         if (h > 15) {
-          svg += '<text class="lbl" x="' + (x + colW / 2) + '" y="' + (y + h / 2 + 4)
+          svg += '<text class="lbl' + (slotFor(category.name) === LIGHT_SLOT ? ' on-light' : '') + '" x="' + (x + colW / 2) + '" y="' + (y + h / 2 + 4)
             + '" text-anchor="middle">' + v.toFixed(0) + '%</text>';
         }
       });

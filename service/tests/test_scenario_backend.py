@@ -3303,3 +3303,7 @@ def test_the_total_row_weights_product_cost_and_mgmt_fee_across_the_portfolio():
     assert b['mgmt'] is None and b['cost'] == pytest.approx(0.08)
     row = source[source.index("html += '<tr class=\"grand\">"):source.index("html += '</tbody></table></div>'")]
     assert "App.num(t.cost, 2, '%')" in row and 'feeText(t.mgmt)' in row and 'effectiveFee()' not in row
+    # (D267) the Wtd fee column reads as a percentage to two places too: row, band and total
+    assert "function wtdText(bp) { return bp === null ? '—' : App.num(bp / 100, 2, '%'); }" in source
+    table = source[source.index("  groups.forEach(function (group) {\n    var groupBp = 0"):source.index("html += '</tbody></table></div>'")]
+    assert 'bpText(' not in table and table.count('wtdText(') == 6

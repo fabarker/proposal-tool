@@ -618,28 +618,45 @@ def test_the_stress_rule_resolves_to_the_workbooks_inks():
 
 
 def test_the_implementation_slide_keeps_the_bands_and_the_rules():
-    """The category band's fill, the total's black rules, and no styling
-    invented: left and right edges are explicit no-lines."""
+    """(D269) Navy bands: the categories carry the solid navy in white, the
+    header is navy words over a rule, a hairline parts the products of a
+    category, and the total closes under a heavy rule with a double one
+    beneath. No styling invented: left and right edges are explicit no-lines.
+    The workbook's sheet keeps its own dress."""
     prs = Presentation(io.BytesIO(_deck()))
     table = _tables(prs.slides[2])[0]             # cover, combined, implementation
-    bandCell = totalCell = None
-    for row in table.rows:
-        cells = list(row.cells)
-        if cells[0].text == 'Public Equity':
-            bandCell = cells[0]
-        if cells[0].text == 'Total':
-            totalCell = cells[0]
-    assert bandCell is not None and totalCell is not None
-    assert str(bandCell.fill.fore_color.rgb) == 'D3DDEA'
-    tcPr = totalCell._tc.get_or_add_tcPr()
-    for edge, lit in (('a:lnT', True), ('a:lnB', True), ('a:lnL', False)):
-        lines = tcPr.findall(qn(edge))
-        assert len(lines) == 1, edge
-        fills = lines[0].findall(qn('a:solidFill'))
-        if lit:
-            assert fills and fills[0].find(qn('a:srgbClr')).get('val') == '000000'
-        else:
-            assert lines[0].find(qn('a:noFill')) is not None
+    rows = [list(row.cells) for row in table.rows]
+    head = rows[0][0]
+    band = next(c[0] for c in rows if c[0].text == 'Public Equity')
+    total = next(c[0] for c in rows if c[0].text == 'Total')
+    at = next(i for i, c in enumerate(rows) if c[0].text == 'Public Equity')
+    product, lastProduct = rows[at + 1][0], rows[-2][0]
+
+    def ink(cell):
+        return str(cell.text_frame.paragraphs[0].runs[0].font.color.rgb)
+
+    def edge(cell, tag):
+        line, = cell._tc.get_or_add_tcPr().findall(qn(tag))
+        fill = line.find(qn('a:solidFill'))
+        return None if fill is None else (fill.find(qn('a:srgbClr')).get('val'), int(line.get('w')), line.get('cmpd'))
+
+    navy = sheetDoc.HEADER_NAVY
+    assert str(band.fill.fore_color.rgb) == navy and ink(band) == 'FFFFFF'
+    assert head.fill.type is None or head.fill.type != 1, 'the header carries no fill'
+    assert ink(head) == navy and edge(head, 'a:lnB')[0] == navy
+    assert edge(product, 'a:lnB')[0] == 'DDE3EA', 'a hairline under a product with another beneath it'
+    assert edge(band, 'a:lnB') is None and edge(band, 'a:lnL')[0] == navy, 'no seam between a band\'s cells'
+    top, bottom = edge(total, 'a:lnT'), edge(total, 'a:lnB')
+    assert top[0] == bottom[0] == navy and top[2] is None
+    assert bottom[2] == 'dbl' and bottom[1] >= int(2.25 * 12700), 'two lines that still read as two'
+    assert edge(lastProduct, 'a:lnB') == top, 'the edge the last product shares with the total is stated once'
+    assert edge(total, 'a:lnL') is None
+    # the workbook's Implementation sheet is not restyled
+    doc, headerRow, totalRow = sheetDoc.buildImplementationDoc(
+        _model(*_goldenCase()), implColumns(True), _WIDTHS)
+    assert doc.rows[headerRow].cells[1].fill == navy
+    assert doc.rows[min(doc.sections)].cells[1].fill == sheetDoc.BAND
+    assert doc.rows[totalRow].cells[1].border == {'top': sheetDoc.BLACK_THIN, 'bottom': sheetDoc.BLACK_THIN}
 
 
 def _chartSlide(prs):
@@ -1034,3 +1051,19 @@ def test_the_page_offers_one_download_and_awaits_its_writes():
     for gone in ('implexportppt', 'Download PowerPoint', "'.pptx'", 'exportFile('):
         assert gone not in impl, gone
     assert 'Assumptions and ' in impl, 'the card names all four sheets (A7)'
+
+
+def test_the_charts_draw_in_the_brands_colours_on_the_page_the_workbook_and_the_deck():
+    """(D270) The brand's Data Visualization and Sequencing colours, its first
+    seven in its order: the page's seven slots, and the palette the workbook's
+    and the deck's doughnuts draw from, are the same seven."""
+    import re
+    brand = [(9, 44, 97), (114, 151, 197), (166, 66, 140), (21, 151, 136),
+             (224, 115, 26), (117, 55, 173), (176, 48, 48)]
+    hexes = ['{:02X}{:02X}{:02X}'.format(*rgb) for rgb in brand]
+    assert DONUT_PALETTE == hexes
+    with open(os.path.join(HERE, '..', '..', 'generator', 'pickers.py'), encoding='utf-8') as fh:
+        css = fh.read()
+    slots = dict(re.findall(r'--cat-(\d):#([0-9a-fA-F]{6})', css))
+    assert [slots[str(n)].upper() for n in range(1, 8)] == hexes
+    assert '.viz .lbl.on-light{fill:#092c61}' in css, 'navy words on the light slot'

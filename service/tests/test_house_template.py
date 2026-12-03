@@ -717,7 +717,7 @@ def test_unpriced_the_house_fee_slide_shows_the_weights_or_its_condition_takes_i
     page, = _pages(prs, 'fee-structure (house)')
     table, = [shape for shape in page.shapes if shape.has_table]
     heads = [cell.text_frame.text for row in list(table.table.rows)[:2] for cell in row.cells]
-    assert 'Target Allocation' in heads and 'Product Cost' not in heads
+    assert 'Allocation' in heads and 'Target' in heads and 'Product Cost' not in heads
 
     def fees(prs):
         _houseFees(4.9)(prs)
@@ -1006,8 +1006,24 @@ def test_portfolio_fee_structure_closes_on_100_and_carries_the_fees(placeholder)
     model = _model()
     doc = sheetDoc.buildFeeStructureDoc(model)
     heads = [doc.rows[2].cells[c].value for c in sorted(doc.rows[2].cells)]
-    assert heads == [None, None, 'Initial Allocation', 'Target Allocation', 'Product Cost',
-                     'Portfolio Management Fee', 'Weighted Average Cost¹', 'Weighted Average Cost¹']
+    assert heads == [None, None, 'Initial', 'Target', 'Product Cost', 'Mgmt Fee', 'Initial', 'Target']
+    # (D268, D271) three groups, each named above its pair: Allocation,
+    # Cost/Fees, Weighted Average Cost¹, a white gap before the second and third
+    groups = [(doc.rows[1].cells[c].value, c) for c in (3, 5, 7)]
+    assert groups == [('Allocation', 3), ('Cost/Fees', 5), ('Weighted Average Cost¹', 7)]
+    assert {(1, 3, 1, 4), (1, 5, 1, 6), (1, 7, 1, 8)} <= set(doc.merges)
+    for row in (1, 2):
+        assert doc.rows[row].cells[5].border['left'] == doc.rows[row].cells[4].border['right'] \
+            == sheetDoc.FEE_GAP
+        assert doc.rows[row].cells[7].border['left'] == sheetDoc.FEE_GAP
+        assert 'left' not in (doc.rows[row].cells[3].border or {}), 'no gap before the first group'
+    assert all(doc.rows[1].cells[c].border['bottom'] == sheetDoc.FEE_GROUP_RULE for c in range(3, 9))
+    band = min(doc.sections)
+    assert doc.rows[band].cells[1].fill == sheetDoc.FEE_BAND == 'F0EBE6'
+    assert doc.rows[band].cells[5].border['left'] == sheetDoc.FEE_GAP
+    total = doc.rows[max(doc.rows)].cells
+    assert total[5].border == {'top': sheetDoc.FEE_GROUP_RULE, 'bottom': sheetDoc.FEE_GROUP_RULE}, \
+        'the total\'s rules run unbroken'
     lines = [r for r in sorted(doc.rows) if r > 2 and 1 in doc.rows[r].cells
              and str(doc.rows[r].cells[1].value or '').startswith('  ')]
     for column in (3, 4):
@@ -1025,23 +1041,37 @@ def test_portfolio_fee_structure_closes_on_100_and_carries_the_fees(placeholder)
     # at its marker, after Fees Summary (D247), before the template's own CASP slides (D244)
     assert titles.index('Portfolio Fee Structure') == titles.index('Fees Summary') + 1
     assert titles.index('Fee Summary') == titles.index('Portfolio Fee Structure') + 1
+    # on the slide, each group's name one cell across its pair, its columns under it,
+    # and the gap drawn in white (D268, D271)
+    fee = prs.slides[titles.index('Portfolio Fee Structure')]
+    grid = next(shape for shape in fee.shapes if shape.has_table).table
+    top, under = list(grid.rows)[:2]
+    spanned = [c for c in top.cells if c.is_merge_origin]
+    assert [(c.text_frame.text, c.span_width) for c in spanned] == [
+        ('Allocation', 2), ('Cost/Fees', 2), ('Weighted Average Cost¹', 2)]
+    assert [c.text_frame.text for c in under.cells][2:] == [
+        'Initial', 'Target', 'Product Cost', 'Mgmt Fee', 'Initial', 'Target']
+    gap, = list(under.cells)[4]._tc.get_or_add_tcPr().findall(qn('a:lnL'))
+    assert gap.find(qn('a:solidFill')).find(qn('a:srgbClr')).get('val') == 'FFFFFF'
 
 
 def test_without_fees_it_is_the_weights_alone_or_not_there():
     from cyrus_pmg.pmgService.scenario import sheetDoc
     unpriced = _model(includeFees=False)
     doc = sheetDoc.buildFeeStructureDoc(unpriced, includeFees=False)
-    heads = [doc.rows[1].cells[c].value for c in sorted(doc.rows[1].cells)]
-    assert heads == [None, None, 'Initial Allocation', 'Target Allocation']
+    assert doc.rows[1].cells[3].value == 'Allocation'
+    heads = [doc.rows[2].cells[c].value for c in sorted(doc.rows[2].cells)]
+    assert heads == [None, None, 'Initial', 'Target']
     long = dict(unpriced)
     long.pop('initial')
     assert sheetDoc.buildFeeStructureDoc(long, includeFees=False) is None
     priced = dict(_model())
     priced.pop('initial')
     single = sheetDoc.buildFeeStructureDoc(priced)
-    assert [single.rows[1].cells[c].value for c in sorted(single.rows[1].cells)] == [
-        None, None, 'Allocation', 'Product Cost', 'Portfolio Management Fee',
-        'Weighted Average Cost¹']
+    # one allocation and one cost name themselves; Cost/Fees still heads its pair
+    assert single.rows[1].cells[4].value == 'Cost/Fees' and single.rows[1].cells[3].value is None
+    assert [single.rows[2].cells[c].value for c in sorted(single.rows[2].cells)] == [
+        None, None, 'Allocation', 'Product Cost', 'Mgmt Fee', 'Weighted Average Cost¹']
 
 
 def test_the_fee_ladder_is_the_cards_tiers_at_the_proposals_level():

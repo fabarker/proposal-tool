@@ -463,6 +463,9 @@ var LOCK_SVG = '<svg class="pill-lock" viewBox="0 0 12 12" role="img"'
 
 function feeText(pct) { return pct === null ? '—' : App.num(pct, 2, '%'); }
 function bpText(bp) { return bp === null ? '—' : App.num(bp, 1, 'bp'); }
+/* the Wtd fee column states its bp as a percentage to two places, as Prod
+   cost and Mgmt fee do beside it (D267) */
+function wtdText(bp) { return bp === null ? '—' : App.num(bp / 100, 2, '%'); }
 
 /* ---- the overlays (D50, D53, D155) --------------------------------------
    Tactical allocation and the volatility premium are implementation
@@ -3800,8 +3803,8 @@ function renderView() {
       + '<td colspan="' + implBandSpan() + '"></td>'
       + '<td class="num">' + (bandCost === null ? '' : App.num(bandCost, 2, '%')) + '</td>'
       + feeCell('num', bandMgmt === null ? '' : App.num(bandMgmt, 2, '%'))
-      + feeCell('num', held ? bpText(groupBp) : '')
-      + (ini ? iniFeeCell('num', held ? bpText(bandIni.bp) : '') : '')
+      + feeCell('num', held ? wtdText(groupBp) : '')
+      + (ini ? iniFeeCell('num', held ? wtdText(bandIni.bp) : '') : '')
       + '<td class="num"></td></tr>';
     group.items.forEach(function (item, ix) {
       html += '<tr class="asset' + (ix % 2 ? ' alt' : '')
@@ -3858,9 +3861,9 @@ function renderView() {
         + '<td class="txt tick">' + App.esc(item.exposureCurrency) + '</td>'
         + '<td class="num">' + App.num(item.cost, 2, '%') + '</td>'
         + (fees
-            ? feeCell('num', feeText(item.mgmt)) + feeCell('num', bpText(item.wtdBp))
+            ? feeCell('num', feeText(item.mgmt)) + feeCell('num', wtdText(item.wtdBp))
             : '')
-        + (ini ? iniFeeCell('num', bpText(item.initialWtdBp)) : '')
+        + (ini ? iniFeeCell('num', wtdText(item.initialWtdBp)) : '')
         /* a minimum of 0 is one too small to be worth showing: a dash, as
            for none */
         + '<td class="num">' + (typeof item.minimumInvestment === 'number' && item.minimumInvestment > 0
@@ -3890,8 +3893,8 @@ function renderView() {
     + '<td colspan="' + implTotalSpan() + '"></td>'
     + '<td class="num">' + App.num(t.cost, 2, '%') + '</td>'
     + feeCell('num', feeText(t.mgmt))
-    + feeCell('num', bpText(t.bp))
-    + (ini ? iniFeeCell('num', bpText(ini.total.bp)) : '')
+    + feeCell('num', wtdText(t.bp))
+    + (ini ? iniFeeCell('num', wtdText(ini.total.bp)) : '')
     + '<td class="num"></td></tr>';
   html += '</tbody></table></div>'
     /* the shadow that says the table carries on to the right (A3, H3) */

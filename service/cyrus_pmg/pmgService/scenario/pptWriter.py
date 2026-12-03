@@ -89,7 +89,13 @@ _DEFAULT_FONT = {'name': sheetDoc.SANS, 'size': 11}
 #: two lighter weights only the deck draws (D137, ``_deckRules``)
 _EDGE_PT = {'hair': (0.25, None), 'dotted': (0.75, 'sysDot'),
             'thin': (1.0, None), 'thick': (2.25, None),
-            'names': (1.25, None), 'class': (0.5, None)}
+            'names': (1.25, None), 'class': (0.5, None),
+            # two fine lines, as accounts close a total (D269)
+            'double': (3.0, None),
+            # white, parting one group of columns from the next (D271)
+            'gap': (6.0, None)}
+#: a double rule is not shrunk below what still reads as two lines
+_DOUBLE_MIN_PT = 2.25
 #: the allocation's rule under the portfolio names and its rule over each
 #: asset class, lighter on a slide than the sheet's thick and thin (D137)
 _NAMES_RULE = ('names', '000000')
@@ -161,9 +167,12 @@ def _edgeXml(tag: str, edge, scale: float) -> str:
         return '<a:{tag} {ns}><a:noFill/></a:{tag}>'.format(tag=tag, ns=_A_NS)
     style, colour = edge
     widthPt, dash = _EDGE_PT[style]
-    return ('<a:{tag} {ns} w="{w}" cap="flat"><a:solidFill>'
+    double = style == 'double'
+    drawn = max(widthPt * scale, _DOUBLE_MIN_PT) if double else widthPt * scale
+    return ('<a:{tag} {ns} w="{w}" cap="flat"{cmpd}><a:solidFill>'
             '{c}</a:solidFill>{dash}</a:{tag}>').format(
-                tag=tag, ns=_A_NS, w=int(round(widthPt * scale * 12700)),
+                tag=tag, ns=_A_NS, w=int(round(drawn * 12700)),
+                cmpd=' cmpd="dbl"' if double else '',
                 c=_colourXml(colour),
                 dash='<a:prstDash val="{}"/>'.format(dash) if dash else '')
 
@@ -1358,6 +1367,48 @@ def _markFinal(part) -> None:
 
 # ---- the deck ------------------------------------------------------------
 
+#: the hairline between one product and the next on the implementation slide (D269)
+_PRODUCT_RULE = ('class', 'DDE3EA')
+
+
+def _navyBands(doc: SheetDoc, headerRow: int, totalRow: int) -> None:
+    """The implementation table as the slide wears it (D269), the workbook's
+    sheet left as it was: the categories carry the solid navy, in white; the
+    header goes quiet, navy words over a rule; a hairline parts one product
+    from the next within a category; and the total closes under a heavy rule
+    with a double one beneath it."""
+    navy = sheetDoc.HEADER_NAVY
+
+    def inked(cell, colour):
+        cell.font = dict(cell.font or _DEFAULT_FONT, color=colour)
+
+    for cell in doc.rows[headerRow].cells.values():
+        cell.fill = None
+        inked(cell, navy)
+        cell.border = {'bottom': ('names', navy)}
+    over = ('thick', navy)
+    for index in range(headerRow + 1, totalRow):
+        cells = doc.rows[index].cells.values()
+        if index in doc.sections:
+            # the band's own colour on the edges its cells share, so no seam
+            # of the slide shows through between them when it is printed
+            seam = ('hair', navy)
+            for cell in cells:
+                cell.fill = navy
+                inked(cell, sheetDoc.WHITE)
+                cell.border = {'left': seam, 'right': seam}
+            continue
+        # the last product of a category meets its neighbour's own edge: the
+        # next band, or the total's rule, which it states too so PowerPoint
+        # has one answer for the edge the two rows share
+        closes = index + 1 == totalRow
+        if closes or index + 1 not in doc.sections:
+            for cell in cells:
+                cell.border = {'bottom': over if closes else _PRODUCT_RULE}
+    for cell in doc.rows[totalRow].cells.values():
+        cell.border = {'top': over, 'bottom': ('double', navy)}
+
+
 def _tableSlice(doc: SheetDoc, fromRow: int) -> SheetDoc:
     """The Doc from *fromRow* on, sharing its cells - the implementation
     sheet's preamble becomes the slide's subheading, not table rows."""
@@ -1511,11 +1562,12 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
     # in a template the fees are on Portfolio Fee Structure (D176)
     implFees = includeFees and not restyle
     columns = implColumns(implFees, deck=True)
-    implDoc, headerRow, _ = sheetDoc.buildImplementationDoc(
+    implDoc, headerRow, implTotal = sheetDoc.buildImplementationDoc(
         model, columns, _WIDTHS,
         variant=variant, feeSchedule=feeSchedule, feeLevel=feeLevel,
         includeFees=implFees, proposalId=None if restyle else proposalId,   # no UID on a template deck
         customFeesBy=customFeesBy, customFeesAt=customFeesAt)
+    _navyBands(implDoc, headerRow, implTotal)
     areas = areas or {}
 
     basisLine = '{} · {}'.format(basis.currency, basis.hedging)
