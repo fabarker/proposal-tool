@@ -1,15 +1,11 @@
 {
-  "from": "0016417",
-  "to": "bd1dde4",
+  "from": "bd1dde4",
+  "to": "8c0b664",
   "write": [
-    "package/exportLock.py",
     "package/pptWriter.py",
-    "package/repositoryFeed.py",
-    "package/workbook.py",
-    "page/static/css/proposalTool.css",
-    "page/static/js/proposalTool.js"
+    "package/sheetDoc.py"
   ],
   "delete": [],
-  "routerBlock": true,
-  "bytes": 89091
+  "routerBlock": false,
+  "bytes": 49049
 }
