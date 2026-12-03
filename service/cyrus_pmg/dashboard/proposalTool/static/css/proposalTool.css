@@ -605,12 +605,17 @@ body.phase-landing #alertArea{padding:0 clamp(20px,6vw,80px)}
 /* The platform gets its name in the accent rather than the eyebrow's grey. It is
    a credit, and a credit nobody reads is not one - this is the only word on
    the line that has to carry. */
-.lp-eyebrow b{color:var(--accent);font-weight:700}
+.lp-eyebrow b{color:var(--lp-navy);font-weight:700}
 .lp-title{font-family:'Goldman Sans','GS Sans','Roboto',system-ui,sans-serif;font-weight:400;
   font-size:clamp(53px,6vw,99px);line-height:.96;letter-spacing:-.045em;color:#152135;
   max-width:15ch;margin:0}
 .lp-title span{display:block}
-.lp-title .lp-accent{color:#446cce}
+/* The landing page in the brand's colours (D282): its signature blue
+   (114:151:197) on the title's second line and the bullets, its navy
+   (9:44:97) on Start Here and the platform's name. The rest of the tool keeps
+   its own blue. */
+#view-landing{--lp-blue:#7297C5;--lp-navy:#092C61}
+.lp-title .lp-accent{color:var(--lp-blue)}
 
 .lp-spec{display:flex;gap:2px;height:16px;border-radius:2px;overflow:hidden;
   position:relative;margin:26px 0 0}
@@ -635,7 +640,7 @@ body.phase-landing #alertArea{padding:0 clamp(20px,6vw,80px)}
 .lp-points li{position:relative;padding-left:24px;font-size:16.5px;line-height:1.5;
   color:var(--ink-2)}
 .lp-points li::before{content:"";position:absolute;left:0;top:.55em;width:9px;height:9px;
-  background:var(--accent)}
+  background:var(--lp-blue)}
 
 /* No arrow. With Open an Account at the far end of the same row (D109), a
    right-pointing arrow read as "go to the button over there" rather than
@@ -644,10 +649,12 @@ body.phase-landing #alertArea{padding:0 clamp(20px,6vw,80px)}
 .lp-cta{font-size:16px;padding:12px 34px;border-radius:0;letter-spacing:.02em;
   position:relative;display:inline-flex;align-items:center;justify-content:center;
   --btn-case:none;                       /* the landing CTA is sentence case, unlike app buttons */
+  background:var(--lp-navy);border-color:var(--lp-navy);color:#FFFFFF;
   animation:lp-pulse 2.8s .9s ease-in-out infinite}
+.lp-cta:hover{background:#0F3A7A;border-color:#0F3A7A}
 .lp-cta::before{content:"";position:absolute;inset:-1px;border:2px solid currentColor;
   pointer-events:none;opacity:0;animation:lp-halo 2.8s .9s ease-out infinite}
-.lp-cta:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.lp-cta:focus-visible{outline:2px solid var(--lp-navy);outline-offset:3px}
 
 /* The second door. Quieter than the CTA - it is the rarer job, and the pulse
    belongs to one button only - but a real button rather than a link, because
@@ -696,8 +703,8 @@ body.phase-landing #alertArea{padding:0 clamp(20px,6vw,80px)}
    wider and twice as strong, and the halo starts more opaque and travels
    further - same rhythm, easier to see. */
 @keyframes lp-pulse{
-  0%,100%{box-shadow:0 12px 30px -10px rgba(31,95,191,.6),0 0 0 0 rgba(31,95,191,0)}
-  50%{box-shadow:0 20px 44px -8px rgba(31,95,191,.85),0 0 0 13px rgba(31,95,191,.2)}}
+  0%,100%{box-shadow:0 12px 30px -10px rgba(9,44,97,.55),0 0 0 0 rgba(114,151,197,0)}
+  50%{box-shadow:0 20px 44px -8px rgba(9,44,97,.75),0 0 0 13px rgba(114,151,197,.28)}}
 @keyframes lp-halo{0%{transform:scale(1);opacity:.5}72%,100%{transform:scale(1.17,1.42);opacity:0}}
 .landing{max-width:660px;margin:0 auto;padding:clamp(48px,11vh,120px) 0 80px}
 .landing .eyebrow{font-family:var(--f-num);font-size:12px;letter-spacing:.18em;

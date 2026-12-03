@@ -885,3 +885,16 @@ def test_a_missing_code_or_benchmark_stops_the_request_and_says_who_gives_it():
             'profile': 'Moderate', 'benchmark': 'Test benchmark GBP Agg'})) == ('Test benchmark GBP Agg', 'TB-GBP', 'proposal')
     finally:
         portfolioBenchmarks.save({'rows': before['rows']}, user='alice', base=before['revision'] + 1)
+
+
+def test_the_landing_page_wears_the_brand_blue_and_navy():
+    """(D282) Set 4: Proposal Tool and the bullets in the brand blue, Start
+    Here and the platform's name in the brand navy - the landing page only."""
+    import os
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'generator', 'pickers.py'),
+              encoding='utf-8') as fh:
+        css = fh.read()
+    assert '#view-landing{--lp-blue:#7297C5;--lp-navy:#092C61}' in css
+    assert '.lp-title .lp-accent{color:var(--lp-blue)}' in css and 'background:var(--lp-blue)}' in css
+    assert 'background:var(--lp-navy);border-color:var(--lp-navy);color:#FFFFFF;' in css
+    assert '.lp-eyebrow b{color:var(--lp-navy)' in css and '#446cce' not in css
