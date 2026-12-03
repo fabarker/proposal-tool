@@ -1,14 +1,10 @@
 {
-  "from": "de53955",
-  "to": "a5e451d",
+  "from": "a5e451d",
+  "to": "69be0e2",
   "write": [
-    "package/houseTemplate.py",
-    "package/portfolioBenchmarks.py",
-    "package/pptWriter.py",
-    "page/static/css/proposalTool.css",
-    "page/static/js/proposalTool.js"
+    "package/houseTemplate.py"
   ],
   "delete": [],
   "routerBlock": false,
-  "bytes": 55175
+  "bytes": 50094
 }
