@@ -21,7 +21,7 @@ from pptx.opc.package import Part
 from pptx.opc.packuri import PackURI
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import qn
-from pptx.util import Inches, Pt
+from pptx.util import Cm, Inches, Pt
 
 from cyrus_pmg.pmgService.scenario import assetEstimates, houseTemplate, pptWriter, rules
 from cyrus_pmg.pmgService.scenario.houseTemplate import TemplateError
@@ -1019,7 +1019,8 @@ def test_portfolio_fee_structure_closes_on_100_and_carries_the_fees(placeholder)
         assert 'left' not in (doc.rows[row].cells[3].border or {}), 'no gap before the first group'
     assert all(doc.rows[1].cells[c].border['bottom'] == sheetDoc.FEE_GROUP_RULE for c in range(3, 9))
     band = min(doc.sections)
-    assert doc.rows[band].cells[1].fill == sheetDoc.FEE_BAND == 'F0EBE6'
+    assert doc.rows[band].cells[1].fill == sheetDoc.FEE_BAND == 'D6DFEB', 'Steel (D273)'
+    assert doc.rows[band].cells[1].font['bold'] and doc.rows[band].cells[3].font['color'] == '0C2C5D'
     assert doc.rows[band].cells[5].border['left'] == sheetDoc.FEE_GAP
     total = doc.rows[max(doc.rows)].cells
     assert total[5].border == {'top': sheetDoc.FEE_GROUP_RULE, 'bottom': sheetDoc.FEE_GROUP_RULE}, \
@@ -1383,3 +1384,24 @@ def test_the_fx_hedging_page_and_routes(store, monkeypatch):
     # a card a policy, its figures as text: no box, no note, no Save
     for words in ('data-fxhsave', 'data-fxh=', 'fxhNote', "api('PUT', '/scenario/repository/fx-hedging'"):
         assert words not in page
+
+
+def test_the_strategic_tables_rows_are_half_a_centimetre_or_as_tall_as_one_slide_allows(placeholder):
+    """(D274) Comparing Allocations and Risk and Return Analysis: every row one
+    height, 0.5 cm, or just short enough to keep the table on one slide."""
+    from cyrus_pmg.pmgService.scenario import pptWriter, sheetDoc
+    results = _golden()[0]
+    doc = sheetDoc.buildComparingDoc(results)
+    roomy = pptWriter.halfCmRows(doc, (0, 0, 700, 2000))
+    assert all(v == pytest.approx(0.5 / 2.54 * 72) for v in roomy.values())
+    assert not any(pptWriter._isSpacer(doc, r) for r in roomy)
+    tight = pptWriter.halfCmRows(doc, (0, 0, 700, 300))
+    spacers = sum(doc.rows[r].height for r in doc.rows if pptWriter._isSpacer(doc, r))
+    assert len(set(tight.values())) == 1 and sum(tight.values()) + spacers == pytest.approx(300)
+    prs = Presentation(io.BytesIO(_deck()))
+    titles = _titles(prs)
+    assert titles.count('Strategic Asset Allocation') == 2, 'each table on one slide'
+    for slide in [s for s, t in zip(prs.slides, titles) if t == 'Strategic Asset Allocation']:
+        table, = [shape.table for shape in slide.shapes if shape.has_table]
+        heights = {row.height for row in table.rows if row.height > Pt(3.5)}
+        assert len(heights) == 1 and max(heights) <= Cm(0.5) + 1

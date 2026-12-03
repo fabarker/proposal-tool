@@ -90,12 +90,8 @@ _DEFAULT_FONT = {'name': sheetDoc.SANS, 'size': 11}
 _EDGE_PT = {'hair': (0.25, None), 'dotted': (0.75, 'sysDot'),
             'thin': (1.0, None), 'thick': (2.25, None),
             'names': (1.25, None), 'class': (0.5, None),
-            # two fine lines, as accounts close a total (D269)
-            'double': (3.0, None),
             # white, parting one group of columns from the next (D271)
             'gap': (6.0, None)}
-#: a double rule is not shrunk below what still reads as two lines
-_DOUBLE_MIN_PT = 2.25
 #: the allocation's rule under the portfolio names and its rule over each
 #: asset class, lighter on a slide than the sheet's thick and thin (D137)
 _NAMES_RULE = ('names', '000000')
@@ -167,12 +163,9 @@ def _edgeXml(tag: str, edge, scale: float) -> str:
         return '<a:{tag} {ns}><a:noFill/></a:{tag}>'.format(tag=tag, ns=_A_NS)
     style, colour = edge
     widthPt, dash = _EDGE_PT[style]
-    double = style == 'double'
-    drawn = max(widthPt * scale, _DOUBLE_MIN_PT) if double else widthPt * scale
-    return ('<a:{tag} {ns} w="{w}" cap="flat"{cmpd}><a:solidFill>'
+    return ('<a:{tag} {ns} w="{w}" cap="flat"><a:solidFill>'
             '{c}</a:solidFill>{dash}</a:{tag}>').format(
-                tag=tag, ns=_A_NS, w=int(round(drawn * 12700)),
-                cmpd=' cmpd="dbl"' if double else '',
+                tag=tag, ns=_A_NS, w=int(round(widthPt * scale * 12700)),
                 c=_colourXml(colour),
                 dash='<a:prstDash val="{}"/>'.format(dash) if dash else '')
 
@@ -464,6 +457,21 @@ def _shares(label: float, count: int):
 
 def _base(doc: SheetDoc) -> float:
     return _DOC_BASE.get(doc.name, 11.0)
+
+
+#: a row of the Comparing Allocations and the Risk and Return Analysis tables (D274)
+_ROW_HALF_CM_PT = 0.5 / 2.54 * 72
+
+
+def halfCmRows(doc: SheetDoc, box) -> dict:
+    """Every row of *doc* at one height, its spacers as they are (D274):
+    0.5 cm, or - when the table would not fit its box at that - as tall as
+    keeps it on one slide. The planner then sets the size its text fits
+    that height at."""
+    rows = [r for r in sorted(doc.rows) if not _isSpacer(doc, r)]
+    spacers = sum(doc.rows[r].height for r in doc.rows if _isSpacer(doc, r))
+    room = (box[3] - spacers) / max(len(rows), 1)
+    return {r: min(_ROW_HALF_CM_PT, room) for r in rows}
 
 
 def _isSpacer(doc: SheetDoc, r: int) -> bool:
@@ -1367,35 +1375,38 @@ def _markFinal(part) -> None:
 
 # ---- the deck ------------------------------------------------------------
 
-#: the hairline between one product and the next on the implementation slide (D269)
-_PRODUCT_RULE = ('class', 'DDE3EA')
+#: the implementation slide's dress (D275), the fee structure's Steel (D273):
+#: its category rows shaded 214:223:235, every heading word bold 12:44:93
+_STEEL = sheetDoc.FEE_BAND
+_STEEL_INK = sheetDoc.FEE_BAND_INK
+#: the hairline between one product and the next
+_PRODUCT_RULE = ('class', 'E3E6EA')
 
 
-def _navyBands(doc: SheetDoc, headerRow: int, totalRow: int) -> None:
-    """The implementation table as the slide wears it (D269), the workbook's
-    sheet left as it was: the categories carry the solid navy, in white; the
-    header goes quiet, navy words over a rule; a hairline parts one product
-    from the next within a category; and the total closes under a heavy rule
-    with a double one beneath it."""
-    navy = sheetDoc.HEADER_NAVY
+def _steelBands(doc: SheetDoc, headerRow: int, totalRow: int) -> None:
+    """The implementation table as the slide wears it (D275), the workbook's
+    sheet left as it was: the header's names bold in 12:44:93 over a rule;
+    each category row shaded Steel, its words bold in 12:44:93; a hairline
+    parts one product from the next within a category; and the total, bold
+    in 12:44:93, between one rule above and one below."""
+    rule = ('names', _STEEL_INK)
 
-    def inked(cell, colour):
-        cell.font = dict(cell.font or _DEFAULT_FONT, color=colour)
+    def inked(cell, bold=True):
+        cell.font = dict(cell.font or _DEFAULT_FONT, color=_STEEL_INK, bold=bold)
 
     for cell in doc.rows[headerRow].cells.values():
         cell.fill = None
-        inked(cell, navy)
-        cell.border = {'bottom': ('names', navy)}
-    over = ('thick', navy)
+        inked(cell)
+        cell.border = {'bottom': rule}
     for index in range(headerRow + 1, totalRow):
         cells = doc.rows[index].cells.values()
         if index in doc.sections:
             # the band's own colour on the edges its cells share, so no seam
             # of the slide shows through between them when it is printed
-            seam = ('hair', navy)
+            seam = ('hair', _STEEL)
             for cell in cells:
-                cell.fill = navy
-                inked(cell, sheetDoc.WHITE)
+                cell.fill = _STEEL
+                inked(cell)
                 cell.border = {'left': seam, 'right': seam}
             continue
         # the last product of a category meets its neighbour's own edge: the
@@ -1404,9 +1415,10 @@ def _navyBands(doc: SheetDoc, headerRow: int, totalRow: int) -> None:
         closes = index + 1 == totalRow
         if closes or index + 1 not in doc.sections:
             for cell in cells:
-                cell.border = {'bottom': over if closes else _PRODUCT_RULE}
+                cell.border = {'bottom': rule if closes else _PRODUCT_RULE}
     for cell in doc.rows[totalRow].cells.values():
-        cell.border = {'top': over, 'bottom': ('double', navy)}
+        inked(cell)
+        cell.border = {'top': rule, 'bottom': rule}
 
 
 def _tableSlice(doc: SheetDoc, fromRow: int) -> SheetDoc:
@@ -1567,7 +1579,7 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
         variant=variant, feeSchedule=feeSchedule, feeLevel=feeLevel,
         includeFees=implFees, proposalId=None if restyle else proposalId,   # no UID on a template deck
         customFeesBy=customFeesBy, customFeesAt=customFeesAt)
-    _navyBands(implDoc, headerRow, implTotal)
+    _steelBands(implDoc, headerRow, implTotal)
     areas = areas or {}
 
     basisLine = '{} · {}'.format(basis.currency, basis.hedging)
@@ -1590,10 +1602,10 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
                                                              else 'Continued'),
                            'notes': notes, 'tables': [plan], 'mark': mark})
 
-    def area(name, doc, shares, header=(1,)):
+    def area(name, doc, shares, header=(1,), fixed=None):
         """A table for an area on the template's own slide, planned in it."""
         plans = planTable(doc, areas[name], shares, header=header, fitLabel=True,
-                          pad=_PAD_REFERENCE_EM)
+                          pad=_PAD_REFERENCE_EM, fixed=fixed)
         slides.append({'kind': 'area', 'mark': name, 'tables': plans})
 
     if custom:
@@ -1627,23 +1639,28 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
     if restyle and strategic:
         names2 = '{} — {}'.format(basisLine, names)
         compDoc = sheetDoc.buildComparingDoc(results)
+        # every row 0.5 cm, or as tall as keeps the table on one slide (D274)
         compPlans = planTable(compDoc, box, _shares(_PORT_LABEL.get(count, 30.0),
                                                     _docColumns(compDoc)),
-                              header=(1, 2, 3), fitLabel=True, pad=_PAD_REFERENCE_EM)
-        strategicRows(compPlans)
+                              header=(1, 2, 3), fitLabel=True, pad=_PAD_REFERENCE_EM,
+                              fixed=halfCmRows(compDoc, box))
+        centreDown(compPlans)
         riskDoc2 = sheetDoc.buildReturnRiskDoc(results)
         riskPlans2 = planTable(riskDoc2, box, _shares(_RISK_LABEL.get(count, 20.0),
                                                       _docColumns(riskDoc2)),
-                               header=(1, 2, 3), fitLabel=True, pad=_PAD_REFERENCE_EM)
-        strategicRows(riskPlans2)
+                               header=(1, 2, 3), fitLabel=True, pad=_PAD_REFERENCE_EM,
+                               fixed=halfCmRows(riskDoc2, box))
+        centreDown(riskPlans2)
         if 'comparing-allocations' in areas:
-            area('comparing-allocations', compDoc, compPlans[0].shares, (1, 2, 3))
+            area('comparing-allocations', compDoc, compPlans[0].shares, (1, 2, 3),
+                 fixed=halfCmRows(compDoc, areas['comparing-allocations']))
         else:
             tables(compPlans, 'Strategic Asset Allocation', names2,
                    [_NOTE_GROUPS, _NOTE_ESTIMATES], 'comparing-allocations',
                    'Comparing Allocations')
         if 'risk-return' in areas:
-            area('risk-return', riskDoc2, riskPlans2[0].shares, (1, 2, 3))
+            area('risk-return', riskDoc2, riskPlans2[0].shares, (1, 2, 3),
+                 fixed=halfCmRows(riskDoc2, areas['risk-return']))
         else:
             tables(riskPlans2, 'Strategic Asset Allocation', names2,
                    [_NOTE_STRESS, _NOTE_VAR], 'risk-return', 'Risk and Return Analysis')

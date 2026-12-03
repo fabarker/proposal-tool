@@ -1297,10 +1297,12 @@ def buildReturnRiskDoc(results) -> SheetDoc:
 # --------------------------------------------------------------------- #
 
 FEE_STRUCTURE_NOTE = '¹ Each weight times the product cost plus the management fee.'
-#: the fee structure's dress (D271): the brand's supporting warm grey behind a
-#: category, its supporting grey for the column names, a navy rule under each
-#: group's name and around the total, and a white gap parting the groups
-FEE_BAND = 'F0EBE6'
+#: the fee structure's dress (D271): a category's row shaded Steel blue
+#: (214:223:235) with its words bold in 12:44:93 (D273), the brand's supporting
+#: grey for the column names, a navy rule under each group's name and around
+#: the total, and a white gap parting the groups
+FEE_BAND = 'D6DFEB'
+FEE_BAND_INK = '0C2C5D'
 FEE_COLUMN_INK = '727375'
 FEE_GROUP_RULE = ('names', DECK_NAMES)
 FEE_GAP = ('gap', 'FFFFFF')
@@ -1348,6 +1350,7 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
     plain = dict(DECK_FONT, color=DECK_TEXT)
     bold = dict(plain, bold=True)
     named = dict(plain, bold=True, color=DECK_NAMES)
+    banded = dict(plain, bold=True, color=FEE_BAND_INK)
     head = dict(DECK_FONT, size=10, bold=True, color=DECK_NAMES)
     under = dict(DECK_FONT, size=10, color=FEE_COLUMN_INK)
     firstCost = columns - len(costs) + 1
@@ -1395,7 +1398,7 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
             continue
         row += 1
         doc.sections.add(row)
-        dress(row, named, parted=True)
+        dress(row, banded, parted=True)
         for index in range(1, columns + 1):
             doc.cell(row, index).fill = FEE_BAND
         doc.cell(row, 1).value = group['category']
