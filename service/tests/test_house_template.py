@@ -1483,3 +1483,27 @@ def test_the_strategic_tables_are_set_as_the_risk_table_was_reformatted(placehol
     sizes = {run.font.size.pt for row in table.rows for c in row.cells
              for p in c.text_frame.paragraphs for run in p.runs if run.font.size}
     assert sizes == {9.0}
+
+
+def test_a_nil_weight_prints_a_dash_and_the_fee_table_opens_on_a_thick_rule():
+    """(D283) Comparing Allocations: a weight of nothing - a group or asset a
+    portfolio does not hold - prints a dash, not 0.0%. Portfolio Fee
+    Structure: a thick black rule between the column names and the first
+    category, stated from both sides."""
+    import copy
+    from cyrus_pmg.pmgService.scenario import sheetDoc
+    golden = copy.deepcopy(_golden()[0])
+    other = golden[1]
+    dropped = other['categories'][-1]['name']
+    other['categories'] = other['categories'][:-1]
+    doc = sheetDoc.buildComparingDoc(golden)
+    labels = _labels(doc)
+    at = sorted(doc.rows)[labels.index(dropped)]
+    assert doc.rows[at].cells[3].value == sheetDoc.NIL_WEIGHT == '-'
+    assert doc.rows[at].cells[2].value not in (None, '-'), 'the proposed column holds it'
+    from cyrus_pmg.pmgService.scenario.pptWriter import renderNumber
+    assert renderNumber('-', '0.0%') == '-'
+    fee = sheetDoc.buildFeeStructureDoc(_model())
+    first = min(fee.sections)
+    assert fee.rows[first].cells[3].border['top'] == sheetDoc.FEE_GROUP_RULE == fee.rows[first - 1].cells[3].border['bottom']
+    assert sheetDoc.FEE_GROUP_RULE == ('names', '000000')

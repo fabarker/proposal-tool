@@ -1168,6 +1168,10 @@ def _deckHeader(doc, results, span):
     return columns
 
 
+#: what a weight of nothing prints on Comparing Allocations, in place of 0.0% (D283)
+NIL_WEIGHT = '-'
+
+
 def buildComparingDoc(results) -> SheetDoc:
     """Strategic Asset Allocation · Comparing Allocations (D174): each of the
     scenario's groups - a category of the page's allocation table - bold
@@ -1175,8 +1179,8 @@ def buildComparingDoc(results) -> SheetDoc:
     rounded together so they add to it as printed; the total; then the mean
     return, volatility, Sharpe ratio and one-year value at risk. A group
     whose one line carries its own name prints once. Weights to one place;
-    a column without a group or asset prints 0.0%, so the columns compare
-    row for row (D13)."""
+    a column without a group or asset - or one that rounds to nothing -
+    prints a dash, so the columns compare row for row (D13, D283)."""
     doc = SheetDoc('comparing')
     columns = _deckHeader(doc, results, 1)
     plain = dict(DECK_FONT, color=DECK_TEXT)
@@ -1189,7 +1193,7 @@ def buildComparingDoc(results) -> SheetDoc:
         shown = [round(_weight(r, name) or 0.0, 1) for r in results]
         _deckRow(doc, row, columns, bold, fmt='0.0%', border={'bottom': DECK_HAIR}, label=name)
         for index, value in enumerate(shown, start=2):
-            doc.cell(row, index).value = value / 100.0
+            doc.cell(row, index).value = value / 100.0 if value else NIL_WEIGHT
         lines = assets[name]
         if lines == [name]:
             continue
@@ -1200,7 +1204,8 @@ def buildComparingDoc(results) -> SheetDoc:
             _deckRow(doc, row, columns, plain, fmt='0.0%', border={'bottom': DECK_HAIR},
                      label='  ' + asset)
             for index in range(len(results)):
-                doc.cell(row, index + 2).value = rounded[index][position] / 100.0
+                weight = rounded[index][position]
+                doc.cell(row, index + 2).value = weight / 100.0 if weight else NIL_WEIGHT
     row += 1
     _deckRow(doc, row, columns, bold, fmt='0%', border={'top': DECK_RULE, 'bottom': DECK_RULE},
              label='Total')
@@ -1394,7 +1399,8 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
                                                    bottom=FEE_GROUP_RULE)
             doc.merges.append((row, start, row, start + len(names) - 1))
     row += 1
-    dress(row, under, {'bottom': DECK_HAIR}, parted=True)
+    # a thick black rule between the column names and the first category (D283)
+    dress(row, under, {'bottom': FEE_GROUP_RULE}, parted=True)
     for index, text in enumerate(heads, start=1):
         doc.cell(row, index).value = text or None
 
@@ -1408,7 +1414,7 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
         row += 1
         doc.sections.add(row)
         # under a light rule; the first under the column names' own hairline
-        dress(row, banded, {'top': DECK_HAIR if row == firstBand else FEE_BAND_TOP}, parted=True)
+        dress(row, banded, {'top': FEE_GROUP_RULE if row == firstBand else FEE_BAND_TOP}, parted=True)
         for index in range(1, columns + 1):
             doc.cell(row, index).fill = FEE_BAND
         doc.cell(row, 1).value = group['category']
