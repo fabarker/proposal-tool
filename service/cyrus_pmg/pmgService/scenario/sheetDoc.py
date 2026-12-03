@@ -1065,7 +1065,8 @@ DECK_TEXT = 'scheme:tx1'
 DECK_NAMES = 'scheme:tx2'
 DECK_RULE = ('thin', 'scheme:tx1')
 DECK_HAIR = ('hair', 'scheme:tx1:0.75')
-DECK_TINT = 'scheme:accent1:0.8'          # the proposed portfolio's column
+# the proposed portfolio's column, 242:246:250, from Proposed Allocation down (D276)
+DECK_TINT = 'F2F6FA'
 DECK_FONT = {'name': SANS, 'size': 11}
 #: the stress periods' dates, as the reference prints them; a period without
 #: one prints its name alone
@@ -1140,11 +1141,11 @@ def _deckHeader(doc, results, span):
     Allocation over the first portfolio and For Comparison over the rest; the
     risk levels; the allocation types. *span* columns to a portfolio."""
     columns = 1 + span * len(results)
+    # the risk level and the allocation type as Proposed Allocation is set:
+    # bold, black, the table's one size (D276)
     band = dict(DECK_FONT, bold=True, color=DECK_TEXT)
-    names = dict(DECK_FONT, bold=True, color=DECK_NAMES)
-    kinds = dict(DECK_FONT, size=9, color=DECK_NAMES)
-    for row, font in ((1, band), (2, names), (3, kinds)):
-        _deckRow(doc, row, columns, font, tintTo=1 + span if row > 1 else 1)
+    for row in (1, 2, 3):
+        _deckRow(doc, row, columns, band, tintTo=1 + span)
     doc.cell(1, 2).value = 'Proposed Allocation'
     if span > 1:
         doc.merges.append((1, 2, 1, 1 + span))
@@ -1205,14 +1206,16 @@ def buildComparingDoc(results) -> SheetDoc:
              label='Total')
     for index in range(2, columns + 1):
         doc.cell(row, index).value = 1.0
+    # a blank row, unshaded, as on Risk and Return Analysis (D276)
     row += 1
-    doc.row(row).height = 3                                       # a spacer
+    _deckRow(doc, row, columns, plain, tintTo=1)
     doc.sections.add(row + 1)
+    # the four figures one bold block, as on Risk and Return Analysis (D276)
     for label, value, font, fmt in (
             (MEAN_RETURN_LABEL, lambda r: r['metrics']['estimatedReturnPct'] / 100.0, bold, '0.0%'),
             ('Volatility', lambda r: r['metrics']['volatilityPct'] / 100.0, bold, '0.0%'),
-            ('Sharpe Ratio', lambda r: r['metrics']['sharpe'], plain, '0.00'),
-            (VAR_YEAR_LABEL, lambda r: _varOf(r, 'Over 1 Year'), plain, '0.0%')):
+            ('Sharpe Ratio', lambda r: r['metrics']['sharpe'], bold, '0.00'),
+            (VAR_YEAR_LABEL, lambda r: _varOf(r, 'Over 1 Year'), bold, '0.0%')):
         row += 1
         _deckRow(doc, row, columns, font, fmt=fmt, border={'bottom': DECK_HAIR}, label=label)
         for index, result in enumerate(results, start=2):
@@ -1232,7 +1235,7 @@ def buildReturnRiskDoc(results) -> SheetDoc:
     columns = _deckHeader(doc, results, 2)
     plain = dict(DECK_FONT, color=DECK_TEXT)
     bold = dict(plain, bold=True)
-    head = dict(DECK_FONT, size=9, bold=True, color=DECK_TEXT)
+    head = dict(DECK_FONT, bold=True, color=DECK_TEXT)            # the table's one size (D276)
 
     def merged(row, values, fmt, font):
         _deckRow(doc, row, columns, font, fmt=fmt, border={'bottom': DECK_HAIR}, tintTo=3)
@@ -1248,18 +1251,22 @@ def buildReturnRiskDoc(results) -> SheetDoc:
         row += 1
         merged(row, [round(_weight(r, name) or 0.0, 1) / 100.0 for r in results], '0.0%', plain)
         doc.cell(row, 1).value = name
+    # a rule between the last asset class and the mean return (D276)
+    for index in range(1, columns + 1):
+        doc.cell(row, index).border = {'bottom': DECK_RULE}
     for label, field, font, fmt, scale in (
             (MEAN_RETURN_LABEL, 'estimatedReturnPct', bold, '0.0%', 100.0),
             ('Volatility', 'volatilityPct', bold, '0.0%', 100.0),
-            ('Sharpe Ratio', 'sharpe', plain, '0.00', 1.0)):
+            ('Sharpe Ratio', 'sharpe', bold, '0.00', 1.0)):
         row += 1
         merged(row, [r['metrics'][field] / scale for r in results], fmt, font)
         doc.cell(row, 1).value = label
+    # a blank row, unshaded, then the heading, unshaded too (D276)
     row += 1
-    doc.row(row).height = 3
+    _deckRow(doc, row, columns, plain, tintTo=1)
     row += 1
     doc.sections.add(row)
-    _deckRow(doc, row, columns, head, border={'bottom': DECK_RULE}, tintTo=3,
+    _deckRow(doc, row, columns, head, border={'bottom': DECK_RULE}, tintTo=1,
              label='Predicted Performance over Stress Periods')
     doc.cell(row, 1).font = bold
     for position in range(len(results)):
@@ -1280,10 +1287,10 @@ def buildReturnRiskDoc(results) -> SheetDoc:
     if periods:
         doc.signRules.append((2, first, columns, row, STRESS_NEG, STRESS_POS))
     row += 1
-    doc.row(row).height = 3
+    _deckRow(doc, row, columns, plain, tintTo=1)
     row += 1
     doc.sections.add(row)
-    _deckRow(doc, row, columns, bold, border={'bottom': DECK_RULE}, tintTo=3,
+    _deckRow(doc, row, columns, bold, border={'bottom': DECK_RULE}, tintTo=1,
              label='Value at Risk with 99% Confidence')
     for horizon in VAR_HORIZONS:
         row += 1
@@ -1297,14 +1304,14 @@ def buildReturnRiskDoc(results) -> SheetDoc:
 # --------------------------------------------------------------------- #
 
 FEE_STRUCTURE_NOTE = '¹ Each weight times the product cost plus the management fee.'
-#: the fee structure's dress (D271): a category's row shaded Steel blue
-#: (214:223:235) with its words bold in 12:44:93 (D273), the brand's supporting
-#: grey for the column names, a navy rule under each group's name and around
-#: the total, and a white gap parting the groups
-FEE_BAND = 'D6DFEB'
-FEE_BAND_INK = '0C2C5D'
-FEE_COLUMN_INK = '727375'
-FEE_GROUP_RULE = ('names', DECK_NAMES)
+#: the fee structure's dress (D271), as the implementation slide's (D277):
+#: every word black, a category's row shaded 242:246:250 under a light rule,
+#: a black rule under each group's name and above the total (none below it),
+#: and a white gap parting the groups
+FEE_BAND = 'F2F6FA'
+FEE_BAND_INK = '000000'
+FEE_BAND_TOP = ('class', 'BFC9D6')
+FEE_GROUP_RULE = ('names', '000000')
 FEE_GAP = ('gap', 'FFFFFF')
 
 
@@ -1347,12 +1354,13 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
         groups.append((None, ['Weighted Average Cost¹']))
     heads = [''] * 2 + [name for _, names in groups for name in names]
     columns = len(heads)
-    plain = dict(DECK_FONT, color=DECK_TEXT)
+    # every word black and one size, the deck setting it at 8pt (D277)
+    plain = dict(DECK_FONT, color=FEE_BAND_INK)
     bold = dict(plain, bold=True)
-    named = dict(plain, bold=True, color=DECK_NAMES)
-    banded = dict(plain, bold=True, color=FEE_BAND_INK)
-    head = dict(DECK_FONT, size=10, bold=True, color=DECK_NAMES)
-    under = dict(DECK_FONT, size=10, color=FEE_COLUMN_INK)
+    named = bold
+    banded = bold
+    head = bold
+    under = bold
     firstCost = columns - len(costs) + 1
     starts, at = [], 3
     for _, names in groups:
@@ -1390,6 +1398,7 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
     for index, text in enumerate(heads, start=1):
         doc.cell(row, index).value = text or None
 
+    firstBand = row + 1
     items = [item for group in model['groups'] for item in group['items']]
     shown = {field: dict(zip(map(id, items), _oneTo100([i.get(field) or 0.0 for i in items])))
              for _, field in weights}
@@ -1398,7 +1407,8 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
             continue
         row += 1
         doc.sections.add(row)
-        dress(row, banded, parted=True)
+        # under a light rule; the first under the column names' own hairline
+        dress(row, banded, {'top': DECK_HAIR if row == firstBand else FEE_BAND_TOP}, parted=True)
         for index in range(1, columns + 1):
             doc.cell(row, index).fill = FEE_BAND
         doc.cell(row, 1).value = group['category']
@@ -1428,8 +1438,17 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
                     if item.get(field) is not None and item.get(weightField):
                         cell = doc.cell(row, firstCost + offset)
                         cell.value, cell.fmt = item[field] / 100.0 / 100.0, '0.00%'
+    # each rule stated from both sides of its edge: the row above a band
+    # meets its light rule, the last above the total its black one
+    for band in sorted(doc.sections):
+        if band > firstBand:
+            for index in range(1, columns + 1):
+                doc.cell(band - 1, index).border = dict(doc.cell(band - 1, index).border or {},
+                                                        bottom=FEE_BAND_TOP)
+    for index in range(1, columns + 1):
+        doc.cell(row, index).border = dict(doc.cell(row, index).border or {}, bottom=FEE_GROUP_RULE)
     row += 1
-    dress(row, named, {'top': FEE_GROUP_RULE, 'bottom': FEE_GROUP_RULE})
+    dress(row, named, {'top': FEE_GROUP_RULE})
     doc.cell(row, 1).value = 'Total Portfolio'
     doc.merges.append((row, 1, row, 2))
     for offset in range(len(weights)):

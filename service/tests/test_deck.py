@@ -618,41 +618,39 @@ def test_the_stress_rule_resolves_to_the_workbooks_inks():
 
 
 def test_the_implementation_slide_keeps_the_bands_and_the_rules():
-    """(D275) Steel, as the fee structure (D273): the header's names bold in
-    12:44:93 over a rule, each category row shaded 214:223:235 with its words
-    bold in 12:44:93, a hairline between products, and the total bold in
-    12:44:93 between one rule above and one below. No styling invented: left
-    and right edges are explicit no-lines bar a band's own seams. The
-    workbook's sheet keeps its own dress."""
+    """(D277) Every word black and at 8pt; the header's names bold over a
+    black rule; each category row shaded 242:246:250 under a light rule, its
+    words bold; a hairline between products; the total bold under a black
+    rule with none beneath it. No styling invented: left and right edges are
+    explicit no-lines bar a band's own seams. The workbook keeps its dress."""
     prs = Presentation(io.BytesIO(_deck()))
     table = _tables(prs.slides[2])[0]             # cover, combined, implementation
     rows = [list(row.cells) for row in table.rows]
     head = rows[0][0]
     band = next(c[0] for c in rows if c[0].text == 'Public Equity')
+    first = rows[1][0]
     total = next(c[0] for c in rows if c[0].text == 'Total')
     at = next(i for i, c in enumerate(rows) if c[0].text == 'Public Equity')
     product, lastProduct = rows[at + 1][0], rows[-2][0]
 
-    def run(cell):
-        return cell.text_frame.paragraphs[0].runs[0].font
-
     def edge(cell, tag):
         line, = cell._tc.get_or_add_tcPr().findall(qn(tag))
         fill = line.find(qn('a:solidFill'))
-        return None if fill is None else (fill.find(qn('a:srgbClr')).get('val'), int(line.get('w')), line.get('cmpd'))
+        return None if fill is None else (fill.find(qn('a:srgbClr')).get('val'), int(line.get('w')))
 
-    ink, steel = '0C2C5D', 'D6DFEB'
-    assert str(band.fill.fore_color.rgb) == steel
+    runs = [run.font for row in table.rows for c in row.cells for p in c.text_frame.paragraphs for run in p.runs]
+    assert {f.size.pt for f in runs} == {8.0} and {str(f.color.rgb) for f in runs} == {'000000'}
     for cell in (head, band, total):
-        assert str(run(cell).color.rgb) == ink and run(cell).bold, cell.text
+        assert cell.text_frame.paragraphs[0].runs[0].font.bold, cell.text
+    assert str(band.fill.fore_color.rgb) == 'F2F6FA'
     assert head.fill.type is None or head.fill.type != 1, 'the header carries no fill'
-    assert edge(head, 'a:lnB')[0] == ink
+    black = edge(head, 'a:lnB')
+    assert black[0] == '000000' and edge(first, 'a:lnT') == black, 'the header rule, from both sides'
+    assert edge(band, 'a:lnT')[0] == 'BFC9D6' and edge(rows[at - 1][0], 'a:lnB')[0] == 'BFC9D6', 'a light rule over a band'
     assert edge(product, 'a:lnB')[0] == 'E3E6EA', 'a hairline under a product with another beneath it'
-    assert edge(band, 'a:lnB') is None and edge(band, 'a:lnL')[0] == steel, 'no seam between a band\'s cells'
-    top, bottom = edge(total, 'a:lnT'), edge(total, 'a:lnB')
-    assert top == bottom and top[0] == ink and top[2] is None, 'one single rule above and one below'
-    assert edge(lastProduct, 'a:lnB') == top, 'the edge the last product shares with the total is stated once'
-    assert edge(total, 'a:lnL') is None
+    assert edge(band, 'a:lnL')[0] == 'F2F6FA', 'no seam between a band\'s cells'
+    assert edge(total, 'a:lnT') == black and edge(lastProduct, 'a:lnB') == black
+    assert edge(total, 'a:lnB') is None, 'no rule under the total'
     # the workbook's Implementation sheet is not restyled
     doc, headerRow, totalRow = sheetDoc.buildImplementationDoc(
         _model(*_goldenCase()), implColumns(True), _WIDTHS)

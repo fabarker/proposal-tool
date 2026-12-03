@@ -916,8 +916,8 @@ def test_the_allocation_is_the_scenarios_own_groups_and_lines():
         if assets[name] != [name]:
             expected += assets[name]
     assert labels[3:3 + len(expected)] == expected
-    assert labels[3 + len(expected):] == ['Total', sheetDoc.MEAN_RETURN_LABEL, 'Volatility',
-                                          'Sharpe Ratio', sheetDoc.VAR_YEAR_LABEL]
+    assert labels[3 + len(expected):] == ['Total', '', sheetDoc.MEAN_RETURN_LABEL, 'Volatility',
+                                          'Sharpe Ratio', sheetDoc.VAR_YEAR_LABEL]   # '' the spacer
     assert 'Hybrid Fixed Income' not in labels             # the table's groups, not the model's
     # every group's lines add up to it as printed, in every column
     rows = sorted(doc.rows)
@@ -976,12 +976,12 @@ def test_the_strategic_tables_take_the_templates_colours(placeholder):
     prs = Presentation(io.BytesIO(_deck(results=_four(golden))))
     allocation = next(shape for shape in prs.slides[2].shapes if shape.has_table)
     xml = etree.tostring(allocation._element).decode()
-    assert '<a:srgbClr' not in xml                        # every colour the theme's
-    assert 'schemeClr val="accent1"><a:lumMod val="20000"/><a:lumOff val="80000"/>' in xml
+    # every colour the theme's, bar the proposed column's 242:246:250 (D276)
+    assert {e.get('val') for e in allocation._element.iter(qn('a:srgbClr'))} == {'F2F6FA'}
     risk = next(shape for shape in prs.slides[2].shapes if shape.has_table)
     inks = {e.get('val') for e in risk._element.iter(qn('a:srgbClr'))}
     from cyrus_pmg.pmgService.scenario import sheetDoc
-    assert inks <= {sheetDoc.STRESS_NEG, sheetDoc.STRESS_POS}   # but losses and gains
+    assert inks <= {sheetDoc.STRESS_NEG, sheetDoc.STRESS_POS, 'F2F6FA'}   # but losses, gains and the shading (D276)
 
 
 
@@ -1019,12 +1019,15 @@ def test_portfolio_fee_structure_closes_on_100_and_carries_the_fees(placeholder)
         assert 'left' not in (doc.rows[row].cells[3].border or {}), 'no gap before the first group'
     assert all(doc.rows[1].cells[c].border['bottom'] == sheetDoc.FEE_GROUP_RULE for c in range(3, 9))
     band = min(doc.sections)
-    assert doc.rows[band].cells[1].fill == sheetDoc.FEE_BAND == 'D6DFEB', 'Steel (D273)'
-    assert doc.rows[band].cells[1].font['bold'] and doc.rows[band].cells[3].font['color'] == '0C2C5D'
+    assert doc.rows[band].cells[1].fill == sheetDoc.FEE_BAND == 'F2F6FA', 'lighter, as the implementation slide (D277)'
+    assert doc.rows[band].cells[1].font['bold'] and doc.rows[band].cells[3].font['color'] == '000000'
+    later = sorted(doc.sections)[1]
+    assert doc.rows[later].cells[3].border['top'] == sheetDoc.FEE_BAND_TOP == doc.rows[later - 1].cells[3].border['bottom']
+    assert {c.font['color'] for row in doc.rows.values() for c in row.cells.values() if c.font} == {'000000'}
     assert doc.rows[band].cells[5].border['left'] == sheetDoc.FEE_GAP
     total = doc.rows[max(doc.rows)].cells
-    assert total[5].border == {'top': sheetDoc.FEE_GROUP_RULE, 'bottom': sheetDoc.FEE_GROUP_RULE}, \
-        'the total\'s rules run unbroken'
+    assert total[5].border == {'top': sheetDoc.FEE_GROUP_RULE} and sheetDoc.FEE_GROUP_RULE[1] == '000000', \
+        'one black rule above the total, unbroken, none beneath (D277)'
     lines = [r for r in sorted(doc.rows) if r > 2 and 1 in doc.rows[r].cells
              and str(doc.rows[r].cells[1].value or '').startswith('  ')]
     for column in (3, 4):
@@ -1405,3 +1408,46 @@ def test_the_strategic_tables_rows_are_half_a_centimetre_or_as_tall_as_one_slide
         table, = [shape.table for shape in slide.shapes if shape.has_table]
         heights = {row.height for row in table.rows if row.height > Pt(3.5)}
         assert len(heights) == 1 and max(heights) <= Cm(0.5) + 1
+
+
+def test_the_strategic_tables_are_set_as_the_risk_table_was_reformatted(placeholder):
+    """(D276) Both strategic tables: one size throughout - Moderate and Core
+    bold and black like Proposed Allocation above them - the proposed column
+    shaded 242:246:250 from Proposed Allocation down, its spacers too; on
+    Risk and Return Analysis a rule between the last asset class and the mean
+    return and Sharpe Ratio bold; on Comparing Allocations the four figures
+    bold. Set at 9pt wherever the rows hold it."""
+    from cyrus_pmg.pmgService.scenario import sheetDoc
+    golden, _ = _golden()
+    for doc in (sheetDoc.buildComparingDoc(golden), sheetDoc.buildReturnRiskDoc(golden)):
+        sizes = {cell.font.get('size') for row in doc.rows.values() for cell in row.cells.values() if cell.font}
+        assert sizes == {None} or sizes == {sheetDoc.DECK_FONT['size']}, (doc.name, sizes)
+        for r in (1, 2, 3):
+            assert doc.rows[r].cells[2].font['bold'] and doc.rows[r].cells[2].font['color'] == sheetDoc.DECK_TEXT
+            assert doc.rows[r].cells[2].fill == sheetDoc.DECK_TINT == 'F2F6FA'
+        # a blank row, unshaded, before each block of figures after the first
+        blanks = [r for r in sorted(doc.rows)[3:] if all(c.value is None for c in doc.rows[r].cells.values())]
+        assert blanks and all(doc.rows[r].cells[2].fill is None and doc.rows[r].height is None for r in blanks)
+    risk = sheetDoc.buildReturnRiskDoc(golden)
+    labels = _labels(risk)
+    mean = labels.index(sheetDoc.MEAN_RETURN_LABEL)
+    assert risk.rows[sorted(risk.rows)[mean - 1]].cells[1].border['bottom'] == sheetDoc.DECK_RULE
+    sharpe = risk.rows[sorted(risk.rows)[labels.index('Sharpe Ratio')]]
+    assert sharpe.cells[1].font['bold'] and sharpe.cells[2].font['bold']
+    # the stress and value-at-risk headings unshaded, their figures shaded
+    for heading in ('Predicted Performance over Stress Periods', 'Value at Risk with 99% Confidence'):
+        at = sorted(risk.rows)[labels.index(heading)]
+        assert risk.rows[at].cells[2].fill is None and risk.rows[at + 1].cells[2].fill == 'F2F6FA'
+        assert all(c.value is None for c in risk.rows[at - 1].cells.values()), 'a blank row before it'
+    comparing = sheetDoc.buildComparingDoc(golden)
+    labels = _labels(comparing)
+    for label in (sheetDoc.MEAN_RETURN_LABEL, 'Volatility', 'Sharpe Ratio', sheetDoc.VAR_YEAR_LABEL):
+        assert comparing.rows[sorted(comparing.rows)[labels.index(label)]].cells[1].font['bold'], label
+    # on the slide: 9pt throughout wherever the rows hold it (the risk table's here)
+    prs = Presentation(io.BytesIO(_deck()))
+    titles = _titles(prs)
+    slides = [s for s, t in zip(prs.slides, titles) if t == 'Strategic Asset Allocation']
+    table, = [shape.table for shape in slides[-1].shapes if shape.has_table]
+    sizes = {run.font.size.pt for row in table.rows for c in row.cells
+             for p in c.text_frame.paragraphs for run in p.runs if run.font.size}
+    assert sizes == {9.0}

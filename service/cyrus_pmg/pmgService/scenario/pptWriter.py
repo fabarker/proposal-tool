@@ -467,7 +467,9 @@ def halfCmRows(doc: SheetDoc, box) -> dict:
     """Every row of *doc* at one height, its spacers as they are (D274):
     0.5 cm, or - when the table would not fit its box at that - as tall as
     keeps it on one slide. The planner then sets the size its text fits
-    that height at."""
+    that height at: 9pt, the most it ever sets (D276), whenever the rows
+    hold it - about 0.42 cm - and a little smaller only for a table too long
+    for its slide at that."""
     rows = [r for r in sorted(doc.rows) if not _isSpacer(doc, r)]
     spacers = sum(doc.rows[r].height for r in doc.rows if _isSpacer(doc, r))
     room = (box[3] - spacers) / max(len(rows), 1)
@@ -760,7 +762,8 @@ def _view(doc: SheetDoc, rows) -> SheetDoc:
 
 
 def planTable(doc: SheetDoc, box, shares, header=(1,), rows=None, fitLabel=False,
-              oneLine=False, natural=False, hold=(), pad=_PAD_V_EM, fixed=None, breaks=()):
+              oneLine=False, natural=False, hold=(), pad=_PAD_V_EM, fixed=None, breaks=(),
+              size=None):
     """One Doc as one or more TablePlans in *box*. Whole when it fits at
     MIN_PT or above; otherwise cut at the Doc's section marks with each row
     costed at MIN_PT, the header repeated, and every page set in the one
@@ -774,6 +777,10 @@ def planTable(doc: SheetDoc, box, shares, header=(1,), rows=None, fitLabel=False
     if whole.oneLine:
         whole.ceiling = _widthCeiling(whole)
         whole.floor = min(MIN_PT, whole.ceiling)
+    if size:
+        # set at one size, not fitted to the box (D277): a table that runs
+        # long continues on a copy of its slide, as any table does
+        whole.ceiling = whole.floor = size
     got = _fit(whole)
     if got is not None:
         whole.font, whole.heights = got
@@ -1375,50 +1382,64 @@ def _markFinal(part) -> None:
 
 # ---- the deck ------------------------------------------------------------
 
-#: the implementation slide's dress (D275), the fee structure's Steel (D273):
-#: its category rows shaded 214:223:235, every heading word bold 12:44:93
-_STEEL = sheetDoc.FEE_BAND
-_STEEL_INK = sheetDoc.FEE_BAND_INK
+#: the implementation slide's dress (D277), as the fee structure's: its
+#: category rows shaded 242:246:250 under a light rule, every word black
+_BAND = sheetDoc.FEE_BAND
+_BAND_INK = sheetDoc.FEE_BAND_INK
+_BAND_TOP = sheetDoc.FEE_BAND_TOP
+#: the two heavier rules, under the header and above the total, black
+_BLACK_RULE = ('names', '000000')
 #: the hairline between one product and the next
 _PRODUCT_RULE = ('class', 'E3E6EA')
+#: the one size both product tables are set at (D277)
+_PRODUCT_TABLE_PT = 8.0
 
 
-def _steelBands(doc: SheetDoc, headerRow: int, totalRow: int) -> None:
-    """The implementation table as the slide wears it (D275), the workbook's
-    sheet left as it was: the header's names bold in 12:44:93 over a rule;
-    each category row shaded Steel, its words bold in 12:44:93; a hairline
-    parts one product from the next within a category; and the total, bold
-    in 12:44:93, between one rule above and one below."""
-    rule = ('names', _STEEL_INK)
-
-    def inked(cell, bold=True):
-        cell.font = dict(cell.font or _DEFAULT_FONT, color=_STEEL_INK, bold=bold)
+def _bandedRows(doc: SheetDoc, headerRow: int, totalRow: int) -> None:
+    """The implementation table as the slide wears it (D277), the workbook's
+    sheet left as it was: every word black and one size; the header's names
+    bold over a black rule; each category row shaded 242:246:250 under a
+    light rule, its words bold; a hairline parts one product from the next
+    within a category; and the total, bold, under a black rule with none
+    beneath it."""
+    def inked(cell, bold=None):
+        font = dict(cell.font or _DEFAULT_FONT, color=_BAND_INK, size=_base(doc))
+        if bold is not None:
+            font['bold'] = bold
+        cell.font = font
 
     for cell in doc.rows[headerRow].cells.values():
         cell.fill = None
-        inked(cell)
-        cell.border = {'bottom': rule}
+        inked(cell, True)
+        cell.border = {'bottom': _BLACK_RULE}
     for index in range(headerRow + 1, totalRow):
         cells = doc.rows[index].cells.values()
         if index in doc.sections:
             # the band's own colour on the edges its cells share, so no seam
             # of the slide shows through between them when it is printed
-            seam = ('hair', _STEEL)
+            seam = ('hair', _BAND)
             for cell in cells:
-                cell.fill = _STEEL
-                inked(cell)
-                cell.border = {'left': seam, 'right': seam}
+                cell.fill = _BAND
+                inked(cell, True)
+                # under the header the header's own rule, stated from both sides
+                top = _BLACK_RULE if index == headerRow + 1 else _BAND_TOP
+                cell.border = {'top': top, 'left': seam, 'right': seam}
             continue
+        for cell in cells:
+            inked(cell)
         # the last product of a category meets its neighbour's own edge: the
-        # next band, or the total's rule, which it states too so PowerPoint
-        # has one answer for the edge the two rows share
+        # next band's light rule, or the total's black one, which it states
+        # too so PowerPoint has one answer for the edge the two rows share
         closes = index + 1 == totalRow
         if closes or index + 1 not in doc.sections:
             for cell in cells:
-                cell.border = {'bottom': rule if closes else _PRODUCT_RULE}
+                cell.border = {'bottom': _BLACK_RULE if closes else _PRODUCT_RULE}
+        else:
+            for cell in cells:
+                cell.border = {'bottom': _BAND_TOP}
     for cell in doc.rows[totalRow].cells.values():
-        inked(cell)
-        cell.border = {'top': rule, 'bottom': rule}
+        inked(cell, True)
+        cell.border = {'top': _BLACK_RULE}
 
 
 def _tableSlice(doc: SheetDoc, fromRow: int) -> SheetDoc:
@@ -1579,7 +1600,7 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
         variant=variant, feeSchedule=feeSchedule, feeLevel=feeLevel,
         includeFees=implFees, proposalId=None if restyle else proposalId,   # no UID on a template deck
         customFeesBy=customFeesBy, customFeesAt=customFeesAt)
-    _steelBands(implDoc, headerRow, implTotal)
+    _bandedRows(implDoc, headerRow, implTotal)
     areas = areas or {}
 
     basisLine = '{} · {}'.format(basis.currency, basis.hedging)
@@ -1639,7 +1660,8 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
     if restyle and strategic:
         names2 = '{} — {}'.format(basisLine, names)
         compDoc = sheetDoc.buildComparingDoc(results)
-        # every row 0.5 cm, or as tall as keeps the table on one slide (D274)
+        # every row 0.5 cm, or as tall as keeps the table on one slide (D274);
+        # every character one size, 9pt whenever the rows hold it (D276)
         compPlans = planTable(compDoc, box, _shares(_PORT_LABEL.get(count, 30.0),
                                                     _docColumns(compDoc)),
                               header=(1, 2, 3), fitLabel=True, pad=_PAD_REFERENCE_EM,
@@ -1707,13 +1729,13 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
         # in an area of the template's own slide, its wording and footnotes
         # the slide's; a table that runs on goes over copies of it (D252)
         implPlans = planTable(implView, areas['implemented-model'], [_WIDTHS[c] for c in columns],
-                              header=(headerRow,), natural=True, hold=held)
+                              header=(headerRow,), natural=True, hold=held, size=_PRODUCT_TABLE_PT)
         openRows(implPlans)
         slides.append({'kind': 'area', 'mark': 'implemented-model', 'tables': implPlans,
                        'continues': True})
     else:
         implPlans = planTable(implView, _dropped(box), [_WIDTHS[c] for c in columns],
-                              header=(headerRow,), natural=True, hold=held)
+                              header=(headerRow,), natural=True, hold=held, size=_PRODUCT_TABLE_PT)
         openRows(implPlans)
         tables(implPlans, 'Implemented Model', ' · '.join(preamble) if preamble else basisLine,
                implNotes, 'implemented-model', variant or basisLine)
@@ -1740,7 +1762,7 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
             count = _docColumns(structure)
             plans = planTable(structure, areas.get('fee-structure') or _dropped(box),
                               [24.0, 30.0] + [11.0] * (count - 2),
-                              header=head, natural=True, hold=(0, 1))
+                              header=head, natural=True, hold=(0, 1), size=_PRODUCT_TABLE_PT)
             openRows(plans)
             priced = 'Product Cost' in [c.value for c in structure.rows[head[-1]].cells.values()]
         if structure is not None and 'fee-structure' in areas:
