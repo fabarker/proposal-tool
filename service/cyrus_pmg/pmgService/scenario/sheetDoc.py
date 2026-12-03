@@ -219,8 +219,10 @@ class SheetDoc:
 # --------------------------------------------------------------------- #
 
 def _categoryOrder(results, engineParity: bool = False):
-    """Every category and asset in the SUPPLIED UNIVERSE'S order, unioned with
-    anything the payloads add.
+    """Every category in the SUPPLIED UNIVERSE'S order, unioned with anything
+    the payloads add; within one, its assets in the order the page's table
+    lists them - first seen across the portfolios, the proposed one first
+    (D284).
 
     The universe leads rather than the payloads so that columns line up: a
     category one book holds and another does not still gets its row, and the
@@ -250,6 +252,20 @@ def _categoryOrder(results, engineParity: bool = False):
                     assets[category['name']].append(asset['reportingName'])
     if engineParity:
         return order, assets
+
+    # Within a category, the assets in the order the page's table lists them
+    # (D284): first seen across the portfolios, the proposed one first, as
+    # the payloads give them - the universe's own list only for the rest.
+    for category in order:
+        seen = []
+        for result in results:
+            for held in result['categories']:
+                if held['name'] != category:
+                    continue
+                for asset in held['assets']:
+                    if asset['reportingName'] not in seen:
+                        seen.append(asset['reportingName'])
+        assets[category] = seen + [name for name in assets[category] if name not in seen]
 
     # Keep a row only where SOME column carries weight (D68).
     kept, keptAssets = [], {}

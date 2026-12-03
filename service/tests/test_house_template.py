@@ -1507,3 +1507,26 @@ def test_a_nil_weight_prints_a_dash_and_the_fee_table_opens_on_a_thick_rule():
     first = min(fee.sections)
     assert fee.rows[first].cells[3].border['top'] == sheetDoc.FEE_GROUP_RULE == fee.rows[first - 1].cells[3].border['bottom']
     assert sheetDoc.FEE_GROUP_RULE == ('names', '000000')
+
+
+def test_the_decks_assets_follow_the_pages_order():
+    """(D284) Within a category the strategic tables - Comparing Allocations,
+    Risk and Return, the assumptions - list the assets as the page's table
+    does: first seen across the portfolios, the proposed one first, not the
+    universe's own list."""
+    import copy
+    from cyrus_pmg.pmgService.scenario import sheetDoc
+    golden = copy.deepcopy(_golden()[0])
+    for result in golden:
+        for category in result['categories']:
+            if category['name'] == 'Public Equity':
+                category['assets'] = list(reversed(category['assets']))
+    page = [a['reportingName'] for c in golden[0]['categories'] if c['name'] == 'Public Equity' for a in c['assets']]
+    order, assets = sheetDoc._categoryOrder(golden)
+    assert assets['Public Equity'] == [a for a in page if a in assets['Public Equity']]
+    labels = _labels(sheetDoc.buildComparingDoc(golden))
+    at = labels.index('Public Equity')
+    assert labels[at + 1:at + 1 + len(assets['Public Equity'])] == assets['Public Equity']
+    # the analytics library's own layout keeps the universe's order
+    universe, _ = sheetDoc._categoryOrder(golden, engineParity=True)
+    assert universe[:3] == order[:3]
