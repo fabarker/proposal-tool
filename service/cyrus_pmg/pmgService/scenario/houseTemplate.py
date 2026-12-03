@@ -22,12 +22,15 @@ tool's slides go where the template marks them, and nowhere else:
   replaced by the tool's slide of that name - by several, one after another,
   where a table continues;
 * a FIELD, ``{{name}}`` typed in any text, is replaced by the figure, which
-  takes the field's own formatting;
+  takes the field's own formatting; a field the proposal has no line for
+  takes its paragraph out, or - in a table - its whole row (D281);
 * an AREA, a shape named ``tool: <table>``, is replaced by that table, drawn
   in the shape's place and size;
 * a CHART of the template's own named ``tool: <chart>`` keeps its look and
   takes the proposal's figures: ``tool: benchmark-mix``, a two-slice chart,
-  the benchmark's split between bonds and equity (D278);
+  the benchmark's split between bonds and equity (D278); any other shape so
+  named - an empty rectangle - is the place the tool draws that doughnut
+  itself, in the brand's colours (D280);
 * a CONDITION, a notes line ``tool: when fees`` (``casp``, ``strategic``,
   ``private markets``), keeps its slide only for a proposal it applies to,
   and ``tool: template only`` keeps it out of every deck.
@@ -258,9 +261,11 @@ class TemplateSlide:
                                 'slides are {}.'.format(number, mark, ', '.join(SLIDES)))
         for shape, name, grouped in _areaShapes(slide.shapes):
             if name in CHARTS:
-                if not getattr(shape, 'has_chart', False):
-                    problems.append('Slide {}: "{}" names a chart the tool fills, but the shape is '
-                                    'not a chart; give the name to the chart itself.'.format(number, shape.name))
+                # a chart of the template's own, filled; or any other shape,
+                # the place the tool draws one (D280) - not inside a group
+                if grouped and not getattr(shape, 'has_chart', False):
+                    problems.append('Slide {}: the shape "{}" is inside a group; ungroup it so '
+                                    'the chart can take its place.'.format(number, shape.name))
                 elif name not in self.charts:
                     self.charts.append(name)
                 continue
@@ -652,21 +657,93 @@ _MISSING = {
 }
 
 
+#: the doughnut the tool draws in a shape named tool: benchmark-mix (D280):
+#: bonds in the brand's navy, equity in its blue, the legend beneath
+MIX_COLOURS = ('092C61', '7297C5')
+MIX_HOLE = 55
+
+
+def _clearFill(element) -> None:
+    """*element* (a chart space or plot area) without a fill or an outline."""
+    for old in element.findall(qn('c:spPr')):
+        element.remove(old)
+    sppr = parse_xml('<c:spPr xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+                     'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                     '<a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>')
+    # spPr sits before txPr / externalData / printSettings / userShapes
+    following = [qn(t) for t in ('c:txPr', 'c:externalData', 'c:printSettings', 'c:userShapes', 'c:extLst')]
+    for index, child in enumerate(element):
+        if child.tag in following:
+            element.insert(index, sppr)
+            return
+    element.append(sppr)
+
+
+def _drawMix(slide, shape, mix) -> None:
+    """A doughnut of the benchmark's split in *shape*'s place and size, the
+    shape taken away: two slices, Bonds and Equity, each with its share in
+    the legend beneath (D280)."""
+    from pptx.chart.data import CategoryChartData
+    from pptx.dml.color import RGBColor
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
+    from pptx.util import Pt
+    bonds, equity = mix
+
+    def words(share):
+        return ('%.1f' % share).rstrip('0').rstrip('.') + '%'
+    data = CategoryChartData(number_format='0%')
+    data.categories = ['Bonds ' + words(bonds), 'Equity ' + words(equity)]
+    data.add_series('Benchmark', (bonds / 100.0, equity / 100.0))
+    left, top, width, height = shape.left, shape.top, shape.width, shape.height
+    element = shape._element
+    element.getparent().remove(element)
+    frame = slide.shapes.add_chart(XL_CHART_TYPE.DOUGHNUT, left, top, width, height, data)
+    frame.name = 'Benchmark mix'
+    chart = frame.chart
+    chart.has_title = False
+    chart.has_legend = True
+    chart.legend.position = XL_LEGEND_POSITION.BOTTOM
+    chart.legend.include_in_layout = False
+    chart.legend.font.size = Pt(10)
+    plot = chart.plots[0]
+    plot.vary_by_categories = True
+    for point, colour in zip(plot.series[0].points, MIX_COLOURS):
+        point.format.fill.solid()
+        point.format.fill.fore_color.rgb = RGBColor.from_string(colour)
+        point.format.line.fill.background()
+    space = chart._chartSpace
+    # no background or frame of its own: the slide's box shows through
+    _clearFill(space)
+    plotArea = space.find('.//' + qn('c:plotArea'))
+    if plotArea is not None:
+        _clearFill(plotArea)
+    for hole in space.findall('.//' + qn('c:holeSize')):
+        hole.set('val', str(MIX_HOLE))
+    if not space.findall('.//' + qn('c:holeSize')):
+        for doughnut in space.findall('.//' + qn('c:doughnutChart')):
+            doughnut.append(doughnut.makeelement(qn('c:holeSize'), {'val': str(MIX_HOLE)}))
+
+
 def _fillCharts(slide, number: int, values: dict) -> None:
-    """Each of the slide's charts named ``tool: benchmark-mix`` given the
-    benchmark's split (D278): its two slices' values replaced, as shares of
-    one, everything else about it - colours, hole, legend, labels - left as
-    the template has it. A slice named for bonds (or fixed income) takes the
-    bonds' share and one named for equity the equity's; otherwise the first
-    slice is bonds. The chart's tool: name comes off."""
+    """Each of the slide's shapes named ``tool: benchmark-mix`` given the
+    benchmark's split (D278). A chart of the template's own has its two
+    slices' values replaced, as shares of one, everything else about it -
+    colours, hole, legend, labels - left as the template has it: a slice
+    named for bonds (or fixed income) takes the bonds' share and one named
+    for equity the equity's; otherwise the first slice is bonds. Any other
+    shape so named is replaced by the tool's own doughnut, drawn in its
+    place (D280). Either way the tool: name comes off."""
     from pptx.chart.data import CategoryChartData
     for shape, name, _ in list(_areaShapes(slide.shapes)):
-        if name != 'benchmark-mix' or not getattr(shape, 'has_chart', False):
+        if name != 'benchmark-mix':
             continue
         mix = values.get('benchmarkMix')
         if not mix:
             raise TemplateError('Slide {}: the chart "{}" has no figures for this proposal{}.'.format(
                 number, shape.name, _MISSING['benchmarkBonds']))
+        if not getattr(shape, 'has_chart', False):
+            _drawMix(slide, shape, mix)
+            continue
         chart = shape.chart
         plot = chart.plots[0]
         labels = [str(c) for c in plot.categories]
@@ -690,7 +767,35 @@ def _fillCharts(slide, number: int, values: dict) -> None:
         shape.name = 'Benchmark mix'
 
 
+def _tables(shapes):
+    """Every table among *shapes*, groups included, as its frame."""
+    for shape in shapes:
+        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+            for found in _tables(shape.shapes):
+                yield found
+        elif getattr(shape, 'has_table', False) and shape.has_table:
+            yield shape
+
+
+def _dropTableRows(slide, values: dict) -> None:
+    """A table row holding a field the proposal has no line for - an asset
+    group it holds nothing of - taken out whole, its label with it, and the
+    table's frame as tall as the rows left (D281): an ex-Alts proposal's
+    FX hedging table is fixed income and equities alone."""
+    for frame in list(_tables(slide.shapes)):
+        tbl = frame.table._tbl
+        gone = False
+        for tr in list(tbl.tr_lst):
+            text = ''.join(t.text or '' for t in tr.iter(qn('a:t')))
+            if any(values.get(m.group(1)) is DROP for m in _FIELD.finditer(text)):
+                tbl.remove(tr)
+                gone = True
+        if gone:
+            frame.height = sum(int(tr.get('h') or 0) for tr in tbl.tr_lst)
+
+
 def _fillFields(slide, number: int, values: dict) -> None:
+    _dropTableRows(slide, values)
     for frame in _textFrames(slide.shapes):
         for paragraph in frame.paragraphs:
             _fillParagraph(paragraph, values, number)

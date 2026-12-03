@@ -1352,6 +1352,38 @@ def test_a_line_whose_group_is_not_held_leaves_the_slide(tmp_path, monkeypatch, 
     assert not any('Hedge funds' in line or 'Private assets' in line for line in boxes['FX Hedging'])
 
 
+def test_a_table_row_whose_group_is_not_held_leaves_the_table(tmp_path, monkeypatch):
+    """(D281) The FX hedging lines as a table of the template's own - Asset
+    class, Hedge ratio - lose the rows of the groups the proposal holds
+    nothing of, label and all, and the table's frame is as tall as the rows
+    left: an ex-Alts proposal shows fixed income and equities alone."""
+    lines = [('Fixed income', '{{fxFixedIncome}}'), ('Equities', '{{fxEquities}}'),
+             ('Hedge funds', '{{fxHedgeFunds}}'), ('Private assets', '{{fxPrivateAssets}}')]
+
+    def edit(prs):
+        for slide in prs.slides:
+            if any('{{benchmark}}' in (sh.text_frame.text if sh.has_text_frame else '') for sh in slide.shapes):
+                frame = slide.shapes.add_table(5, 2, Inches(0.5), Inches(4), Inches(5), Inches(2.5))
+                table = frame.table
+                table.cell(0, 0).text, table.cell(0, 1).text = 'Asset class', 'Hedge ratio'
+                for row, (label, field) in enumerate(lines, start=1):
+                    table.cell(row, 0).text, table.cell(row, 1).text = label, field
+                frame.name = 'FX table'
+                return
+        raise AssertionError('no Defining the Mandate slide')
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, _template(tmp_path, edit))
+    monkeypatch.setattr(pptWriter, '_mandateWords', lambda model, basis, results: {
+        'baseCurrency': 'GBP', 'riskProfile': 'Moderate ex-Alts', 'benchmark': BENCHMARK,
+        'fxFixedIncome': '100%', 'fxEquities': '50%',
+        'fxHedgeFunds': houseTemplate.DROP, 'fxPrivateAssets': houseTemplate.DROP})
+    prs = Presentation(io.BytesIO(_deck()))
+    slide = next(sl for sl, t in zip(prs.slides, _titles(prs)) if t == 'Defining the Mandate')
+    frame = next(sh for sh in slide.shapes if sh.name == 'FX table')
+    rows = [[c.text for c in row.cells] for row in frame.table.rows]
+    assert rows == [['Asset class', 'Hedge ratio'], ['Fixed income', '100%'], ['Equities', '50%']]
+    assert frame.height == sum(row.height for row in frame.table.rows), 'the frame as tall as the rows left'
+
+
 def test_the_slides_file_holds_the_five_alone():
     path = SLIDES_FILE
     found = houseTemplate.report(path)

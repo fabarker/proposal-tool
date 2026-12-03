@@ -123,12 +123,41 @@ def test_a_benchmark_without_a_split_is_refused_naming_why(tmp_path, monkeypatch
         _deck()
 
 
-def test_a_shape_so_named_must_be_a_chart(tmp_path):
+def test_an_empty_shape_so_named_is_where_the_tool_draws_its_doughnut(tmp_path, monkeypatch):
+    """(D280) A rectangle named tool: benchmark-mix, not a chart, is replaced
+    by the tool's own doughnut in its place and size: Bonds in the brand's
+    navy, Equity in its blue, each share in the legend beneath."""
+    from pptx.oxml.ns import qn
+    box = {}
+
     def edit(prs):
-        shape = prs.slides[1].shapes.add_shape(1, Inches(1), Inches(1), Inches(1), Inches(1))
-        shape.name = 'tool: benchmark-mix'
-    found = houseTemplate.report(_template(tmp_path, edit))
-    assert any('is not a chart' in p for p in found['problems'])
+        for slide in prs.slides:
+            if any('{{benchmark}}' in (s.text_frame.text if s.has_text_frame else '') for s in slide.shapes):
+                shape = slide.shapes.add_shape(1, Inches(6.5), Inches(3), Inches(2.5), Inches(2.2))
+                shape.name = 'tool: benchmark-mix'
+                box['at'] = (shape.left, shape.top, shape.width, shape.height)
+                return
+        raise AssertionError('no Defining the Mandate slide')
+    path = _template(tmp_path, edit)
+    assert houseTemplate.report(path)['problems'] == []
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, path)
+    monkeypatch.setattr(pb, 'entryForPortfolio',
+                        lambda keyStr, hedging, table=None: {'benchmark': BENCHMARK, 'mix': (62.5, 37.5)})
+    prs = Presentation(io.BytesIO(_deck()))
+    slide = _mandateSlide(prs)
+    assert not any('tool:' in s.name for s in slide.shapes), 'the rectangle is gone'
+    frame = next(s for s in slide.shapes if s.has_chart)
+    assert frame.name == 'Benchmark mix' and (frame.left, frame.top, frame.width, frame.height) == box['at']
+    chart = frame.chart
+    assert chart.chart_type == XL_CHART_TYPE.DOUGHNUT and chart.has_legend
+    plot = chart.plots[0]
+    assert list(plot.categories) == ['Bonds 62.5%', 'Equity 37.5%']
+    assert [round(v, 4) for v in plot.series[0].values] == [0.625, 0.375]
+    colours = [p.format.fill.fore_color.rgb for p in plot.series[0].points]
+    assert [str(c) for c in colours] == ['092C61', '7297C5']
+    assert chart._chartSpace.find('.//' + qn('c:holeSize')).get('val') == str(houseTemplate.MIX_HOLE)
+    frame_fill = chart._chartSpace.find(qn('c:spPr'))
+    assert frame_fill is not None and frame_fill.find(qn('a:noFill')) is not None, 'no frame of its own'
 
 
 def test_the_console_fills_a_split_from_the_benchmarks_name():
