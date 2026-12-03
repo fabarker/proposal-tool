@@ -52,7 +52,7 @@ from pptx.oxml import parse_xml
 from pptx.oxml.ns import qn
 from pptx.util import Emu, Pt
 
-from . import fees, houseFonts, houseTemplate, sheetDoc
+from . import exportLock, fees, houseFonts, houseTemplate, sheetDoc
 from . import otherCharges as _charges
 from .fontMetrics import METRICS as _METRICS
 from .sheetDoc import SheetDoc, paginate, renderNumber
@@ -1866,7 +1866,9 @@ def writeDeck(basis, mandate, results, sleevesMap, autoCategories,
     _describe(presentation, basis, proposalId, model)
     _houseTheme(presentation)
     _embedFonts(presentation)
-    _protectDeck(presentation)
+    # locked unless an admin has switched the lock off (D272)
+    if exportLock.locked():
+        _protectDeck(presentation)
     buffer = io.BytesIO()
     presentation.save(buffer)
     return buffer.getvalue()
@@ -2072,7 +2074,9 @@ def _writeOnTemplate(path, basis, mandate, results, model, assets, includeFees, 
     presentation.core_properties.last_modified_by = 'PMG Proposal Tool'
     presentation.core_properties.created = datetime.datetime.now().replace(microsecond=0)
     presentation.core_properties.revision = 1
-    _protectDeck(presentation)
+    # locked unless an admin has switched the lock off (D272)
+    if exportLock.locked():
+        _protectDeck(presentation)
     buffer = io.BytesIO()
     presentation.save(buffer)
     return buffer.getvalue()

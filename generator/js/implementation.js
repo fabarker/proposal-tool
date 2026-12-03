@@ -3925,7 +3925,8 @@ function renderView() {
         : '<p>Generates the Portfolios, Risk Dashboard, Assumptions and Implementation sheets')
     + ' from the persisted scenario, as an Excel workbook '
     + 'and a PowerPoint presentation of the same tables — delivered together '
-    + 'in one .zip under one Proposal UID, both protected.'
+    + 'in one .zip under one Proposal UID, '
+    + (App.exportLocked() ? 'both protected.' : 'both open to editing.')
     + (custom ? ' The strategic portfolios set beside it on the allocation step go in as comparisons; '
         + 'nobody analysed the custom portfolio, so its figures are estimates and say so.'
         : portfolioBalance().departs ? ' The custom sleeves moved the weights away from the strategic '

@@ -35,18 +35,19 @@ from __future__ import annotations
 
 import json
 
-from . import (assetClassOrder, customAccess, feeCard, fxHedging, implementationTypes, fundingSplit, mandateCodes, overlayRules, portfolioBenchmarks,
+from . import (assetClassOrder, customAccess, exportLock, feeCard, fxHedging, implementationTypes, fundingSplit, mandateCodes, overlayRules, portfolioBenchmarks,
                privateMarkets, products, restrictions, sleeveRepo, sleeveRules)
 
 AREAS = ['sleeves', 'products', 'fees', 'overlays', 'funding', 'availability', 'access', 'minimums',
-         'restrictions', 'mandateCodes', 'benchmarks', 'types', 'classOrder', 'fxHedging']
+         'restrictions', 'mandateCodes', 'benchmarks', 'types', 'classOrder', 'fxHedging',
+         'exportLock']
 AREA_LABELS = {'sleeves': 'Sleeves', 'products': 'Products', 'fees': 'Fee card',
                'overlays': 'Overlay rules', 'funding': 'Funding split',
                'availability': 'Sleeves offered', 'access': 'Custom workflows for PWAs',
                'minimums': 'Private markets minimums', 'restrictions': 'Investment restrictions',
                'mandateCodes': 'Mandate codes', 'benchmarks': 'Portfolio benchmarks',
                'types': 'Implementation types', 'classOrder': 'Asset class order',
-               'fxHedging': 'FX hedging'}
+               'fxHedging': 'FX hedging', 'exportLock': 'Locking of exports'}
 _RANK = {a: i for i, a in enumerate(AREAS)}
 #: every action any area records, in the order the feed's chips offer them
 ACTIONS = ['created', 'updated', 'imported', 'reverted', 'deleted', 'withdrawn', 'removed',
@@ -301,6 +302,7 @@ def _others(conn) -> list:
             + _settingEntries(conn, implementationTypes.KIND, 'types')
             + _settingEntries(conn, assetClassOrder.KIND, 'classOrder')
             + _settingEntries(conn, fxHedging.KIND, 'fxHedging')
+            + _settingEntries(conn, exportLock.KIND, 'exportLock')
             + _minimumEntries(conn) + _restrictionEntries(conn) + _mandateCodeEntries(conn)
             + _benchmarkEntries(conn))
 

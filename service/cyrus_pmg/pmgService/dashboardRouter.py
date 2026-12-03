@@ -52,6 +52,7 @@ from cyrus_pmg.pmgService.scenario import assetClassOrder, implementationTypes
 from cyrus_pmg.pmgService.scenario import fxHedging
 from cyrus_pmg.pmgService.scenario.rules import validateVariantCurrency, variantOffersCurrency
 from cyrus_pmg.pmgService.scenario import constructionConditions
+from cyrus_pmg.pmgService.scenario import exportLock
 
 router = APIRouter(dependencies=[Depends(requireAuth)])
 
@@ -196,6 +197,8 @@ def getScenarioSchema(request: Request, currency: str = 'USD', hedging: str = 'H
         # Copied for the same reason as the capabilities.
         options = dict(schema.get('options') or {})
         options['accountRequest'] = accountRequests.options()
+        # whether a download is delivered locked, so the export card says so (D272)
+        options['exportLocked'] = exportLock.locked()
         schema['options'] = options
         # Where this caller may build a custom sleeve (D170): every category
         # a sleeve is picked for, for an admin always and for a PWA while an
@@ -432,6 +435,8 @@ def getRepository(caller=Depends(requireAdmin)):
             'catalogue': products.describeSource(),
             # whether PWAs may enter the custom workflows at all (D172)
             'customAccess': customAccess.describe(),
+            # whether a download is delivered locked (D272)
+            'exportLock': exportLock.describe(),
             # the types an edition may name a custodian under (D195)
             'custodyTypes': entities.custodyTypes(),
             # the notices a sleeve or a product attached raises (D199)
@@ -593,6 +598,19 @@ def setCustomAccess(payload: dict = Body(...), caller=Depends(requireAdmin)):
     try:
         customAccess.setPwas(payload.get('open'), user=caller.kerberos)
         return {'customAccess': customAccess.describe()}
+    except ValidationError as exc:
+        return _validationError(exc)
+
+
+@router.post('/scenario/repository/export-lock')
+def setExportLock(payload: dict = Body(...), caller=Depends(requireAdmin)):
+    """Lock what is downloaded from now on, or deliver it open, {locked}
+    (D272): locked, the workbook's sheets are protected and the deck carries a
+    password to modify and is marked final; open, neither. Each change is a
+    revision on the record, shown in the Activity tab."""
+    try:
+        exportLock.setLocked(payload.get('locked'), user=caller.kerberos)
+        return {'exportLock': exportLock.describe()}
     except ValidationError as exc:
         return _validationError(exc)
 

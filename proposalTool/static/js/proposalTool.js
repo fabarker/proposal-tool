@@ -6146,6 +6146,13 @@ return {
   mayBuildPortfolio: mayBuildPortfolio,
   syncAnchorBase: syncAnchorBase,
   catColor: catColor,
+  /* whether a download is delivered locked (D272), as the schema said; the
+     console's switch sets it here too, so the export card follows at once */
+  exportLocked: function () { return opt('options.exportLocked', true) !== false; },
+  setExportLocked: function (on) {
+    if (!state.schema) return;
+    state.schema.options = Object.assign({}, state.schema.options || {}, { exportLocked: !!on });
+  },
   riskLabel: riskLabel,
   removeComparison: removeComparison,
   variant: function () { return state.variant; },
@@ -10304,7 +10311,8 @@ function renderView() {
         : '<p>Generates the Portfolios, Risk Dashboard, Assumptions and Implementation sheets')
     + ' from the persisted scenario, as an Excel workbook '
     + 'and a PowerPoint presentation of the same tables — delivered together '
-    + 'in one .zip under one Proposal UID, both protected.'
+    + 'in one .zip under one Proposal UID, '
+    + (App.exportLocked() ? 'both protected.' : 'both open to editing.')
     + (custom ? ' The strategic portfolios set beside it on the allocation step go in as comparisons; '
         + 'nobody analysed the custom portfolio, so its figures are estimates and say so.'
         : portfolioBalance().departs ? ' The custom sleeves moved the weights away from the strategic '
@@ -15968,6 +15976,40 @@ function svAccessHtml() {
     + (ca.updatedBy ? '<small>Last changed by ' + esc(ca.updatedBy) + ', ' + esc(shortDateTime(ca.updatedAt)) + '</small>' : '')
     + '</div>';
 }
+/* Lock exported content (D272): on, a download's workbook is protected and
+   its deck password-protected and marked final, as every download was; off,
+   both are delivered open to editing. One admin switch, in the header, so it
+   is in reach from every view; it decides the files downloaded from then on. */
+function exportLockHtml(d) {
+  var el = d.exportLock; if (!el) return '';
+  var on = el.locked !== false;
+  return '<span class="repo-lock">'
+    + '<button type="button" class="sv-cswitch' + (on ? ' on' : '') + '" data-exportlock data-to="' + (on ? '0' : '1') + '"'
+    + ' aria-pressed="' + on + '"' + (repo.saving ? ' disabled' : '')
+    + ' title="' + esc((on ? 'On: the workbook and deck from Download proposal are protected; the deck needs a password to edit and is marked final.'
+                          : 'Off: the workbook and deck from Download proposal open with no password and can be edited.')
+        + ' The repository\'s own exports are never locked.'
+        + (el.updatedBy ? ' Last changed by ' + el.updatedBy + ', ' + shortDateTime(el.updatedAt) + '.' : '')) + '">'
+    + 'Lock exported content: <b>' + (on ? 'On' : 'Off') + '</b><i aria-hidden="true"></i></button></span>';
+}
+async function setExportLock(lock) {
+  if (repo.saving) return;
+  repo.saving = true; repo.error = null; render();
+  try {
+    var r = await api('POST', '/scenario/repository/export-lock', { locked: lock });
+    if (!r) return;
+    if (!r.ok) {
+      repo.error = r.body.error || ('Could not change the locking of exports (' + r.status + ')');
+    } else {
+      repo.data.exportLock = r.body.exportLock;
+      if (App.setExportLocked) App.setExportLocked(lock);
+      sv.focus = '[data-exportlock]';
+      App.announce('polite', lock ? 'Downloads are locked: the workbook is protected and the deck needs a password to edit.'
+        : 'Downloads are open: the workbook and the deck can be edited.');
+    }
+  } catch (err) { repo.error = err.message; }
+  repo.saving = false; render();
+}
 async function setCustomAccess(open) {
   if (repo.saving) return;
   repo.saving = true; repo.error = null; render();
@@ -18434,11 +18476,12 @@ var ACT_AREAS = [['sleeves', 'Sleeves'], ['products', 'Products'], ['fees', 'Fee
                  ['overlays', 'Overlay rules'], ['funding', 'Funding split'], ['availability', 'Sleeves offered'],
                  ['access', 'Custom workflows for PWAs'], ['minimums', 'Private markets minimums'],
                  ['restrictions', 'Investment restrictions'], ['types', 'Implementation types'],
-                 ['classOrder', 'Asset class order'], ['fxHedging', 'FX hedging']];
+                 ['classOrder', 'Asset class order'], ['fxHedging', 'FX hedging'], ['exportLock', 'Locking of exports']];
 var ACT_AREA_WORDS = { products: 'Products', fees: 'Fee card', overlays: 'Overlay rules', funding: 'Funding split',
                        availability: 'Sleeves offered', access: 'Custom workflows for PWAs',
                        minimums: 'Private markets minimums', restrictions: 'Investment restrictions',
-                       types: 'Implementation types', classOrder: 'Asset class order', fxHedging: 'FX hedging' };
+                       types: 'Implementation types', classOrder: 'Asset class order', fxHedging: 'FX hedging',
+                       exportLock: 'Locking of exports' };
 function actOtherHtml(e) {
   var label = ACTION_LABELS[e.action] || e.action;
   var who = e.actor === 'seed' || e.actor === 'system' ? '' : e.actor;
@@ -21137,7 +21180,8 @@ function render() {
     /* what the date is OF (A3): it is the product catalogue's, and on the
        sleeves view it sat directly over a sleeve carrying its own saved-on
        line, where an unlabelled date reads as that sleeve's */
-    header += '<span class="repo-src">Catalogue last edited ' + esc(shortDate(d.catalogue.lastEditedAt)) + '</span>';
+    header += exportLockHtml(d)
+      + '<span class="repo-src">Catalogue last edited ' + esc(shortDate(d.catalogue.lastEditedAt)) + '</span>';
   }
   header += '<button type="button" class="dlg-close" id="repoclose" data-repoclose aria-label="Close">×</button></div>';
 
@@ -26604,7 +26648,7 @@ document.addEventListener('click', function (e) {
     + '[data-ntcremoveyes],[data-ntcrestore],[data-ntcadd],[data-ntcrm],[data-pmm],[data-aor],[data-aormove],[data-aoc],[data-aosub],[data-pbm],'
     + '[data-svmode],[data-svtile],[data-svcard],[data-svcrumb],[data-svedit],[data-svcancel],[data-svrow],[data-svclose],[data-svprod],[data-svprodclose],[data-svprodcat],'
     + '[data-svsort],[data-svcompare],[data-svcmpclose],[data-svclearticks],[data-svexport],[data-svshare],[data-svsplit],[data-svunshare],[data-svopen],'
-    + '[data-svkeptopen],[data-svkeptdrop],[data-svreload],[data-repomenukeep],[data-reporemoveyes],[data-svoffer],[data-svaccess],'
+    + '[data-svkeptopen],[data-svkeptdrop],[data-svreload],[data-repomenukeep],[data-reporemoveyes],[data-svoffer],[data-svaccess],[data-exportlock],'
     + '[data-reponew],[data-repoadd],[data-reporm],[data-repomove],[data-svmove],[data-svorder],[data-repopick],[data-repochoose],[data-reposave],'
     + '[data-ncstart],[data-nccat],[data-ncsrc],[data-nckeepmine],[data-ncreplace],[data-ncadd],[data-ncspread],[data-nccreate],[data-nccancel],'
     + '[data-ncdlgclose],[data-ncdlgscrim],[data-ncusename],[data-ncdscope],[data-ncdclear],[data-ncdsort],[data-ncdrow],[data-ncdadd],'
@@ -26745,6 +26789,7 @@ document.addEventListener('click', function (e) {
   if (ds.svoffer !== undefined) { setOffered(parseInt(ds.svoffer, 10), ds.to === '1'); return; }
   /* the custom workflows (D172): opened to PWAs or closed */
   if (ds.svaccess !== undefined) { setCustomAccess(ds.to === '1'); return; }
+  if (ds.exportlock !== undefined) { setExportLock(ds.to === '1'); return; }
   if (ds.svopen !== undefined) { sv.compare = false; svOpen(parseInt(ds.svopen, 10)); return; }
   /* where it is offered (D179): shared with a type, a type given a copy of its own, or left out */
   if (ds.svshare !== undefined) { svTypeAction(repo.draft && repo.draft.id, 'share', ds.svshare); return; }

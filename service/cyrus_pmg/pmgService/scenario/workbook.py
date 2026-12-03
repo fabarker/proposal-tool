@@ -53,6 +53,7 @@ from . import assetClassOrder as _assetClassOrder
 from . import customSleeves as _custom
 from . import products as _products
 from . import constructionConditions as _conditions
+from . import exportLock as _exportLock
 from . import fees, fundingSplit, overlayRules, rules
 from . import portfolio_weights as pw
 from .payloads import roundWeightsLargestRemainder
@@ -907,12 +908,15 @@ def writeWorkbook(basis, mandate, results, sleevesMap, autoCategories,
     # Enhancements that add nothing to the grid and cost nothing to read: a
     # coloured tab per sheet, a sensible print setup, and the proposal's own
     # identity in the file's properties.
+    # locked unless an admin has switched the lock off (D272)
+    locked = _exportLock.locked()
     for name in book.sheetnames:
         sheet = book[name]
         # the figures are ours; the presentation is the reader's (D98). Every
         # sheet, the hidden chart data included - editing that would leave the
         # doughnuts disagreeing with the table they were drawn from.
-        protectSheet(sheet)
+        if locked:
+            protectSheet(sheet)
         sheet.sheet_properties.tabColor = _NAVY
         sheet.page_setup.orientation = 'landscape'
         sheet.page_setup.fitToWidth = 1

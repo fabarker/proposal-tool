@@ -2331,6 +2331,10 @@ tr.grand td small.cp-left{color:#FDE8E8}
   color:var(--ink-2);border-radius:8px;padding:0 6px;line-height:16px;display:inline-block;vertical-align:middle}
 .rn-grp.on>.rn-btn .n{background:rgba(255,255,255,.22);color:#FFF}
 .repo-h .repo-src{margin-left:auto}
+/* the Lock exported content switch (D272), just left of the catalogue's date */
+.repo-h .repo-lock{margin-left:auto;display:inline-flex}
+.repo-h .repo-lock + .repo-src{margin-left:0}
+.repo-lock .sv-cswitch{font-size:12.5px;white-space:nowrap;--sv-frame:var(--line-strong)}
 .dialog.repo .dlg-close{position:static;margin-left:4px}
 .repo-b{display:grid;grid-template-columns:232px 300px minmax(0,1fr);min-height:0}
 /* The Sleeves view at the catalogue's width, so switching between the two

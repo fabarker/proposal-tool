@@ -495,7 +495,7 @@ def test_the_new_routes_are_admin_only_and_the_count_is_thirty_seven():
     # the MAP benchmarks' seven (D211); the listings' order (D214); the library export (D221);
     # the asset class order's two (D240); the implementation types' two (D241); FX hedging's two (D244),
     # its write gone again (D261); the construction conditions' four (D264)
-    assert len(found) == 107
+    assert len(found) == 108
     assert 'requireAdmin' in found[('/scenario/repository/construction-conditions', ('PUT',))]
     assert ('/scenario/repository/mandates/import', ('POST',)) not in found
     assert 'requireAdmin' in found[('/scenario/repository/sleeves/{sleeveId}/editions', ('POST',))]

@@ -6052,6 +6052,13 @@ return {
   mayBuildPortfolio: mayBuildPortfolio,
   syncAnchorBase: syncAnchorBase,
   catColor: catColor,
+  /* whether a download is delivered locked (D272), as the schema said; the
+     console's switch sets it here too, so the export card follows at once */
+  exportLocked: function () { return opt('options.exportLocked', true) !== false; },
+  setExportLocked: function (on) {
+    if (!state.schema) return;
+    state.schema.options = Object.assign({}, state.schema.options || {}, { exportLocked: !!on });
+  },
   riskLabel: riskLabel,
   removeComparison: removeComparison,
   variant: function () { return state.variant; },

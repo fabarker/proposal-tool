@@ -451,6 +451,7 @@ def test_every_repository_route_requires_the_admin_role():
         ('/scenario/repository/custom-portfolios/awaiting', ('GET',)),
         # the one switch for PWAs (D172)
         ('/scenario/repository/custom-access', ('POST',)),
+        ('/scenario/repository/export-lock', ('POST',)),
         ('/scenario/repository/sleeves/{sleeveId}/history', ('GET',)),
         ('/scenario/repository/sleeves/{sleeveId}/restore', ('POST',)),
         ('/scenario/repository/sleeves/{sleeveId}/revert', ('POST',)),
