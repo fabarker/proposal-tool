@@ -25,6 +25,9 @@ tool's slides go where the template marks them, and nowhere else:
   takes the field's own formatting;
 * an AREA, a shape named ``tool: <table>``, is replaced by that table, drawn
   in the shape's place and size;
+* a CHART of the template's own named ``tool: <chart>`` keeps its look and
+  takes the proposal's figures: ``tool: benchmark-mix``, a two-slice chart,
+  the benchmark's split between bonds and equity (D278);
 * a CONDITION, a notes line ``tool: when fees`` (``casp``, ``strategic``,
   ``private markets``), keeps its slide only for a proposal it applies to,
   and ``tool: template only`` keeps it out of every deck.
@@ -70,6 +73,8 @@ SLIDES = ('cover', 'comparing-allocations', 'risk-return', 'implemented-model',
 #: the tables the tool can draw into an area on one of the template's slides
 AREAS = ('comparing-allocations', 'risk-return', 'fee-ladder', 'assumptions', 'implemented-model',
          'composition', 'fee-structure')
+#: the template's own charts the tool fills with a proposal's figures (D278)
+CHARTS = ('benchmark-mix',)
 #: what a slide's presence may turn on
 CONDITIONS = ('fees', 'casp', 'product pricing', 'strategic', 'private markets')
 TEMPLATE_ONLY = 'template only'
@@ -80,7 +85,9 @@ FIELDS = ('weightedCost', 'advisoryFee', 'productCost', 'totalCost', 'initialCos
           # Defining the Mandate (D244): the base currency, the risk profile
           # in words, the benchmark, and each asset group's FX hedging
           'baseCurrency', 'riskProfile', 'benchmark',
-          'fxFixedIncome', 'fxEquities', 'fxHedgeFunds', 'fxPrivateAssets')
+          'fxFixedIncome', 'fxEquities', 'fxHedgeFunds', 'fxPrivateAssets',
+          # the benchmark's split between bonds and equity (D278)
+          'benchmarkBonds', 'benchmarkEquity')
 #: a field's figure for a proposal that has no such line - an asset group
 #: it holds nothing of: the paragraph the field stands in is taken out
 DROP = object()
@@ -223,6 +230,7 @@ class TemplateSlide:
         self.templateOnly = False
         self.conditions = []
         self.areas = []                     # (shape, name)
+        self.charts = []                    # names of the charts it fills (D278)
         self.fields = []
         frame = _notesFrame(slide)
         lines = [p.text for p in frame.paragraphs] if frame is not None else []
@@ -249,10 +257,17 @@ class TemplateSlide:
                 problems.append('Slide {}: "tool: {}" is not a slide the tool makes; the '
                                 'slides are {}.'.format(number, mark, ', '.join(SLIDES)))
         for shape, name, grouped in _areaShapes(slide.shapes):
+            if name in CHARTS:
+                if not getattr(shape, 'has_chart', False):
+                    problems.append('Slide {}: "{}" names a chart the tool fills, but the shape is '
+                                    'not a chart; give the name to the chart itself.'.format(number, shape.name))
+                elif name not in self.charts:
+                    self.charts.append(name)
+                continue
             if name not in AREAS:
                 problems.append('Slide {}: the shape "{}" names a table the tool does not '
-                                'draw; the tables are {}.'.format(number, shape.name,
-                                                                  ', '.join(AREAS)))
+                                'draw; the tables are {}, and the charts it fills {}.'.format(
+                                    number, shape.name, ', '.join(AREAS), ', '.join(CHARTS)))
             elif grouped:
                 problems.append('Slide {}: the area "{}" is inside a group; ungroup it so '
                                 'its place on the slide is its own.'.format(number, shape.name))
@@ -427,6 +442,7 @@ class Template:
                 continue
             for page in [slide] + copies:
                 _fillFields(page, templateSlide.number, values)
+                _fillCharts(page, templateSlide.number, values)
             final.append(element)
             if copies:
                 more = [_idOf(presentation, made) for made in copies]
@@ -631,7 +647,47 @@ _MISSING = {
     'productCost': ': it is not priced',
     'totalCost': ': it is not priced',
     'benchmark': ': the MAP Benchmarks table has none for this portfolio',
+    'benchmarkBonds': ': the MAP Benchmarks table gives its benchmark no bonds/equity split',
+    'benchmarkEquity': ': the MAP Benchmarks table gives its benchmark no bonds/equity split',
 }
+
+
+def _fillCharts(slide, number: int, values: dict) -> None:
+    """Each of the slide's charts named ``tool: benchmark-mix`` given the
+    benchmark's split (D278): its two slices' values replaced, as shares of
+    one, everything else about it - colours, hole, legend, labels - left as
+    the template has it. A slice named for bonds (or fixed income) takes the
+    bonds' share and one named for equity the equity's; otherwise the first
+    slice is bonds. The chart's tool: name comes off."""
+    from pptx.chart.data import CategoryChartData
+    for shape, name, _ in list(_areaShapes(slide.shapes)):
+        if name != 'benchmark-mix' or not getattr(shape, 'has_chart', False):
+            continue
+        mix = values.get('benchmarkMix')
+        if not mix:
+            raise TemplateError('Slide {}: the chart "{}" has no figures for this proposal{}.'.format(
+                number, shape.name, _MISSING['benchmarkBonds']))
+        chart = shape.chart
+        plot = chart.plots[0]
+        labels = [str(c) for c in plot.categories]
+        if len(labels) != 2:
+            raise TemplateError('Slide {}: the chart "{}" has {} slices; it needs two, bonds and '
+                                'equity.'.format(number, shape.name, len(labels)))
+        bonds, equity = mix
+
+        def share(label, position):
+            word = label.lower()
+            if 'bond' in word or 'fixed' in word:
+                return bonds
+            if 'equit' in word or 'stock' in word:
+                return equity
+            return bonds if position == 0 else equity
+        data = CategoryChartData(number_format='0%')
+        data.categories = labels
+        data.add_series(plot.series[0].name if len(plot.series) else 'Benchmark',
+                        [share(label, i) / 100.0 for i, label in enumerate(labels)])
+        chart.replace_data(data)
+        shape.name = 'Benchmark mix'
 
 
 def _fillFields(slide, number: int, values: dict) -> None:
@@ -724,7 +780,7 @@ def report(path: str = None, layoutName: str = None) -> dict:
             'type': str(ph.placeholder_format.type).split()[0], 'box': _box(ph)}
     slides = [{'number': s.number, 'marker': s.marker, 'templateOnly': s.templateOnly,
                'conditions': list(s.conditions), 'areas': [n for _, n in s.areas],
-               'fields': list(s.fields)} for s in template.slides]
+               'charts': list(s.charts), 'fields': list(s.fields)} for s in template.slides]
     # without a cover marker the template's own cover stands: nothing is added
     # nor is a slide whose table the template draws in an area of its own
     missing = [name for name in SLIDES if name != 'cover' and name not in template.markers
@@ -791,6 +847,7 @@ def _printReport(found: dict) -> int:
             marks.append('marker: ' + s['marker'])
         marks += ['when ' + c for c in s['conditions']]
         marks += ['area: ' + a for a in s['areas']]
+        marks += ['chart: ' + c for c in s.get('charts', [])]
         marks += ['{{' + f + '}}' for f in s['fields']]
         out('  {:>3}  {}\n'.format(s['number'], '; '.join(marks) if marks else 'left as it is'))
     if not any(s['marker'] == 'cover' for s in found['slides']):

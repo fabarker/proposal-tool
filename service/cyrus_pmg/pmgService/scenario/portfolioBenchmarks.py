@@ -25,9 +25,15 @@ Excel, or a file loaded whole - Benchmark, Currency, Risk, Hedging and
 Mnemonic. Every change is a revision with who, when, an optional note and
 what moved, and an earlier revision can be put back.
 
+Each row may also carry the benchmark's split between bonds and equity, in
+percent, the two adding to 100 (D278): the Defining the Mandate slide draws
+it as a doughnut beside the benchmark's name. Given one, the other is the
+rest of 100; a row without one has none to draw.
+
 Storage. The ``policies`` and ``policyHistory`` tables (sleeveRepo, schema 4)
 under the kind 'portfolioBenchmarks' and the one scope '*', as {rows:
-[{currency, risk, hedging, benchmark, mnemonic}]} in the table's order. A
+[{currency, risk, hedging, benchmark, mnemonic, bonds, equity}]} in the
+table's order; a row stored before the split reads with none. A
 revision from before, in another shape, reads as no rows, and a row stored
 for Equity Not Hedged is not read. Until the first save there is no table.
 A read never writes.
@@ -55,14 +61,16 @@ MAX_ROWS = 2000
 CHANGES_SHOWN = 40
 CURRENCIES = saaKeys.CURRENCIES
 #: the file's columns, matched by name whatever the case or spacing
-COLUMNS = ('Benchmark', 'Currency', 'Risk', 'Hedging', 'Mnemonic')
+COLUMNS = ('Benchmark', 'Currency', 'Risk', 'Hedging', 'Mnemonic', 'Bonds %', 'Equity %')
 _HEADS = {'benchmark': 'benchmark', 'benchmarkname': 'benchmark', 'name': 'benchmark',
           'currency': 'currency', 'basecurrency': 'currency', 'ccy': 'currency',
           'risk': 'risk', 'risklevel': 'risk', 'riskprofile': 'risk',
           'hedging': 'hedging', 'hedgingpolicy': 'hedging', 'currencyhedgingpolicy': 'hedging',
-          'mnemonic': 'mnemonic', 'benchmarkmnemonic': 'mnemonic', 'ticker': 'mnemonic', 'code': 'mnemonic'}
+          'mnemonic': 'mnemonic', 'benchmarkmnemonic': 'mnemonic', 'ticker': 'mnemonic', 'code': 'mnemonic',
+          'bonds': 'bonds', 'bond': 'bonds', 'bondspct': 'bonds', 'fixedincome': 'bonds',
+          'equity': 'equity', 'equities': 'equity', 'equitypct': 'equity'}
 _REQUIRED = ('benchmark', 'currency', 'risk', 'hedging')
-FIELDS = ('benchmark', 'currency', 'risk', 'hedging', 'mnemonic')
+FIELDS = ('benchmark', 'currency', 'risk', 'hedging', 'mnemonic', 'bonds', 'equity')
 #: a hedging policy whose portfolios take another policy's row (D216)
 READS_AS = {'Equity Not Hedged': 'Unhedged'}
 
@@ -220,11 +228,24 @@ def _byCell(table) -> dict:
     return {rowKey(r): r for r in table['rows']}
 
 
+def mixOfRow(row):
+    """(bonds, equity) in percent, as numbers, or None where the row has no
+    split (D278)."""
+    if not row or row.get('bonds') in (None, '') or row.get('equity') in (None, ''):
+        return None
+    try:
+        return float(row['bonds']), float(row['equity'])
+    except (TypeError, ValueError):
+        return None
+
+
 def entryFor(cellKey, table=None):
-    """{benchmark, mnemonic} of a portfolio, or None where it has no row."""
+    """{benchmark, mnemonic, mix} of a portfolio, or None where it has no
+    row; mix is (bonds, equity) or None."""
     table = current() if table is None else table
     found = _byCell(table).get(cellKey)
-    return {'benchmark': found['benchmark'], 'mnemonic': found['mnemonic']} if found else None
+    return ({'benchmark': found['benchmark'], 'mnemonic': found['mnemonic'], 'mix': mixOfRow(found)}
+            if found else None)
 
 
 def benchmarkFor(cellKey, table=None) -> str:
@@ -254,6 +275,16 @@ def mnemonicOf(benchmark, table=None) -> str:
         if r['benchmark'] == benchmark and r['mnemonic']:
             return r['mnemonic']
     return ''
+
+
+def mixOf(benchmark, table=None):
+    """The bond/equity split the table gives a benchmark by its name, or
+    None where it holds none: a custom portfolio's, chosen by name (D278)."""
+    table = current() if table is None else table
+    for r in table['rows']:
+        if r['benchmark'] == benchmark and mixOfRow(r):
+            return mixOfRow(r)
+    return None
 
 
 def choices(table=None) -> list:
@@ -291,6 +322,40 @@ def _takesAnother(raw):
     return named if named in READS_AS else None
 
 
+def _percent(raw):
+    """A share as a number of percent from what was typed or pasted - 60,
+    60%, 0.6 meaning 60% when every share is a fraction is not guessed at -
+    or None where blank; ValueError where it is not a number."""
+    text = _text(raw).replace('%', '').strip()
+    if not text:
+        return None
+    return float(text)
+
+
+def _shown(value) -> str:
+    return ('%.1f' % value).rstrip('0').rstrip('.')
+
+
+def _split(raw, where) -> tuple:
+    """(bonds, equity, [problems]) as stored text: both blank, or two shares
+    of 0 to 100 adding to 100 - one given, the other is the rest (D278)."""
+    try:
+        bonds, equity = _percent(raw.get('bonds')), _percent(raw.get('equity'))
+    except ValueError:
+        return '', '', ['{}: Bonds % and Equity % are numbers.'.format(where)]
+    if bonds is None and equity is None:
+        return '', '', []
+    if bonds is None:
+        bonds = 100.0 - equity
+    if equity is None:
+        equity = 100.0 - bonds
+    if not (0 <= bonds <= 100 and 0 <= equity <= 100):
+        return '', '', ['{}: Bonds % and Equity % are each between 0 and 100.'.format(where)]
+    if abs(bonds + equity - 100.0) > 0.05:
+        return '', '', ['{}: Bonds % and Equity % add to {}, not 100.'.format(where, _shown(bonds + equity))]
+    return _shown(bonds), _shown(equity), []
+
+
 def _clean(raw, where) -> tuple:
     """(row, [problems]) for one row as given: each part named, the
     currency, risk level and hedging policy ones on offer, the benchmark and
@@ -316,8 +381,10 @@ def _clean(raw, where) -> tuple:
         problems.append('{}: keep the benchmark to {} characters.'.format(where, BENCHMARK_MAX))
     if len(mnemonic) > MNEMONIC_MAX:
         problems.append('{}: keep the mnemonic to {} characters.'.format(where, MNEMONIC_MAX))
+    bonds, equity, bad = _split(raw, where)
+    problems.extend(bad)
     return ({'benchmark': benchmark, 'currency': currency or '', 'risk': risk or '', 'hedging': hedging or '',
-             'mnemonic': mnemonic}, problems)
+             'mnemonic': mnemonic, 'bonds': bonds, 'equity': equity}, problems)
 
 
 def _check(rows, where) -> tuple:
@@ -442,7 +509,13 @@ def _changes(before, after) -> list:
                 out.append('{}: {} → {}'.format(cellWords(c), a['benchmark'], b['benchmark']))
             if a['mnemonic'] != b['mnemonic']:
                 out.append('{}: mnemonic {} → {}'.format(cellWords(c), a['mnemonic'] or '—', b['mnemonic'] or '—'))
+            if (a.get('bonds'), a.get('equity')) != (b.get('bonds'), b.get('equity')):
+                out.append('{}: bonds/equity {} → {}'.format(cellWords(c), _splitWords(a), _splitWords(b)))
     return out
+
+
+def _splitWords(row) -> str:
+    return '{}/{}'.format(row['bonds'], row['equity']) if row.get('bonds') else '—'
 
 
 def _summary(changes) -> list:
@@ -605,7 +678,10 @@ def revert(revision, note='', user='', base=None) -> dict:
 
 def exportRows() -> list:
     """The table in force as the file it loads from."""
-    return [list(COLUMNS)] + [[r['benchmark'], r['currency'], riskLabel(r['risk']), r['hedging'], r['mnemonic']]
+    def share(text):
+        return float(text) if text else ''
+    return [list(COLUMNS)] + [[r['benchmark'], r['currency'], riskLabel(r['risk']), r['hedging'], r['mnemonic'],
+                               share(r.get('bonds')), share(r.get('equity'))]
                               for r in current()['rows']]
 
 
@@ -622,7 +698,7 @@ def exportWorkbook() -> bytes:
     for c in sheet[1]:
         c.font = Font(bold=True, color='FFFFFF')
         c.fill = PatternFill('solid', fgColor='0B2545')
-    for letter, width in zip('ABCDE', (70, 10, 22, 18, 18)):
+    for letter, width in zip('ABCDEFG', (70, 10, 22, 18, 18, 10, 10)):
         sheet.column_dimensions[letter].width = width
     sheet.freeze_panes = 'A2'
     sheet.auto_filter.ref = sheet.dimensions

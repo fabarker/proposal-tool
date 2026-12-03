@@ -47,8 +47,9 @@ def _upload(tmp_path, rows, name='benchmarks.csv'):
     return base64.b64encode(path.read_bytes()).decode('ascii')
 
 
-def _row(benchmark, currency, risk, hedging, mnemonic=''):
-    return {'benchmark': benchmark, 'currency': currency, 'risk': risk, 'hedging': hedging, 'mnemonic': mnemonic}
+def _row(benchmark, currency, risk, hedging, mnemonic='', bonds='', equity=''):
+    return {'benchmark': benchmark, 'currency': currency, 'risk': risk, 'hedging': hedging, 'mnemonic': mnemonic,
+            'bonds': bonds, 'equity': equity}
 
 
 def _full():
@@ -76,9 +77,10 @@ def test_rows_edited_on_screen_name_each_portfolios_benchmark(store):
                       _row('', '', '', '', '')]}, 'First', user='alice', base=0)
     now = pb.current()
     assert now['revision'] == 1 and len(now['rows']) == 2, 'a wholly blank row is left out'
-    assert pb.entryFor('Moderate|USD|Hedged') == {'benchmark': '60/40 USD', 'mnemonic': 'BM60US'}
+    assert pb.entryFor('Moderate|USD|Hedged') == {'benchmark': '60/40 USD', 'mnemonic': 'BM60US', 'mix': None}
     assert pb.forPortfolio('USD|Moderate|ex-Alts|0', 'Hedged') == '60/40 USD'
-    assert pb.entryForPortfolio('GBP|All Equity|NA|NA', 'Unhedged') == {'benchmark': 'ACWI GBP', 'mnemonic': ''}
+    assert pb.entryForPortfolio('GBP|All Equity|NA|NA', 'Unhedged') == {'benchmark': 'ACWI GBP', 'mnemonic': '',
+                                                                         'mix': None}
     assert pb.forPortfolio('USD|Moderate|Full|0', 'Unhedged') == ''
     assert pb.choices() == ['60/40 USD', 'ACWI GBP'] and pb.mnemonicOf('60/40 USD') == 'BM60US'
     assert len(pb.gaps()) == len(pb.cells()) - 2
@@ -97,7 +99,7 @@ def test_equity_not_hedged_takes_the_unhedged_row(store, tmp_path):
     assert pb.keyOf('USD|Moderate|Full|0', 'Equity Not Hedged') == 'Moderate|USD|Unhedged'
     pb.save({'rows': [_row('60/40 USD', 'USD', 'Moderate', 'Unhedged', 'U60')]}, user='alice', base=0)
     assert pb.entryForPortfolio('USD|Moderate|Core|1', 'Equity Not Hedged') == {'benchmark': '60/40 USD',
-                                                                                'mnemonic': 'U60'}
+                                                                                'mnemonic': 'U60', 'mix': None}
     assert pb.forPortfolio('USD|Moderate|Full|0', 'Hedged') == ''
     from cyrus_pmg.pmgService.scenario import accountRequests
     assert accountRequests.mandateBenchmark({'baseKey': 'USD|Moderate|Full|0', 'hedging': 'Equity Not Hedged'}) == (
@@ -145,7 +147,8 @@ def test_the_console_leaves_a_pasted_row_for_equity_not_hedged_out():
               'function render() {}\nfunction aocTidy(v) { return String(v == null ? "" : v).trim(); }\n' % (
                   json.dumps(list(pb.FIELDS)), json.dumps(data))
               + ''.join(fn(n) for n in ('pbmSquash', 'pbmMatch', 'pbmTakesAnother', 'pbmRiskLabel', 'pbmRows',
-                                        'pbmEnsureDraft', 'pbmBlank', 'pbmCellKey', 'pbmCellWords', 'pbmChecked',
+                                        'pbmEnsureDraft', 'pbmBlank', 'pbmCellKey', 'pbmCellWords', 'pbmShown',
+                                        'pbmSplit', 'pbmChecked',
                                         'pbmPut', 'pbmPasteInto')) + '''
 pbmPasteInto({ dataset: { pbmrow: '0', pbmf: 'benchmark' } },
   'Benchmark\\tCurrency\\tRisk\\tHedging\\nA\\tUSD\\tModerate\\tUnhedged\\nX\\tUSD\\tModerate\\tEquity Not Hedged\\nB\\tGBP\\tModerate\\tHedged');
@@ -192,7 +195,7 @@ def test_a_file_seeds_the_whole_table_and_an_export_loads_back(store, tmp_path):
     assert preview['problems'] == [] and preview['rows'] == 2 and preview['changed'] == 2
     assert preview['gaps'] == len(pb.cells()) - 2
     pb.importFile('b.csv', _upload(tmp_path, rows), user='alice', base=preview['base'])
-    assert pb.entryFor('LowVol|USD|Hedged') == {'benchmark': 'Low Vol USD', 'mnemonic': 'BM-1'}
+    assert pb.entryFor('LowVol|USD|Hedged') == {'benchmark': 'Low Vol USD', 'mnemonic': 'BM-1', 'mix': None}
     assert pb.history()[0]['note'] == 'Loaded b.csv'
     with pytest.raises(ValidationError, match='missing column'):
         pb.preview('b.csv', _upload(tmp_path, [['Benchmark', 'Currency'], ['X', 'USD']]))
@@ -200,7 +203,7 @@ def test_a_file_seeds_the_whole_table_and_an_export_loads_back(store, tmp_path):
     assert pb.gaps() == []
     exported = pb.exportRows()
     assert exported[0] == HEAD and len(exported) == len(pb.cells()) + 1
-    assert exported[1] == ['MAP LowVol USD Hedged', 'USD', 'Low Vol', 'Hedged', 'M-USD']
+    assert exported[1] == ['MAP LowVol USD Hedged', 'USD', 'Low Vol', 'Hedged', 'M-USD', '', '']   # no split (D278)
     again = pb.preview('b.csv', _upload(tmp_path, exported))
     assert again['problems'] == [] and again['changed'] == 0, 'an export loads back with nothing to do'
     from openpyxl import load_workbook

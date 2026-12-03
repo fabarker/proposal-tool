@@ -11859,8 +11859,67 @@ document.addEventListener('click', function (e) {
 var pbm = { data: null, loaded: false, busy: false, error: null, flash: '', draft: null, note: '',
             saving: false, history: null, confirming: false, askRestore: null, openRev: null,
             imp: null, showGaps: false, pasted: '', filter: '' };
-var PBM_FIELDS = ['benchmark', 'currency', 'risk', 'hedging', 'mnemonic'];
-var PBM_HEADS = { benchmark: 'Benchmark', currency: 'Currency', risk: 'Risk', hedging: 'Hedging', mnemonic: 'Mnemonic' };
+var PBM_FIELDS = ['benchmark', 'currency', 'risk', 'hedging', 'mnemonic', 'bonds', 'equity'];
+var PBM_HEADS = { benchmark: 'Benchmark', currency: 'Currency', risk: 'Risk', hedging: 'Hedging', mnemonic: 'Mnemonic',
+                  bonds: 'Bonds %', equity: 'Equity %' };
+/* the benchmark's split between bonds and equity, as the server reads it
+   (D278): both blank, or two shares of 0 to 100 adding to 100 - one given,
+   the other is the rest. {bonds, equity} as text, or {bad} */
+function pbmShown(v) { return (Math.round(v * 10) / 10).toString(); }
+function pbmSplit(r) {
+  function num(v) { var t = aocTidy(v).replace(/%/g, '').trim(); return t === '' ? null : (isNaN(+t) ? NaN : +t); }
+  var b = num(r.bonds), e = num(r.equity);
+  if (b === null && e === null) return { bonds: '', equity: '' };
+  if (Number.isNaN(b) || Number.isNaN(e)) return { bad: 'Bonds % and Equity % are numbers' };
+  if (b === null) b = 100 - e;
+  if (e === null) e = 100 - b;
+  if (b < 0 || b > 100 || e < 0 || e > 100) return { bad: 'Each between 0 and 100' };
+  if (Math.abs(b + e - 100) > 0.05) return { bad: 'They add to ' + pbmShown(b + e) + ', not 100' };
+  return { bonds: pbmShown(b), equity: pbmShown(e) };
+}
+function pbmSplitWords(r) { return r && r.bonds ? r.bonds + '/' + r.equity : '—'; }
+/* A benchmark's split read from its name (D279): "40% JPM GBI UK 1-10 year /
+   60% MSCI All Country World Index (50% GBP hedged)" is bonds 40, equity 60.
+   What is in brackets is left out (a hedge ratio is not a share); each
+   "NN% <index>" part is bonds or equity by the index it names; a name with no
+   shares that names only equity indices is all equity, only bond indices all
+   bonds. {bonds, equity} as text, or null where the name cannot be read: a
+   part neither, or shares not adding to 100. */
+var PBM_EQUITY_WORDS = /\b(msci|acwi|equit(y|ies)|stocks?|s&p|stoxx|russell|nikkei|topix|ftse (100|250|all[- ]share|all[- ]world|world)|world index|all country|dow jones|nasdaq|smallcap|small cap|large cap|mid cap|spi|smi|dax|cac|hang seng|asx)\b/i;
+var PBM_BOND_WORDS = /\b(bonds?|bloomberg|barclays|aggregate|agg|treasur(y|ies)|gilts?|gbi|wgbi|govt|government|sovereign|credit|fixed income|corporate|high yield|ice bofa|bofa|jpm|j\.?p\.? ?morgan|emb|embi|cembi|tips|inflation[- ]linked|t-bills?|cash|libor|sonia|sofr|saron|estr|deposit|sbi|iboxx|markit|euromts|bunds?|jgbs?|aaa-bbb)\b/i;
+function pbmKind(words) {
+  var eq = PBM_EQUITY_WORDS.test(words), bd = PBM_BOND_WORDS.test(words);
+  return eq && !bd ? 'equity' : bd && !eq ? 'bonds' : null;
+}
+function pbmSplitFromName(name) {
+  var text = String(name || '').replace(/\([^()]*\)/g, ' ');
+  var parts = [], re = /(\d+(?:\.\d+)?)\s*%\s*([^%\/+,;]*)/g, m;
+  while ((m = re.exec(text))) parts.push({ share: parseFloat(m[1]), words: m[2] });
+  if (!parts.length) {
+    var whole = pbmKind(text);
+    return whole === 'equity' ? { bonds: '0', equity: '100' } : whole === 'bonds' ? { bonds: '100', equity: '0' } : null;
+  }
+  var bonds = 0, equity = 0;
+  for (var i = 0; i < parts.length; i += 1) {
+    var kind = pbmKind(parts[i].words);
+    if (!kind) return null;
+    if (kind === 'bonds') bonds += parts[i].share; else equity += parts[i].share;
+  }
+  if (Math.abs(bonds + equity - 100) > 0.05) return null;
+  return { bonds: pbmShown(bonds), equity: pbmShown(equity) };
+}
+/* every row with no split yet given the one its name states; the rest left
+   as they are, the ones whose name could not be read counted */
+function pbmFillFromNames() {
+  var draft = pbmEnsureDraft(), filled = 0, unread = [];
+  draft.forEach(function (r) {
+    if (pbmBlank(r) || aocTidy(r.bonds) || aocTidy(r.equity)) return;
+    var got = pbmSplitFromName(r.benchmark);
+    if (got) { r.bonds = got.bonds; r.equity = got.equity; filled += 1; }
+    else if (unread.indexOf(aocTidy(r.benchmark) || '(no name)') === -1) unread.push(aocTidy(r.benchmark) || '(no name)');
+  });
+  return { filled: filled, unread: unread };
+}
 function pbmForget() {
   pbm.draft = null; pbm.note = ''; pbm.confirming = false; pbm.askRestore = null; pbm.imp = null;
   pbm.error = null; pbm.flash = ''; pbm.pasted = '';
@@ -11937,6 +11996,9 @@ function pbmChecked() {
     if (!row.benchmark) bad.benchmark = 'Name the benchmark';
     else if (row.benchmark.length > (pbm.data.benchmarkMax || 200)) bad.benchmark = 'At most ' + (pbm.data.benchmarkMax || 200) + ' characters';
     if (row.mnemonic.length > (pbm.data.mnemonicMax || 40)) bad.mnemonic = 'At most ' + (pbm.data.mnemonicMax || 40) + ' characters';
+    var split = pbmSplit(r);
+    if (split.bad) { bad.bonds = split.bad; bad.equity = split.bad; }
+    else { row.bonds = split.bonds; row.equity = split.equity; }
     return { row: row, bad: bad };
   });
   out.forEach(function (c, i) {
@@ -11974,6 +12036,7 @@ function pbmChangeList(checked) {
     else {
       if (a.benchmark !== b.benchmark) out.push(pbmCellWords(k) + ': ' + a.benchmark + ' → ' + b.benchmark);
       if ((a.mnemonic || '') !== (b.mnemonic || '')) out.push(pbmCellWords(k) + ': mnemonic ' + (a.mnemonic || '—') + ' → ' + (b.mnemonic || '—'));
+      if (pbmSplitWords(a) !== pbmSplitWords(b)) out.push(pbmCellWords(k) + ': bonds/equity ' + pbmSplitWords(a) + ' → ' + pbmSplitWords(b));
     }
   });
   return out;
@@ -12011,7 +12074,8 @@ function pbmTableHtml() {
     var label = 'Row ' + (i + 1);
     var was = c && c.row && !Object.keys(c.bad).length ? saved[pbmCellKey(c.row)] : null;
     var changed = !!(pbm.draft && c && c.row && !Object.keys(c.bad).length
-      && (!was || was.benchmark !== c.row.benchmark || (was.mnemonic || '') !== c.row.mnemonic));
+      && (!was || was.benchmark !== c.row.benchmark || (was.mnemonic || '') !== c.row.mnemonic
+          || pbmSplitWords(was) !== pbmSplitWords(c.row)));
     function cls(f) { return c && c.bad[f] ? ' class="bad" title="' + esc(c.bad[f]) + '"' : ''; }
     return '<tr class="' + (c && c.bad.dup ? 'pbm-dup' : '') + (changed ? ' pbm-chg' : '') + '"' + (c && c.bad.dup ? ' title="' + esc(c.bad.dup) + '"' : '') + '>'
       + '<td' + cls('benchmark') + '><input data-pbmrow="' + i + '" data-pbmf="benchmark" autocomplete="off" spellcheck="false" value="' + esc(r.benchmark || '') + '"'
@@ -12021,6 +12085,10 @@ function pbmTableHtml() {
       + '<td' + cls('hedging') + '>' + pbmSelect(i, 'hedging', r.hedging, label + ', hedging') + '</td>'
       + '<td' + cls('mnemonic') + '><input data-pbmrow="' + i + '" data-pbmf="mnemonic" autocomplete="off" spellcheck="false" value="' + esc(r.mnemonic || '') + '"'
       + ' aria-label="' + esc(label + ', mnemonic') + '"' + (pbm.confirming ? ' disabled' : '') + '></td>'
+      + ['bonds', 'equity'].map(function (f) {
+          return '<td' + cls(f) + '><input data-pbmrow="' + i + '" data-pbmf="' + f + '" inputmode="decimal" autocomplete="off" value="'
+            + esc(r[f] || '') + '" aria-label="' + esc(label + ', ' + PBM_HEADS[f]) + '"' + (pbm.confirming ? ' disabled' : '') + '></td>';
+        }).join('')
       + '<td class="pbm-x">' + (i < rows.length ? '<button type="button" class="cp-x" data-pbm="del" data-pbmarg="' + i + '" aria-label="Delete ' + esc(label) + '"'
           + (pbm.confirming ? ' disabled' : '') + '>×</button>' : '') + '</td></tr>';
   }
@@ -12134,15 +12202,18 @@ function benchmarksViewHtml(subs) {
     : 'No benchmarks yet: ' + d.cells + ' portfolios on offer.';
   return '<div class="repo-b ent-b pmm-b aoc-b pbm-b">' + subs
     + '<h3 class="sv-h3">MAP Benchmarks</h3>'
-    + '<p class="pmm-lede">The benchmark of a multi-asset portfolio and its mnemonic, one row for each currency, risk level and hedging policy: '
+    + '<p class="pmm-lede">The benchmark of a multi-asset portfolio, its mnemonic and its split between bonds and equity, one row for each currency, risk level and hedging policy: '
     + 'the allocation and the implementation type play no part. A portfolio under Equity Not Hedged takes the Unhedged row, so there are no rows for it. A strategic proposal’s workbook and deck name its portfolio’s benchmark, and the account '
-    + 'opening request names it with its mnemonic for the mandate. A custom portfolio’s benchmark is chosen on the proposal from the ones held here.</p>'
+    + 'opening request names it with its mnemonic for the mandate. A custom portfolio’s benchmark is chosen on the proposal from the ones held here. '
+    + 'Bonds % and Equity % add to 100 (give one and the other is the rest); the deck’s Defining the Mandate slide draws them as its benchmark doughnut.</p>'
     + '<p class="pmm-mut">Edit a cell, type into the blank row at the foot to add one, or paste a block copied in Excel into the cell where it starts - '
     + 'with its heading row, the columns go in by name. To seed the whole table, import a file.</p>'
     + (pbm.flash ? '<p class="prd-flash" role="status">' + esc(pbm.flash) + '</p>' : '')
     + (pbm.error ? '<p class="md-err" role="alert">' + esc(pbm.error) + '</p>' : '')
     + '<div class="pmm-bar"><button type="button" class="btn btn-primary" data-pbm="import"' + (pbm.imp || pbm.confirming ? ' disabled' : '') + '>Import Excel</button>'
     + (d.revision ? '<a class="btn arc-export" href="' + esc(window.API_BASE + '/scenario/repository/portfolio-benchmarks.xlsx') + '" download>Download as Excel</a>' : '')
+    + (pbmRows().length ? '<button type="button" class="btn" data-pbm="fillnames"' + (pbm.imp || pbm.confirming ? ' disabled' : '')
+        + ' title="Each row with no Bonds % and Equity % yet takes the split its benchmark’s name states. Nothing is saved until you confirm.">Fill Bonds % / Equity % from the names</button>' : '')
     + '<span class="pmm-mut">' + status + '</span></div>'
     + (pbm.imp ? pbmImportHtml() : '')
     + pbmGapsHtml()
@@ -12174,7 +12245,7 @@ function pbmRedraw(keep) {
 }
 function pbmPut(i, field, value) {
   var draft = pbmEnsureDraft();
-  while (draft.length <= i) draft.push({ benchmark: '', currency: '', risk: '', hedging: '', mnemonic: '' });
+  while (draft.length <= i) draft.push({ benchmark: '', currency: '', risk: '', hedging: '', mnemonic: '', bonds: '', equity: '' });
   draft[i][field] = String(value == null ? '' : value);
 }
 
@@ -12189,7 +12260,8 @@ function pbmPasteInto(el, text) {
   });
   var names = { benchmark: 'benchmark', benchmarkname: 'benchmark', name: 'benchmark', currency: 'currency', ccy: 'currency',
                 basecurrency: 'currency', risk: 'risk', risklevel: 'risk', riskprofile: 'risk', hedging: 'hedging',
-                hedgingpolicy: 'hedging', mnemonic: 'mnemonic', ticker: 'mnemonic', code: 'mnemonic' };
+                hedgingpolicy: 'hedging', mnemonic: 'mnemonic', ticker: 'mnemonic', code: 'mnemonic',
+                bonds: 'bonds', bond: 'bonds', fixedincome: 'bonds', equity: 'equity', equities: 'equity' };
   var head = lines[0].map(function (h) { return names[pbmSquash(h)] || null; });
   var byName = head.filter(Boolean).length >= 2;
   var body = byName ? lines.slice(1) : lines;
@@ -12249,9 +12321,18 @@ function pbmClick(ds) {
   var what = ds.pbm, arg = ds.pbmarg;
   pbm.flash = '';
   if (what === 'gaps') { pbm.showGaps = !pbm.showGaps; render(); return true; }
+  if (what === 'fillnames') {
+    var got = pbmFillFromNames(), n = got.unread.length;   /* each unread name once */
+    pbm.filter = '';
+    pbm.flash = (got.filled ? 'Filled Bonds % and Equity % on ' + got.filled + ' row' + (got.filled === 1 ? '' : 's') + ' from their names: review and confirm them below.'
+                            : 'No row without a split had a name the tool could read.')
+      + (n ? ' Left blank, ' + n + ' name' + (n === 1 ? '' : 's') + ' not read: ' + got.unread.slice(0, 5).join('; ') + (n > 5 ? '; and ' + (n - 5) + ' more' : '') + '.' : '');
+    if (!got.filled && !pbmChangeList().length) pbm.draft = null;
+    render(); return true;
+  }
   if (what === 'add') {
     var draft = pbmEnsureDraft();
-    draft.push({ benchmark: '', currency: '', risk: '', hedging: '', mnemonic: '' });
+    draft.push({ benchmark: '', currency: '', risk: '', hedging: '', mnemonic: '', bonds: '', equity: '' });
     pbm.filter = ''; sv.focus = '[data-pbmrow="' + (draft.length - 1) + '"][data-pbmf="benchmark"]';
     render(); return true;
   }

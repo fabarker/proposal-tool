@@ -3691,11 +3691,12 @@ body.rail-collapsed .rail-admin-btn{width:30px;height:30px}
 .pbm-wrap{max-height:62vh;overflow:auto;border:1px solid var(--line)}
 .pbm-t{min-width:760px}
 .pbm-t thead th{position:sticky;top:0;z-index:1}
-.pbm-t th.pbm-benchmark{width:46%}
-.pbm-t th.pbm-currency{width:9%}
-.pbm-t th.pbm-risk{width:17%}
-.pbm-t th.pbm-hedging{width:15%}
-.pbm-t th.pbm-mnemonic{width:13%}
+.pbm-t th.pbm-benchmark{width:38%}
+.pbm-t th.pbm-currency{width:8%}
+.pbm-t th.pbm-risk{width:15%}
+.pbm-t th.pbm-hedging{width:13%}
+.pbm-t th.pbm-mnemonic{width:11%}
+.pbm-t th.pbm-bonds,.pbm-t th.pbm-equity{width:7.5%}
 .pbm-t .pbm-x{width:34px;text-align:center}
 .pbm-t input{font-family:inherit;font-size:12.5px;min-width:0}
 .pbm-t select{width:100%;border:0;background:transparent;font:inherit;font-size:12.5px;padding:5px 6px;color:var(--ink)}

@@ -1979,6 +1979,17 @@ def _mandateWords(model: dict, basis, results) -> dict:
         (portfolioBenchmarks.entryForPortfolio(keyStr, basis.hedging) or {}).get('benchmark') if keyStr else '')
     if benchmark:
         values['benchmark'] = benchmark
+    # its split between bonds and equity, for the slide's doughnut and its
+    # two fields (D278): the portfolio's row's, or a chosen benchmark's by name
+    mix = None
+    if keyStr and not custom:
+        mix = (portfolioBenchmarks.entryForPortfolio(keyStr, basis.hedging) or {}).get('mix')
+    if mix is None and benchmark:
+        mix = portfolioBenchmarks.mixOf(benchmark)
+    if mix is not None:
+        values['benchmarkMix'] = mix
+        values['benchmarkBonds'] = portfolioBenchmarks._shown(mix[0]) + '%'
+        values['benchmarkEquity'] = portfolioBenchmarks._shown(mix[1]) + '%'
     held = [g['category'] for g in model.get('groups', []) if (g.get('weightPct') or 0) > 0]
     lines = fxHedging.linesFor(basis.hedging, held)
     for key, field in (('fixedIncome', 'fxFixedIncome'), ('equities', 'fxEquities'),
