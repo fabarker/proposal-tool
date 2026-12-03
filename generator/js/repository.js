@@ -9697,7 +9697,7 @@ function qstTargets(id) { var p = qstProduct(id); return p ? p.targets || [] : [
 /* what an answer stands for, in a word: a mandate code, or a fund's share class */
 function qstWhat(id) { var p = qstProduct(id); return p && !p.sma ? 'share class' : 'mandate code'; }
 function qstBlank() {
-  return { id: '', productId: '', active: true, words: '', help: '',
+  return { id: '', productId: '', active: true, context: '', words: '', help: '',
            answers: [{ id: '', label: '', target: '' }, { id: '', label: '', target: '' }] };
 }
 function qstStored(id) { return qstList().filter(function (q) { return q.id === id; })[0] || null; }
@@ -9705,7 +9705,7 @@ function qstStored(id) { return qstList().filter(function (q) { return q.id === 
 function qstFor(productId) { return qstList().filter(function (q) { return q.productId === productId; })[0] || null; }
 /* a condition as the form holds it: what the admin may change, no more */
 function qstDraftOf(q) {
-  return { id: q.id || '', productId: q.productId || '', active: q.active !== false, words: q.words || '', help: q.help || '',
+  return { id: q.id || '', productId: q.productId || '', active: q.active !== false, context: q.context || '', words: q.words || '', help: q.help || '',
            answers: (q.answers || []).map(function (a) { return { id: a.id || '', label: a.label || '', target: a.target || '' }; }) };
 }
 function qstDirty() {
@@ -9783,7 +9783,8 @@ function questionsViewHtml() {
 
 /* ---- rendering: the editor ---- */
 function qstPreviewHtml(q) {
-  return '<div class="ntc-prev qst-prev" id="qstPreview"><p class="mkt-eyebrow">One detail needed</p>'
+  return '<div class="ntc-prev qst-prev" id="qstPreview"><p class="mkt-eyebrow">Additional info needed</p>'
+    + (q.context ? '<p class="qst-context">' + esc(q.context) + '</p>' : '')
     + '<h5>' + esc(q.words || 'The question') + '</h5>'
     + '<p class="qst-prev-p"><b>' + esc(q.productId ? qstProductName(q.productId) : 'The product') + '</b>.' + (q.help ? ' ' + esc(q.help) : '') + '</p>'
     + '<div class="qst-opts">' + q.answers.map(function (a) {
@@ -9833,6 +9834,8 @@ function qstEditorHtml() {
     + '<div class="mkt-f"><label class="mkt-k" for="qstProduct">Product</label>' + productBox + '</div>'
     + noTargets
     + '<label class="ntc-check"><input type="checkbox" data-qstf="active"' + (q.active ? ' checked' : '') + '> Active: it is asked when the product goes into a proposal</label>'
+    + '<div class="mkt-f"><label class="mkt-k" for="qstContext">Context <small>optional</small></label>'
+    + '<textarea id="qstContext" data-qstf="context" rows="2" maxlength="' + (d.contextMax || 400) + '" placeholder="Shown at the top of the card, above the question. For example: UK TACs offers preferential fees for Partners of Goldman Sachs.">' + esc(q.context) + '</textarea></div>'
     + '<div class="mkt-f"><label class="mkt-k" for="qstWords">The question, as the PWA reads it</label>'
     + '<input type="text" id="qstWords" data-qstf="words" maxlength="' + (d.wordsMax || 200) + '" value="' + esc(q.words) + '" placeholder="For example: Who is this proposal for?"></div>'
     + '<div class="mkt-f"><label class="mkt-k" for="qstHelp">A line of help <small>optional</small></label>'
@@ -9872,6 +9875,7 @@ function prdQuestionHtml(p) {
   return '<div class="prd-lst-v qst-card"><div class="h">Condition <small>'
     + (q.active ? 'asked when the product goes into a proposal; the answer says which ' + esc(qstWhat(p.productId)) + ' is held'
                 : 'disabled: not asked, and the product is held by the rule above') + '</small></div>'
+    + (q.context ? '<p class="qst-ctx">' + esc(q.context) + '</p>' : '')
     + '<p class="qst-words">“' + esc(q.words) + '”' + (q.active ? '' : ' <span class="ntc-pill off">Disabled</span>') + '</p>'
     + qstMapHtml(q)
     + (left ? '<p class="qst-left">' + esc(left) + '</p>' : '')
@@ -9994,7 +9998,7 @@ function qstChange(ds, el) {
 function qstInput(eds, el) {
   if (eds.qstnote !== undefined) { qst.note = el.value; return true; }
   if (!qst.draft) return false;
-  if (eds.qstf === 'words' || eds.qstf === 'help') { qst.draft[eds.qstf] = el.value; }
+  if (eds.qstf === 'words' || eds.qstf === 'help' || eds.qstf === 'context') { qst.draft[eds.qstf] = el.value; }
   else if (eds.qsta !== undefined && el.tagName === 'INPUT') {
     var at = eds.qsta.split('|'), a = qst.draft.answers[parseInt(at[0], 10)];
     if (a) a.label = el.value;

@@ -4140,7 +4140,7 @@ function openQuestionCard(card) {
   var held = productAnswer(first);
   questionCard = Object.assign({ opener: document.activeElement }, card,
     { product: first, queue: queue, chosen: held ? held.id : '', was: held ? held.id : '', saving: false, err: null });
-  announce('assertive', 'One detail needed for ' + first.name + ': ' + first.question.words);
+  announce('assertive', 'Additional info needed for ' + first.name + ': ' + first.question.words);
   renderQuestionDialog();
   var to = document.querySelector('#questionDialog input[name="qsans"]:checked')
     || document.querySelector('#questionDialog input[name="qsans"]');
@@ -4160,7 +4160,8 @@ function renderQuestionDialog() {
   var more = c.queue.length;
   host.innerHTML = '<div class="scrim" data-qsscrim></div>'
     + '<div class="dialog cust qst" role="dialog" aria-modal="true" aria-labelledby="qsTitle" aria-describedby="qsLede">'
-    + '<p class="cust-eyebrow">One detail needed' + (more ? ' · ' + (more + 1) + ' to answer' : '') + '</p>'
+    + '<p class="cust-eyebrow">Additional info needed' + (more ? ' · ' + (more + 1) + ' to answer' : '') + '</p>'
+    + (q.context ? '<p class="qst-context">' + esc(q.context) + '</p>' : '')
     + '<h2 id="qsTitle">' + esc(q.words) + '</h2>'
     + '<p class="cust-lede" id="qsLede"><b>' + esc(c.product.name) + '</b>' + (c.sleeve ? ' · in ' + esc(c.sleeve) : '') + '.'
     + (q.help ? ' ' + esc(q.help) : '') + '</p>'
@@ -4267,7 +4268,7 @@ function questionsNoteHtml(asking) {
         + (a.by ? ' · answered by ' + esc(a.by) : '') + (a.at ? ', ' + esc(String(a.at).replace('T', ' ').slice(0, 16)) : '') + '</span>'
         + '<button type="button" class="btn-inline" data-qschange="' + esc(p.productId) + '"' + (canEdit() ? '' : ' disabled') + '>Change</button></div>';
     }
-    return '<div class="mkt-note hf-note qst-note" role="note"><b>One detail needed</b>'
+    return '<div class="mkt-note hf-note qst-note" role="note"><b>Additional info needed</b>'
       + '<span>' + esc(p.name) + ': ' + esc(q.words) + ' The download needs the answer.</span>'
       + '<button type="button" class="btn-inline" data-qschange="' + esc(p.productId) + '"' + (canEdit() ? '' : ' disabled') + '>Answer</button></div>';
   }).join('');

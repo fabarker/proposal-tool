@@ -447,10 +447,10 @@ function toggleInitial(button) {
 }
 
 /* A category band leaves the descriptive columns empty and fills its own
-   Product cost and Mgmt fee cells (A4); the total swallows Product cost,
-   having none of its own. */
+   Product cost and Mgmt fee cells (A4); the total does the same, with each
+   weighted across the whole portfolio (D266). */
 function implBandSpan() { return IMPL_TEXT_COLUMNS.length; }
-function implTotalSpan() { return IMPL_TEXT_COLUMNS.length + 1; }
+function implTotalSpan() { return IMPL_TEXT_COLUMNS.length; }
 
 /* An auto-attached sleeve is marked with a labelled glyph rather than an
    emoji (G2): emoji are announced inconsistently - "locked", the codepoint,
@@ -1130,14 +1130,19 @@ function breaches(groups) {
 /* Weight and notional always add up; the fee adds up only once every row
    has one, and is null - not zero - until then. */
 function totals(groups) {
-  var weight = 0, bp = 0, notional = 0, unpriced = false;
+  var weight = 0, bp = 0, notional = 0, unpriced = false, cost = 0, mgmt = 0, noMgmt = false;
   groups.forEach(function (group) {
     group.items.forEach(function (item) {
       weight += item.weight; notional += item.notional;
       if (item.wtdBp === null) unpriced = true; else bp += item.wtdBp;
+      /* each row's rate times its share of the portfolio, summed (D266):
+         percent x percent / 100 = percent */
+      cost += (item.cost || 0) * item.weight / 100;
+      if (item.mgmt === null) noMgmt = true; else mgmt += item.mgmt * item.weight / 100;
     });
   });
-  return { weight: weight, bp: unpriced ? null : bp, notional: notional };
+  return { weight: weight, bp: unpriced ? null : bp, notional: notional,
+           cost: cost, mgmt: noMgmt ? null : mgmt };
 }
 
 /* ---- the variant, as read here (spec 8.1, D29, D49) ---------------------
@@ -3410,7 +3415,7 @@ function exportGate(groups, t, done, columnsBusy, fees, schedule, exporting) {
   else if (columnsBusy) reason = 'Wait for every portfolio column to finish resolving.';
   /* a product with a condition waits for its answer (D264) */
   else if (unansweredLines(groups).length) {
-    reason = 'One detail needed for ' + unansweredLines(groups).join(', ')
+    reason = 'Additional info needed for ' + unansweredLines(groups).join(', ')
       + ': answer it in the rail to enable the download.';
   }
   /* A hard block: a position below the minimum of the listing it holds
@@ -3863,10 +3868,11 @@ function renderView() {
         + '</td></tr>';
     });
   });
-  /* The filler spans the descriptive columns AND Product cost, which the total
-     has none of; the Mgmt fee cell after it is the total's own, since a
-     marginal schedule restates its blend where a reader looks for a total
-     (D83) and a flat one leaves it empty, having no single rate to state. */
+  /* The filler spans the descriptive columns; Product cost and Mgmt fee are
+     each row's rate times its weight, summed across every product (D266) -
+     what the portfolio pays, so the two together are the Wtd fee in percent.
+     Mgmt fee used to restate a marginal schedule's blend and leave a flat
+     one empty (D83). */
   /* What the row actually totals (D1). Every other total in this product sums
      to 100, so a navy band reading "Total 10.20%" - the two auto overlays, on
      a step 2 nobody has started - read as a portfolio that does not add up,
@@ -3882,7 +3888,8 @@ function renderView() {
         + ' not yet implemented</small>') + '</td>'
     + (ini ? iniCell('num', money(ini.total.notional)) : '')
     + '<td colspan="' + implTotalSpan() + '"></td>'
-    + feeCell('num', feeText(effectiveFee()))
+    + '<td class="num">' + App.num(t.cost, 2, '%') + '</td>'
+    + feeCell('num', feeText(t.mgmt))
     + feeCell('num', bpText(t.bp))
     + (ini ? iniFeeCell('num', bpText(ini.total.bp)) : '')
     + '<td class="num"></td></tr>';

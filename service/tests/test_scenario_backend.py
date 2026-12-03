@@ -1529,8 +1529,8 @@ def test_js_implementation_table_rows_are_all_the_same_width():
         # descriptive columns, the band's own product cost, the fee cells and
         # the minimum
         "    band: 4 + implBandSpan() + 1 + (fees ? 2 : 0) + 1,\n"
-        # the total's filler swallows product cost, so it has no cell for it
-        "    total: 4 + implTotalSpan() + (fees ? 2 : 0) + 1};\n"
+        # the total fills its own product cost too, weighted (D266)
+        "    total: 4 + implTotalSpan() + 1 + (fees ? 2 : 0) + 1};\n"
         "});\n"
         "process.stdout.write(JSON.stringify(out));\n")
     got = json.loads(subprocess.run([node, '-e', fn + probe], capture_output=True,
@@ -3277,3 +3277,29 @@ def test_every_sheet_locks_its_values_and_leaves_presentation_open():
         assert guard.password, name
         assert guard.password == hash_password(workbook.SHEET_PASSWORD), name
         assert guard.password != workbook.SHEET_PASSWORD, 'the plaintext is never written'
+
+
+def test_the_total_row_weights_product_cost_and_mgmt_fee_across_the_portfolio():
+    """(D266) Under Prod cost and Mgmt fee the total row states each row's rate
+    times its weight, summed across every product: together they are the Wtd fee
+    in percent. A row with no fee yet leaves the Mgmt fee total unstated."""
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node not available')
+    with open(os.path.join(os.path.dirname(__file__), '..', '..', 'generator', 'js', 'implementation.js'),
+              encoding='utf-8') as fh:
+        source = fh.read()
+    fn = source[source.index('function totals(groups) {'):]
+    fn = fn[:fn.index('\n}\n') + 3]
+    probe = (
+        "const rows = [{weight: 60, notional: 6, cost: 0.10, mgmt: 0.50, wtdBp: (0.10 + 0.50) * 60},\n"
+        "              {weight: 40, notional: 4, cost: 0.40, mgmt: 0.30, wtdBp: (0.40 + 0.30) * 40}];\n"
+        "const a = totals([{items: rows.slice(0, 1)}, {items: rows.slice(1)}]);\n"
+        "const b = totals([{items: [rows[0], {weight: 10, notional: 1, cost: 0.2, mgmt: null, wtdBp: null}]}]);\n"
+        "process.stdout.write(JSON.stringify([a, b]));\n")
+    a, b = json.loads(subprocess.run([node, '-e', fn + probe], capture_output=True, text=True, check=True).stdout)
+    assert a['cost'] == pytest.approx(0.22) and a['mgmt'] == pytest.approx(0.42)
+    assert (a['cost'] + a['mgmt']) * 100 == pytest.approx(a['bp']), 'the two together are the Wtd fee'
+    assert b['mgmt'] is None and b['cost'] == pytest.approx(0.08)
+    row = source[source.index("html += '<tr class=\"grand\">"):source.index("html += '</tbody></table></div>'")]
+    assert "App.num(t.cost, 2, '%')" in row and 'feeText(t.mgmt)' in row and 'effectiveFee()' not in row

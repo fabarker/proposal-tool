@@ -1297,6 +1297,8 @@ body.rail-collapsed .rail-admin-btn{width:30px;height:30px}
 .qst-rows select:disabled{background:var(--surface-2);border-color:var(--line)}
 @media (max-width:640px){.qst-row{grid-template-columns:20px minmax(0,1fr) auto 22px}.qst-row select{grid-column:2 / -1}.qst-row.qst-hd span:nth-child(3){display:none}}
 .qst-prev h5{margin:0 0 6px;font-size:17px;line-height:1.3}
+.qst-prev .qst-context{margin:0 0 8px;font-size:13px;line-height:1.5;color:var(--sv-ink2,var(--ink-2));background:var(--surface-2);border-left:3px solid var(--accent);border-radius:0 6px 6px 0;padding:6px 9px}
+.qst-ctx{margin:0 0 4px;font-size:12.5px;color:var(--sv-ink2,var(--ink-3))}
 .qst-prev-p{margin:0 0 10px;font-size:13px;color:var(--sv-ink2,var(--ink-2));line-height:1.5}
 .qst-opts{display:grid;gap:6px;margin:0 0 12px}
 .qst-opt{display:flex;align-items:center;gap:9px;border:1px solid var(--line-strong);border-radius:var(--radius-sm);padding:7px 10px;font-size:13.5px}

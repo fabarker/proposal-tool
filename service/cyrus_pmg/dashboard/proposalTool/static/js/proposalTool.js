@@ -4234,7 +4234,7 @@ function openQuestionCard(card) {
   var held = productAnswer(first);
   questionCard = Object.assign({ opener: document.activeElement }, card,
     { product: first, queue: queue, chosen: held ? held.id : '', was: held ? held.id : '', saving: false, err: null });
-  announce('assertive', 'One detail needed for ' + first.name + ': ' + first.question.words);
+  announce('assertive', 'Additional info needed for ' + first.name + ': ' + first.question.words);
   renderQuestionDialog();
   var to = document.querySelector('#questionDialog input[name="qsans"]:checked')
     || document.querySelector('#questionDialog input[name="qsans"]');
@@ -4254,7 +4254,8 @@ function renderQuestionDialog() {
   var more = c.queue.length;
   host.innerHTML = '<div class="scrim" data-qsscrim></div>'
     + '<div class="dialog cust qst" role="dialog" aria-modal="true" aria-labelledby="qsTitle" aria-describedby="qsLede">'
-    + '<p class="cust-eyebrow">One detail needed' + (more ? ' · ' + (more + 1) + ' to answer' : '') + '</p>'
+    + '<p class="cust-eyebrow">Additional info needed' + (more ? ' · ' + (more + 1) + ' to answer' : '') + '</p>'
+    + (q.context ? '<p class="qst-context">' + esc(q.context) + '</p>' : '')
     + '<h2 id="qsTitle">' + esc(q.words) + '</h2>'
     + '<p class="cust-lede" id="qsLede"><b>' + esc(c.product.name) + '</b>' + (c.sleeve ? ' · in ' + esc(c.sleeve) : '') + '.'
     + (q.help ? ' ' + esc(q.help) : '') + '</p>'
@@ -4361,7 +4362,7 @@ function questionsNoteHtml(asking) {
         + (a.by ? ' · answered by ' + esc(a.by) : '') + (a.at ? ', ' + esc(String(a.at).replace('T', ' ').slice(0, 16)) : '') + '</span>'
         + '<button type="button" class="btn-inline" data-qschange="' + esc(p.productId) + '"' + (canEdit() ? '' : ' disabled') + '>Change</button></div>';
     }
-    return '<div class="mkt-note hf-note qst-note" role="note"><b>One detail needed</b>'
+    return '<div class="mkt-note hf-note qst-note" role="note"><b>Additional info needed</b>'
       + '<span>' + esc(p.name) + ': ' + esc(q.words) + ' The download needs the answer.</span>'
       + '<button type="button" class="btn-inline" data-qschange="' + esc(p.productId) + '"' + (canEdit() ? '' : ' disabled') + '>Answer</button></div>';
   }).join('');
@@ -6823,10 +6824,10 @@ function toggleInitial(button) {
 }
 
 /* A category band leaves the descriptive columns empty and fills its own
-   Product cost and Mgmt fee cells (A4); the total swallows Product cost,
-   having none of its own. */
+   Product cost and Mgmt fee cells (A4); the total does the same, with each
+   weighted across the whole portfolio (D266). */
 function implBandSpan() { return IMPL_TEXT_COLUMNS.length; }
-function implTotalSpan() { return IMPL_TEXT_COLUMNS.length + 1; }
+function implTotalSpan() { return IMPL_TEXT_COLUMNS.length; }
 
 /* An auto-attached sleeve is marked with a labelled glyph rather than an
    emoji (G2): emoji are announced inconsistently - "locked", the codepoint,
@@ -7506,14 +7507,19 @@ function breaches(groups) {
 /* Weight and notional always add up; the fee adds up only once every row
    has one, and is null - not zero - until then. */
 function totals(groups) {
-  var weight = 0, bp = 0, notional = 0, unpriced = false;
+  var weight = 0, bp = 0, notional = 0, unpriced = false, cost = 0, mgmt = 0, noMgmt = false;
   groups.forEach(function (group) {
     group.items.forEach(function (item) {
       weight += item.weight; notional += item.notional;
       if (item.wtdBp === null) unpriced = true; else bp += item.wtdBp;
+      /* each row's rate times its share of the portfolio, summed (D266):
+         percent x percent / 100 = percent */
+      cost += (item.cost || 0) * item.weight / 100;
+      if (item.mgmt === null) noMgmt = true; else mgmt += item.mgmt * item.weight / 100;
     });
   });
-  return { weight: weight, bp: unpriced ? null : bp, notional: notional };
+  return { weight: weight, bp: unpriced ? null : bp, notional: notional,
+           cost: cost, mgmt: noMgmt ? null : mgmt };
 }
 
 /* ---- the variant, as read here (spec 8.1, D29, D49) ---------------------
@@ -9786,7 +9792,7 @@ function exportGate(groups, t, done, columnsBusy, fees, schedule, exporting) {
   else if (columnsBusy) reason = 'Wait for every portfolio column to finish resolving.';
   /* a product with a condition waits for its answer (D264) */
   else if (unansweredLines(groups).length) {
-    reason = 'One detail needed for ' + unansweredLines(groups).join(', ')
+    reason = 'Additional info needed for ' + unansweredLines(groups).join(', ')
       + ': answer it in the rail to enable the download.';
   }
   /* A hard block: a position below the minimum of the listing it holds
@@ -10239,10 +10245,11 @@ function renderView() {
         + '</td></tr>';
     });
   });
-  /* The filler spans the descriptive columns AND Product cost, which the total
-     has none of; the Mgmt fee cell after it is the total's own, since a
-     marginal schedule restates its blend where a reader looks for a total
-     (D83) and a flat one leaves it empty, having no single rate to state. */
+  /* The filler spans the descriptive columns; Product cost and Mgmt fee are
+     each row's rate times its weight, summed across every product (D266) -
+     what the portfolio pays, so the two together are the Wtd fee in percent.
+     Mgmt fee used to restate a marginal schedule's blend and leave a flat
+     one empty (D83). */
   /* What the row actually totals (D1). Every other total in this product sums
      to 100, so a navy band reading "Total 10.20%" - the two auto overlays, on
      a step 2 nobody has started - read as a portfolio that does not add up,
@@ -10258,7 +10265,8 @@ function renderView() {
         + ' not yet implemented</small>') + '</td>'
     + (ini ? iniCell('num', money(ini.total.notional)) : '')
     + '<td colspan="' + implTotalSpan() + '"></td>'
-    + feeCell('num', feeText(effectiveFee()))
+    + '<td class="num">' + App.num(t.cost, 2, '%') + '</td>'
+    + feeCell('num', feeText(t.mgmt))
     + feeCell('num', bpText(t.bp))
     + (ini ? iniFeeCell('num', bpText(ini.total.bp)) : '')
     + '<td class="num"></td></tr>';
@@ -21540,7 +21548,7 @@ function qstTargets(id) { var p = qstProduct(id); return p ? p.targets || [] : [
 /* what an answer stands for, in a word: a mandate code, or a fund's share class */
 function qstWhat(id) { var p = qstProduct(id); return p && !p.sma ? 'share class' : 'mandate code'; }
 function qstBlank() {
-  return { id: '', productId: '', active: true, words: '', help: '',
+  return { id: '', productId: '', active: true, context: '', words: '', help: '',
            answers: [{ id: '', label: '', target: '' }, { id: '', label: '', target: '' }] };
 }
 function qstStored(id) { return qstList().filter(function (q) { return q.id === id; })[0] || null; }
@@ -21548,7 +21556,7 @@ function qstStored(id) { return qstList().filter(function (q) { return q.id === 
 function qstFor(productId) { return qstList().filter(function (q) { return q.productId === productId; })[0] || null; }
 /* a condition as the form holds it: what the admin may change, no more */
 function qstDraftOf(q) {
-  return { id: q.id || '', productId: q.productId || '', active: q.active !== false, words: q.words || '', help: q.help || '',
+  return { id: q.id || '', productId: q.productId || '', active: q.active !== false, context: q.context || '', words: q.words || '', help: q.help || '',
            answers: (q.answers || []).map(function (a) { return { id: a.id || '', label: a.label || '', target: a.target || '' }; }) };
 }
 function qstDirty() {
@@ -21626,7 +21634,8 @@ function questionsViewHtml() {
 
 /* ---- rendering: the editor ---- */
 function qstPreviewHtml(q) {
-  return '<div class="ntc-prev qst-prev" id="qstPreview"><p class="mkt-eyebrow">One detail needed</p>'
+  return '<div class="ntc-prev qst-prev" id="qstPreview"><p class="mkt-eyebrow">Additional info needed</p>'
+    + (q.context ? '<p class="qst-context">' + esc(q.context) + '</p>' : '')
     + '<h5>' + esc(q.words || 'The question') + '</h5>'
     + '<p class="qst-prev-p"><b>' + esc(q.productId ? qstProductName(q.productId) : 'The product') + '</b>.' + (q.help ? ' ' + esc(q.help) : '') + '</p>'
     + '<div class="qst-opts">' + q.answers.map(function (a) {
@@ -21676,6 +21685,8 @@ function qstEditorHtml() {
     + '<div class="mkt-f"><label class="mkt-k" for="qstProduct">Product</label>' + productBox + '</div>'
     + noTargets
     + '<label class="ntc-check"><input type="checkbox" data-qstf="active"' + (q.active ? ' checked' : '') + '> Active: it is asked when the product goes into a proposal</label>'
+    + '<div class="mkt-f"><label class="mkt-k" for="qstContext">Context <small>optional</small></label>'
+    + '<textarea id="qstContext" data-qstf="context" rows="2" maxlength="' + (d.contextMax || 400) + '" placeholder="Shown at the top of the card, above the question. For example: UK TACs offers preferential fees for Partners of Goldman Sachs.">' + esc(q.context) + '</textarea></div>'
     + '<div class="mkt-f"><label class="mkt-k" for="qstWords">The question, as the PWA reads it</label>'
     + '<input type="text" id="qstWords" data-qstf="words" maxlength="' + (d.wordsMax || 200) + '" value="' + esc(q.words) + '" placeholder="For example: Who is this proposal for?"></div>'
     + '<div class="mkt-f"><label class="mkt-k" for="qstHelp">A line of help <small>optional</small></label>'
@@ -21715,6 +21726,7 @@ function prdQuestionHtml(p) {
   return '<div class="prd-lst-v qst-card"><div class="h">Condition <small>'
     + (q.active ? 'asked when the product goes into a proposal; the answer says which ' + esc(qstWhat(p.productId)) + ' is held'
                 : 'disabled: not asked, and the product is held by the rule above') + '</small></div>'
+    + (q.context ? '<p class="qst-ctx">' + esc(q.context) + '</p>' : '')
     + '<p class="qst-words">“' + esc(q.words) + '”' + (q.active ? '' : ' <span class="ntc-pill off">Disabled</span>') + '</p>'
     + qstMapHtml(q)
     + (left ? '<p class="qst-left">' + esc(left) + '</p>' : '')
@@ -21837,7 +21849,7 @@ function qstChange(ds, el) {
 function qstInput(eds, el) {
   if (eds.qstnote !== undefined) { qst.note = el.value; return true; }
   if (!qst.draft) return false;
-  if (eds.qstf === 'words' || eds.qstf === 'help') { qst.draft[eds.qstf] = el.value; }
+  if (eds.qstf === 'words' || eds.qstf === 'help' || eds.qstf === 'context') { qst.draft[eds.qstf] = el.value; }
   else if (eds.qsta !== undefined && el.tagName === 'INPUT') {
     var at = eds.qsta.split('|'), a = qst.draft.answers[parseInt(at[0], 10)];
     if (a) a.label = el.value;

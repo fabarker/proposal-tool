@@ -167,11 +167,33 @@ def test_a_question_is_a_product_its_words_its_answers_and_what_each_stands_for(
     assert constructionConditions.history()[0]['action'] == 'reverted'
 
 
+def test_a_condition_may_set_the_scene_above_its_question(store):
+    """(D265) A line or two of context, above the question on the PWA's card."""
+    context = 'UK TACs offers   preferential fees for Partners of Goldman Sachs.'
+    saved = _asked(context=context)
+    assert saved['conditions'][0]['context'] == 'UK TACs offers preferential fees for Partners of Goldman Sachs.'
+    assert constructionConditions.served()[0]['context'] == saved['conditions'][0]['context']
+    assert constructionConditions.describe()['contextMax'] == 400
+    q = saved['conditions'][0]
+    again = constructionConditions.save({'conditions': [dict(q, context='')]}, '', user='bob', base=1)
+    assert again['conditions'][0]['context'] == ''
+    assert constructionConditions.history()[0]['changes'] == ['GSAM Core Municipal SMA: words changed']
+    # the card says it under the eyebrow, before the question; the console's preview the same
+    core, repo = _js('core.js'), _js('repository.js')
+    card = core[core.index('function renderQuestionDialog('):core.index('function commitQuestion(') if 'function commitQuestion(' in core else None]
+    eyebrow = card.index('Additional info needed')
+    assert eyebrow < card.index("'<p class=\"qst-context\">' + esc(q.context)") < card.index('<h2 id=\"qsTitle\">')
+    preview = repo[repo.index('function qstPreviewHtml('):repo.index('function qstEditorHtml(')]
+    assert preview.index('Additional info needed') < preview.index('qst-context') < preview.index('<h5>')
+    assert 'One detail' not in core + repo + _js('implementation.js')
+
+
 @pytest.mark.parametrize('over, words', [
     ({'productId': ''}, 'choose the product'),
     ({'productId': 'no-such-product'}, 'no product'),
     ({'words': '  '}, 'give the question'),
     ({'words': 'x' * 201}, '200 characters'),
+    ({'context': 'x' * 401}, 'context for GSAM Core Municipal SMA to 400 characters'),
     ({'answers': [{'label': 'Yes', 'target': 'A'}]}, 'at least 2 answers'),
     ({'answers': [{'label': 'Yes', 'target': 'A'}, {'label': 'yes', 'target': 'B'}]}, 'two answers say'),
     ({'answers': [{'label': 'Yes', 'target': 'A'}, {'label': '', 'target': 'B'}]}, 'needs its words'),
@@ -229,7 +251,7 @@ def test_the_console_routes_save_and_restore_as_the_signed_in_admin(store):
     assert dashboardRouter.getRepository(caller=_caller())['constructionConditions']['revision'] == 3
     asked = constructionConditions.served()
     assert asked == [{'id': 'c1', 'productId': SMA, 'words': WORDS,
-                      'help': 'Partners and employees have their own terms.', 'revision': 3,
+                      'help': 'Partners and employees have their own terms.', 'context': '', 'revision': 3,
                       'answers': [{'id': 'a1', 'label': 'A partner'}, {'id': 'a2', 'label': 'An employee'},
                                   {'id': 'a3', 'label': 'Any other client'}]}]
     assert 'target' not in json.dumps(asked), 'what an answer stands for never leaves the service'
@@ -388,7 +410,7 @@ def test_the_download_waits_for_every_answer_and_the_register_keeps_them(store):
     refused = dashboardRouter.exportScenario(scenarioId, caller=_caller())
     said = json.loads(refused.body)
     assert refused.status_code == 422 and said['field'] == 'condition'
-    assert said['error'] == 'One detail is needed before downloading: GSAM Core Municipal SMA ({}).'.format(WORDS)
+    assert said['error'] == 'Additional info is needed before downloading: GSAM Core Municipal SMA ({}).'.format(WORDS)
     _answer(scenarioId, 'a2', user='bob')
     done = dashboardRouter.exportScenario(scenarioId, caller=_caller())
     assert done.status_code == 200, done.body
@@ -514,7 +536,7 @@ def test_the_console_keeps_the_construction_conditions_on_a_screen_of_their_own(
         assert '[data-{}]'.format(attr) in source, attr
     # the form: the product, the words, the answers and what each holds
     editor = source[source.index('function qstEditorHtml('):source.index('/* ---- a product\'s card: its condition')]
-    for needle in ('data-qstf="productId"', 'data-qstf="words"', 'data-qstf="help"', '|label"', '|target"',
+    for needle in ('data-qstf="productId"', 'data-qstf="context"', 'data-qstf="words"', 'data-qstf="help"', '|label"', '|target"',
                    'hidden from the PWA', 'data-qstadd', 'As the PWA sees it'):
         assert needle in editor, needle
     # the product's card says what it asks, and the sleeve's look at it lists every answer
@@ -547,7 +569,7 @@ process.stdout.write(JSON.stringify(out));
 ''')
     assert got['left'] == 'C is the answer to nothing, so no proposal holds it while the condition is in force.'
     assert got['what'] == ['mandate code', 'share class']
-    assert got['draft'] == {'id': 'c1', 'productId': 'x', 'active': True, 'words': WORDS, 'help': '',
+    assert got['draft'] == {'id': 'c1', 'productId': 'x', 'active': True, 'context': '', 'words': WORDS, 'help': '',
                             'answers': [{'id': 'a1', 'label': 'A partner', 'target': 'A'},
                                         {'id': 'a2', 'label': 'Other', 'target': 'B'}]}, 'what the admin may change, no more'
     assert got['forX'] == 'c1' and got['forF'] is None

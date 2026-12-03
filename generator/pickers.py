@@ -355,6 +355,8 @@ dl.md-kv dd.cust-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 #questionDialog .dialog{z-index:100}
 .dialog.qst{width:min(520px,calc(100vw - 32px))}
 .dialog.qst .qst-hint{display:block;margin:10px 0 0}
+/* a condition's context, above its question (D265) */
+.dialog.qst .qst-context{margin:0 0 10px;font-size:13.5px;line-height:1.55;color:var(--ink-2);background:var(--surface-2);border-left:3px solid var(--accent);border-radius:0 6px 6px 0;padding:7px 10px}
 div.hf-note.is-done.qst-note{display:flex;align-items:baseline;gap:4px 8px;flex-wrap:wrap;font-size:12px;
   color:var(--rail-ink-2);line-height:1.45}
 div.hf-note.is-done.qst-note b{color:var(--rail-ink);font-weight:600}

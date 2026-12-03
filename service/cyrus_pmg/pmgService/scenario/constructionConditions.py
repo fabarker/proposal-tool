@@ -57,6 +57,7 @@ KIND = 'constructionConditions'
 SCOPE = '*'
 WORDS_MAX = 200
 HELP_MAX = 300
+CONTEXT_MAX = 400   # the lines of context above the question (D265)
 LABEL_MAX = 80
 NOTE_MAX = 240
 MAX_CONDITIONS = 200
@@ -198,7 +199,7 @@ def _targetIn(product, value):
 
 def served(table=None) -> list:
     """The Active conditions as a page asks them: [{id, productId, words,
-    help, answers: [{id, label}], revision}] - with nothing of what an
+    help, context, answers: [{id, label}], revision}] - with nothing of what an
     answer stands for. One whose product has left the catalogue is not
     asked."""
     from . import products
@@ -213,7 +214,7 @@ def served(table=None) -> list:
 
 def _asked(condition, revision) -> dict:
     return {'id': condition['id'], 'productId': condition['productId'], 'words': condition['words'],
-            'help': condition.get('help') or '', 'revision': revision,
+            'help': condition.get('help') or '', 'context': condition.get('context') or '', 'revision': revision,
             'answers': [{'id': a['id'], 'label': a['label']} for a in condition['answers']]}
 
 
@@ -394,8 +395,12 @@ def normalise(body, previous, catalogue) -> dict:
         if len(note) > HELP_MAX:
             raise ValidationError('conditions', 'Keep the line of help for {} to {} characters.'.format(
                 name, HELP_MAX))
+        context = _text(raw.get('context'))
+        if len(context) > CONTEXT_MAX:
+            raise ValidationError('conditions', 'Keep the context for {} to {} characters.'.format(
+                name, CONTEXT_MAX))
         out.append({'id': qid, 'productId': productId, 'active': raw.get('active', True) is not False,
-                    'words': words, 'help': note,
+                    'words': words, 'help': note, 'context': context,
                     **_answers(raw.get('answers'), was, product, name)})
     return {'conditions': out, 'nextId': nextId}
 
@@ -404,6 +409,7 @@ def _same(was, raw) -> bool:
     """Whether a condition sent back says what it said: one whose product has
     left the catalogue may stay in the list, untouched."""
     return (_text(raw.get('words')) == was['words'] and _text(raw.get('help')) == (was.get('help') or '')
+            and _text(raw.get('context')) == (was.get('context') or '')
             and (raw.get('active', True) is not False) == bool(was.get('active', True))
             and [(_text(a.get('label')), _text(a.get('target'))) for a in raw.get('answers') or []
                  if isinstance(a, dict)] == [(a['label'], a['target']) for a in was['answers']])
@@ -553,7 +559,8 @@ def _changes(before, after, names) -> list:
             continue
         if old.get('active', True) != q.get('active', True):
             out.append('{}: {}'.format(name, 'made active' if q.get('active', True) else 'disabled'))
-        if (old['words'], old.get('help') or '') != (q['words'], q.get('help') or ''):
+        if (old['words'], old.get('help') or '', old.get('context') or '') != (
+                q['words'], q.get('help') or '', q.get('context') or ''):
             out.append('{}: words changed'.format(name))
         was = {a['id']: a for a in old['answers']}
         now = {a['id']: a for a in q['answers']}
@@ -654,7 +661,7 @@ def describe() -> dict:
     """Everything the console's Conditions screen shows: the list
     in force with what each answer stands for, and the products a condition may be
     defined for, each with its mandate codes or share classes."""
-    return dict(current(), products=vocabulary(), wordsMax=WORDS_MAX, helpMax=HELP_MAX,
+    return dict(current(), products=vocabulary(), wordsMax=WORDS_MAX, helpMax=HELP_MAX, contextMax=CONTEXT_MAX,
                 labelMax=LABEL_MAX, noteMax=NOTE_MAX, minAnswers=MIN_ANSWERS, maxAnswers=MAX_ANSWERS,
                 maxConditions=MAX_CONDITIONS)
 

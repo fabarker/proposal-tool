@@ -2451,8 +2451,7 @@ def _refuseUnanswered(raised) -> None:
     left = constructionConditions.unanswered(raised)
     if left:
         raise ValidationError(
-            'condition', '{} before downloading: {}.'.format(
-                'One detail is needed' if len(left) == 1 else 'Some details are needed',
+            'condition', 'Additional info is needed before downloading: {}.'.format(
                 '; '.join('{} ({})'.format(q['name'], q['words']) for q in left[:4])))
 
 
