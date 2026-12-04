@@ -1402,6 +1402,10 @@ function feeFields() {
   var editable = App.canEdit();
   var entry = feeScheduleEntry();
   var on = App.includeFees();
+  /* Fees are priced on a whole model, so the tick waits until every sleeve
+     is chosen (D290). Ticked already, it stays free to untick; the fee card
+     is read only and opens either way. */
+  var waiting = !on && !complete();
 
   /* The toggle is the whole question: off, there is nothing below it and no
      fee column in the table (D52). It is a tick box rather than a segmented
@@ -1411,12 +1415,14 @@ function feeFields() {
     + '<p class="fee-group-h">Pricing</p>'
     + '<div class="fee-toggle' + (on ? ' done' : '') + '">'
     + '<div class="chk"><input type="checkbox" id="implincfees" data-incfees'
-    + (on ? ' checked' : '') + (editable ? '' : ' disabled')
+    + (on ? ' checked' : '') + (editable && !waiting ? '' : ' disabled')
     + ' aria-describedby="incfeesnote">'
     + '<label for="implincfees">Include Fees</label></div>'
     + '<p class="chk-note" id="incfeesnote">' + (on
         ? 'Fee columns are shown in the table and written to the workbook.'
-        : 'The proposal shows no fees. Tick to price the model.')
+        : waiting
+          ? 'The proposal shows no fees. Choose every sleeve, then tick to price the model.'
+          : 'The proposal shows no fees. Tick to price the model.')
     + '</p>'
     /* the card is read only: this opens it, nothing here changes it (D55) */
     + '<button type="button" class="btn btn-ghost fee-view" data-feeview>'
@@ -2411,14 +2417,20 @@ function sleeveNext(categories) {
   return empty < 0 ? -1 : empty;
 }
 
-/* ---- the custom fee card (D96) --------------------------------------------
-   The fee card's by-tier grid, pinned to this mandate, with one column added:
-   the PWA's. The chosen schedule's rows are live and their delivered rates
-   are buttons that copy across; the other schedule's rows stay for reference
-   with their Custom cell inert. A draft until Apply, which writes the whole
-   map in one PUT; Cancel and Escape discard it. Opens itself the first time
-   the custom level is chosen with nothing entered, and from the rail after. */
-var customPanel = { open: false, draft: null, bad: {}, fillSrc: null, fillPt: null, returnTo: null };
+/* ---- the custom fee card (D96, D291) --------------------------------------
+   One row for each fee group the proposal holds under its schedule - or one
+   row under a schedule with one rate - carrying the room a rate has, the
+   delivered targets to copy, the PWA's own rate, and Hold. A panel beside
+   the list keeps the total management fee in view and, under a schedule
+   priced by fee group, solves for one: drag the total and the rates follow,
+   each inside its floor and ceiling, a held row left where it is. A draft
+   until Apply, which writes the whole map in one PUT; Cancel and Escape
+   discard it. The holds and the total asked for last only while the card is
+   open, and a solve is a fill like any other: nothing of it is kept. Opens
+   itself the first time the custom level is chosen with nothing entered, and
+   from the rail after. */
+var customPanel = { open: false, draft: null, bad: {}, hold: {}, rule: 'even', target: null,
+                    error: null, shape: null, pending: false, pointerDown: false, returnTo: null };
 
 function cloneCustomFees(map) {
   var out = {};
@@ -2458,15 +2470,305 @@ function parseCustomRate(text, bounds) {
   return { v: v };
 }
 
+/* fee-solver-helpers-begin
+   The solver behind the card's total (D291), DOM-free so the suite runs it
+   through node. A line is one row of the card:
+     { key, weight, low, high, ref, rate, held }
+   weight is its share of the portfolio, low and high the room a rate has,
+   ref the delivered rate two of the rules lean on, rate the one entered (or
+   null), held whether the PWA has pinned it. The total is the rates weighted
+   by share. Three rules share a total out among the lines not held:
+     even   every line the same distance between its floor and its ceiling
+     shift  every line the same step from its ref, stopping at floor or ceiling
+     scale  every line the same proportion of its ref, stopping likewise
+   Rates are held to two decimal places, so the rule's answer is rounded and
+   the rates nearest it are then searched for the set whose total lands
+   nearest the one asked for, moving as little as it can. */
+var FEE_SOLVE_RULES = ['even', 'shift', 'scale'];
+
+function feeSolveRound(v) { return Math.round(v * 100) / 100; }
+
+/* the room a rate of two decimal places has on a line */
+function feeSolveRoom(line) {
+  var low = Math.ceil(line.low * 100 - 1e-7) / 100, high = Math.floor(line.high * 100 + 1e-7) / 100;
+  if (high < low) { low = feeSolveRound(line.low); high = low; }
+  return { low: low, high: high };
+}
+
+/* held means pinned at a rate with room to have been elsewhere: a line with
+   no room is fixed, and one with no rate has nothing to hold */
+function feeSolveHeld(line) {
+  var room = feeSolveRoom(line);
+  return !!line.held && typeof line.rate === 'number' && room.high > room.low;
+}
+
+/* the rates weighted by share, or null while any line has none */
+function feeSolveTotal(lines, rates) {
+  var sum = 0, weight = 0;
+  for (var i = 0; i < lines.length; i++) {
+    var rate = rates && typeof rates[lines[i].key] === 'number' ? rates[lines[i].key] : lines[i].rate;
+    if (typeof rate !== 'number') return null;
+    sum += lines[i].weight * rate; weight += lines[i].weight;
+  }
+  return weight > 0 ? sum / weight : null;
+}
+
+/* the lowest and the highest total the lines can reach, held rates staying put */
+function feeSolveSpan(lines) {
+  var low = 0, high = 0, weight = 0;
+  lines.forEach(function (line) {
+    var room = feeSolveRoom(line), held = feeSolveHeld(line);
+    weight += line.weight;
+    low += line.weight * (held ? line.rate : room.low);
+    high += line.weight * (held ? line.rate : room.high);
+  });
+  return weight > 0 ? { min: low / weight, max: high / weight } : null;
+}
+
+/* {rates: {key: rate}, total} for the lines not held, or {unreachable, min,
+   max} when no rates inside the floors and ceilings give the total */
+function feeSolve(lines, target, rule) {
+  var free = [], pinned = 0, weight = 0;
+  lines.forEach(function (line) {
+    weight += line.weight;
+    if (feeSolveHeld(line)) pinned += line.weight * line.rate; else free.push(line);
+  });
+  var span = feeSolveSpan(lines);
+  if (!free.length || !span || !(target >= span.min - 1e-7 && target <= span.max + 1e-7)) {
+    return { unreachable: true, min: span ? span.min : null, max: span ? span.max : null };
+  }
+  var need = target * weight - pinned;
+  var room = free.map(feeSolveRoom);
+  function inside(v, i) { return Math.min(room[i].high, Math.max(room[i].low, v)); }
+  function lean(i) {
+    return typeof free[i].ref === 'number' ? inside(free[i].ref, i) : (room[i].low + room[i].high) / 2;
+  }
+  var value, a, b;
+  if (rule === 'shift') {
+    value = function (i, t) { return inside(lean(i) + t, i); };
+    b = 0.01 + Math.max.apply(null, room.map(function (r) { return r.high - r.low; }));
+    a = -b;
+  } else if (rule === 'scale') {
+    value = function (i, t) { return inside(Math.max(lean(i), 1e-6) * t, i); };
+    a = 0;
+    b = 1 + Math.max.apply(null, room.map(function (r, i) { return r.high / Math.max(lean(i), 1e-6); }));
+  } else {
+    value = function (i, t) { return room[i].low + t * (room[i].high - room[i].low); };
+    a = 0; b = 1;
+  }
+  function sumAt(t) {
+    var sum = 0;
+    for (var i = 0; i < free.length; i++) sum += free[i].weight * value(i, t);
+    return sum;
+  }
+  for (var step = 0; step < 80; step++) {
+    var mid = (a + b) / 2;
+    if (sumAt(mid) < need) a = mid; else b = mid;
+  }
+  var base = free.map(function (line, i) { return inside(feeSolveRound(value(i, (a + b) / 2)), i); });
+
+  /* the search: every line with room, as far either way as leaves few enough
+     sets to try them all - 0.04 with a handful of lines, 0.01 with ten - and
+     only the ten heaviest when there are more than that */
+  var n = free.length;
+  var may = room.map(function (r) { return r.high > r.low; });
+  var movable = may.filter(function (m) { return m; }).length;
+  if (movable > 10) {
+    var heaviest = free.map(function (line, i) { return i; }).filter(function (i) { return may[i]; })
+      .sort(function (x, y) { return free[y].weight - free[x].weight; }).slice(0, 10);
+    may = free.map(function (line, i) { return heaviest.indexOf(i) !== -1; });
+    movable = 10;
+  }
+  var reach = 4;
+  while (reach > 1 && Math.pow(2 * reach + 1, movable) > 80000) reach -= 1;
+  var near = 0.00005 * weight;      /* inside this, a total prints the same to four places */
+  var off = [], best = null, bestGap = Infinity, bestMoved = Infinity;
+  var tries = [0, 1, -1, 2, -2, 3, -3, 4, -4];
+  function walk(i, gap, moved) {
+    if (i === n) {
+      var size = Math.abs(gap);
+      var better = (size <= near && bestGap <= near)
+        ? (moved < bestMoved || (moved === bestMoved && size < bestGap - 1e-12))
+        : size < bestGap - 1e-12;
+      if (better) { bestGap = size; bestMoved = moved; best = off.slice(); }
+      return;
+    }
+    for (var k = 0; k < tries.length; k++) {
+      var d = tries[k];
+      if (d && (!may[i] || Math.abs(d) > reach)) continue;
+      var v = feeSolveRound(base[i] + d / 100);
+      if (v < room[i].low - 1e-9 || v > room[i].high + 1e-9) continue;
+      off[i] = d;
+      walk(i + 1, gap - free[i].weight * d / 100, moved + Math.abs(d));
+    }
+  }
+  var start = need;
+  for (var j = 0; j < n; j++) start -= free[j].weight * base[j];
+  walk(0, start, 0);
+
+  var rates = {}, sum = pinned;
+  free.forEach(function (line, i) {
+    rates[line.key] = feeSolveRound(base[i] + best[i] / 100);
+    sum += line.weight * rates[line.key];
+  });
+  return { rates: rates, total: sum / weight };
+}
+/* fee-solver-helpers-end */
+
+/* a delivered rate as the card writes it: the two places a click copies */
+function customTwo(rate) { return (Math.round(rate * 100) / 100).toFixed(2); }
+
+/* 0.45% when it is whole to two places, 0.4315% when it is not */
+function customPct(v) {
+  var four = v.toFixed(4);
+  return (four.slice(-2) === '00' ? v.toFixed(2) : four) + '%';
+}
+
+/* the point of the delivered targets: the default level's, so the card
+   offers Management Target and PMG Target where the framework prices at one */
+function customTargetPoint() {
+  var levels = App.opt('fees.levels', []), points = App.opt('fees.points', []);
+  var dflt = levels.filter(function (l) { return l.id === App.opt('fees.defaultLevel', null); })[0];
+  return (dflt && dflt.point) || points[Math.floor(points.length / 2)] || points[0] || null;
+}
+
+/* What does not move while the card is up: the rows this proposal holds
+   under its schedule - a fee group with no products in the model prices
+   nothing here, so it is not offered a rate - each with its share of the
+   portfolio, its room and the rate the rules lean on; and what the products
+   themselves cost, for the all-in figure at the foot. */
+function customShape() {
+  var schedule = App.feeSchedule();
+  var counts = {}, weights = {}, weight = 0, cost = 0, held = 0;
+  rows().forEach(function (group) {
+    group.items.forEach(function (item) {
+      counts[item.feeGroup] = (counts[item.feeGroup] || 0) + 1;
+      weights[item.feeGroup] = (weights[item.feeGroup] || 0) + item.weight;
+      weight += item.weight; cost += (item.cost || 0) * item.weight; held += 1;
+    });
+  });
+  var level = App.opt('fees.defaultLevel', null);
+  var fallback = App.opt('fees.requiredSource', '') + ' ' + customTargetPoint();
+  var lines = customRowsFor(schedule).filter(function (r) {
+    return r.group ? counts[r.group] : held;
+  }).map(function (r) {
+    var ref = customReference(schedule, r.group) || {};
+    var room = customBoundsFor(schedule, r.group);
+    /* a row without the level's source leans on Management at the point (D185) */
+    var lean = typeof ref[level] === 'number' ? ref[level] : ref[fallback];
+    return { key: customRowKey(schedule, r.group), group: r.group, label: r.label,
+             count: r.group ? counts[r.group] : held, weight: r.group ? weights[r.group] : weight,
+             room: room, low: room ? room.low : null, high: room ? room.high : null,
+             ref: typeof lean === 'number' ? lean : null, refs: ref };
+  });
+  return { schedule: schedule, byGroup: scheduleByGroup(schedule), lines: lines, weight: weight, cost: cost };
+}
+
+/* the rows as the solver reads them, at the draft's rates */
+function customSolveLines() {
+  var shape = customPanel.shape;
+  return shape.lines.map(function (l) {
+    return { key: l.key, weight: l.weight, low: l.low, high: l.high, ref: l.ref,
+             rate: customRate(shape.schedule, l.group, customPanel.draft), held: !!customPanel.hold[l.key] };
+  });
+}
+
+/* the solver is offered where there is more than one rate to share a total
+   among, and every one has a floor and a ceiling */
+function customSolvable() {
+  var shape = customPanel.shape;
+  return shape.byGroup && shape.lines.length > 1 && shape.lines.every(function (l) { return !!l.room; });
+}
+
+/* Everything the card shows that moves with the draft, worked out once:
+   drawn by renderCustomPanel, and patched in place by customSoft while the
+   slider is being dragged. */
+function customView() {
+  var shape = customPanel.shape, lines = customSolveLines();
+  var total = feeSolveTotal(lines);
+  var fees = 0, unset = [];
+  lines.forEach(function (l, i) {
+    if (typeof l.rate === 'number') fees += l.rate * l.weight; else unset.push(shape.lines[i]);
+  });
+  var most = Math.max.apply(null, lines.map(function (l) { return (l.rate || 0) * l.weight; })) || 1;
+  var foot = (lines.length - unset.length) + ' of ' + lines.length + ' set';
+  if (!unset.length && shape.weight) {
+    var bp = shape.cost + fees;
+    foot += ' · with product costs, ' + App.esc(App.num(bp, 1, 'bp')) + ' all-in · '
+      + App.esc(money(App.mandateSize() * bp / 10000)) + ' a year';
+  } else if (unset.length) {
+    foot += ' · ' + unset.map(function (l) { return App.esc(l.group || shape.schedule); }).join(', ') + ' still to set';
+  }
+  return {
+    lines: lines, total: total,
+    totalText: total === null ? '—' : customPct(total),
+    year: total === null ? '—' : money(App.mandateSize() * fees / 10000),
+    span: customSolvable() ? feeSolveSpan(lines) : null,
+    part: function (i) { return typeof lines[i].rate === 'number' ? App.num(lines[i].rate * lines[i].weight / (shape.weight || 1) * 100, 1, 'bp') : '—'; },
+    bar: function (i) { return ((lines[i].rate || 0) * lines[i].weight / most * 100).toFixed(1) + '%'; },
+    foot: foot
+  };
+}
+
+/* where the slider's thumb sits, in thousandths of a percent: on the total,
+   or, while some rate is still to set, on what the default level totals */
+function customSlideAt(view) {
+  var shape = customPanel.shape, at = view.total;
+  if (at === null) {
+    var sum = 0;
+    shape.lines.forEach(function (l) { sum += l.weight * (l.ref === null ? (l.low + l.high) / 2 : l.ref); });
+    at = shape.weight ? sum / shape.weight : view.span.min;
+  }
+  return Math.round(Math.min(view.span.max, Math.max(view.span.min, at)) * 1000);
+}
+
+/* solve for *target* by the rule chosen and write the rates into the draft;
+   false, with the reason, when the floors and ceilings cannot reach it */
+function customSolveFor(target) {
+  var shape = customPanel.shape, lines = customSolveLines();
+  var res = feeSolve(lines, target, customPanel.rule);
+  if (res.unreachable) {
+    customPanel.error = 'A total of ' + customPct(target) + ' cannot be reached: with these floors and ceilings'
+      + (lines.some(feeSolveHeld) ? ', and the rates held,' : '') + ' the portfolio can pay between '
+      + customPct(res.min) + ' and ' + customPct(res.max) + '.';
+    return false;
+  }
+  shape.lines.forEach(function (l) {
+    if (typeof res.rates[l.key] === 'number') setDraftRate(shape.schedule, l.group, res.rates[l.key]);
+  });
+  customPanel.target = target; customPanel.error = null; customPanel.bad = {};
+  return true;
+}
+
+/* a total typed into the field: "0.45", "0.45%" or "45bp" */
+function customTypedTotal(text) {
+  var t = String(text || '').trim().toLowerCase();
+  if (!t) return;
+  var m = t.match(/^(\d*\.?\d+)\s*(%|bps?)?$/);
+  if (!m) { customPanel.error = 'Enter the total as a percentage, like 0.45 or 45bp.'; return; }
+  var v = parseFloat(m[1]);
+  if (m[2] && m[2] !== '%') v = v / 100;
+  customSolveFor(Math.round(v * 10000) / 10000);
+}
+
+/* the three rules, named by the level two of them lean on */
+function customRules() {
+  var level = App.opt('fees.defaultLevel', null) || 'the delivered target';
+  return {
+    even: ['Same place in every range', 'Each fee group sits the same distance between its floor and its ceiling.'],
+    shift: ['Same step from ' + level, 'Each fee group moves the same number of basis points from its ' + level
+      + ', stopping at its floor or ceiling.'],
+    scale: ['Same proportion of ' + level, 'Each fee group is the same percentage of its ' + level
+      + ', stopping at its floor or ceiling.']
+  };
+}
+
 function openCustomPanel() {
   if (!App.feeSchedule() || !App.canEdit()) return;
-  var levels = App.opt('fees.levels', []);
-  var dflt = levels.filter(function (l) { return l.id === App.opt('fees.defaultLevel', null); })[0];
   customPanel.open = true;
   customPanel.draft = cloneCustomFees(App.customFees());
-  customPanel.bad = {};
-  customPanel.fillSrc = (dflt && dflt.source) || App.opt('fees.sources', [])[0] || null;
-  customPanel.fillPt = (dflt && dflt.point) || App.opt('fees.points', [])[0] || null;
+  customPanel.bad = {}; customPanel.hold = {}; customPanel.rule = FEE_SOLVE_RULES[0];
+  customPanel.target = null; customPanel.error = null; customPanel.pending = false;
   customPanel.returnTo = document.activeElement;
   renderCustomPanel();
   var first = document.querySelector('#customDialog [data-crate]:not(:disabled)');
@@ -2476,6 +2778,9 @@ function openCustomPanel() {
 function closeCustomPanel(apply) {
   var draft = customPanel.draft;
   customPanel.open = false; customPanel.draft = null; customPanel.bad = {};
+  /* the holds and the total asked for go with the card (D291) */
+  customPanel.hold = {}; customPanel.target = null; customPanel.error = null;
+  customPanel.shape = null; customPanel.pending = false;
   renderCustomPanel();
   if (apply) App.setCustomFees(draft);
   var trigger = customPanel.returnTo && document.contains(customPanel.returnTo)
@@ -2484,8 +2789,47 @@ function closeCustomPanel(apply) {
   focusOnClose(trigger);
 }
 
+/* A change redraws the card - but not under a click that is still on its way
+   down, which would land on a button no longer there, and not before the
+   focus a Tab is moving has arrived. So the draw waits for both, and the
+   field the focus reached keeps it. */
+function customRenderSoon() {
+  customPanel.pending = true;
+  if (!customPanel.pointerDown) window.setTimeout(customFlush, 0);
+}
+function customFlush() {
+  if (!customPanel.open || !customPanel.pending) return;
+  var active = document.activeElement;
+  var id = active && active.id && active.closest && active.closest('#customDialog') ? active.id : null;
+  renderCustomPanel();
+  var again = id && document.getElementById(id);
+  if (again) { again.focus(); if (again.type === 'text' && again.select) again.select(); }
+}
+
+/* the tiers a marginal schedule blends into its one rate, at the default
+   level: what the delivered rate beside the Custom column is made of */
+function customBlendHtml(schedule) {
+  var build = (App.opt('fees.marginal', null) || {})[schedule];
+  var level = App.opt('fees.defaultLevel', null);
+  var bands = (build && build.bands) || [];
+  if (!bands.length || !level) return '';
+  var paid = 0, amount = 0;
+  var items = bands.map(function (band, ix) {
+    var rate = (band.rates || {})[level];
+    if (typeof rate === 'number') { paid += band.amount * rate; amount += band.amount; }
+    var lead = bands.length === 1 ? '' : ix === 0 ? 'First ' : ix === bands.length - 1 ? 'Last ' : 'Next ';
+    return '<li><span>' + lead + App.esc(money(band.amount)) + '</span><b>'
+      + (typeof rate === 'number' ? customTwo(rate) + '%' : '—') + '</b></li>';
+  }).join('');
+  return '<div class="cf-blend"><p class="cf-k">How ' + App.esc(schedule) + ' reaches one rate for a '
+    + App.esc(money(build.amount)) + ' mandate</p><ul>' + items
+    + (amount ? '<li class="sum"><span>Blended, at ' + App.esc(level) + '</span><b>'
+      + customTwo(paid / amount) + '%</b></li>' : '') + '</ul></div>';
+}
+
 function renderCustomPanel() {
   var host = document.getElementById('customDialog'); if (!host) return;
+  customPanel.pending = false;
   if (!customPanel.open) {
     host.innerHTML = ''; host.hidden = true;
     if (!feePanel.open && !pricePanel.open && !cslPanel.open && !chargesPanel.open) App.setBackgroundInert(false);
@@ -2494,135 +2838,192 @@ function renderCustomPanel() {
   host.hidden = false;
   App.setBackgroundInert(true);
 
-  var schedule = App.feeSchedule(), draft = customPanel.draft;
-  var sources = App.opt('fees.sources', []), points = App.opt('fees.points', []);
+  var shape = customPanel.shape = customShape();
+  var schedule = shape.schedule, byGroup = shape.byGroup;
+  var view = customView();
   var tier = App.opt('fees.tier', null);
-  var delivery = App.opt('fees.delivery', {}) || {};
   var bounds = App.opt('fees.customBounds', null) || {};
-  var counts = customProductCounts();
-  var held = Object.keys(counts).reduce(function (a, k) { return a + counts[k]; }, 0);
-  var fillId = customPanel.fillSrc + ' ' + customPanel.fillPt;
+  var point = customTargetPoint();
+  var targets = App.opt('fees.sources', []).map(function (src) { return src + ' ' + point; });
+  var anyHeld = view.lines.some(feeSolveHeld);
 
-  var head1 = '<tr><th rowspan="2" class="rowhead">Schedule / fee group</th>'
-    + sources.map(function (src) {
-        return '<th colspan="' + points.length + '" class="src rc-grp"><span>' + App.esc(src) + '</span></th>';
-      }).join('')
-    + '<th rowspan="2" class="cust rc-grp">Custom</th></tr>';
-  var head2 = '<tr>' + sources.map(function (src) {
-      return points.map(function (pt, i) {
-        var id = src + ' ' + pt, fill = id === fillId;
-        return '<th class="pt' + (i === 0 ? ' rc-grp' : '') + (fill ? ' lvl' : '') + '">'
-          + App.esc(pt) + (fill ? '<small>fill from</small>' : '') + '</th>';
-      }).join('');
-    }).join('') + '</tr>';
+  var head = '<tr><th class="cf-nameh">' + (byGroup ? 'Fee group' : 'Schedule') + '</th>'
+    + (byGroup ? '<th>Share of portfolio</th>' : '') + '<th>Floor to ceiling</th>'
+    + targets.map(function (id) { return '<th>' + App.esc(id) + '</th>'; }).join('')
+    + '<th class="cust">Custom</th>' + (byGroup ? '<th class="cf-holdh">Hold</th>' : '') + '</tr>';
 
-  /* only the rows this book holds: a fee group with no products in the
-     model prices nothing here, so it is not offered a rate */
-  var body = feeSchedules().map(function (entry) {
-    var on = entry.id === schedule;
-    return customRowsFor(entry.id).filter(function (r) {
-      return r.group ? counts[r.group] : held;
-    }).map(function (r, ix) {
-      var ref = customReference(entry.id, r.group) || {};
-      var key = customRowKey(entry.id, r.group);
-      var value = customRate(entry.id, r.group, draft);
-      var n = r.group ? (counts[r.group] || 0) : held;
-      var bad = customPanel.bad[key];
-      var room = customBoundsFor(entry.id, r.group);
-      var cells = sources.map(function (src) {
-        return points.map(function (pt, i) {
-          var id = src + ' ' + pt, rate = ref[id];
-          var text = typeof rate === 'number' ? rate.toFixed(2) : '—';
-          return '<td class="rate' + (i === 0 ? ' rc-grp' : '') + (id === fillId ? ' lvl' : '') + '">'
-            + (on && typeof rate === 'number'
-                ? '<button type="button" class="cf-copy" data-ccopy="' + App.esc(key) + '" data-cval="' + rate
-                  + '" title="Copy ' + App.esc(id) + ' into Custom">' + text + '</button>'
-                : text)
-            + '</td>';
-        }).join('');
-      }).join('');
-      var input = '<td class="cust rc-grp' + (bad ? ' bad' : '') + '">'
-        + '<input type="text" inputmode="decimal" class="cf-in" id="cf-' + key.replace(/\W/g, '_') + '"'
-        + ' data-crate="' + App.esc(key) + '" value="' + (value === null ? '' : value.toFixed(2) + '%') + '"'
-        + (on ? '' : ' disabled') + ' placeholder="' + (on ? '\u2014' : '') + '"'
-        + ' aria-label="Custom rate for ' + App.esc(entry.id + (r.group ? ' ' + r.group : '')) + '"'
-        + (on && room ? ' title="Between ' + room.low.toFixed(2) + '% and ' + room.high.toFixed(2) + '%"' : '')
-        + (on ? '' : ' title="Choose ' + App.esc(entry.id) + ' in the rail to price by '
-          + (entry.byGroup ? 'fee group' : 'one rate') + '"') + '>'
-        + (on && room ? '<small>' + room.low.toFixed(2) + '–' + room.high.toFixed(2) + '%</small>' : '')
-        + '</td>';
-      var rowHead = '<th scope="row" class="rowhead">'
-        + '<span class="rc-id' + (ix === 0 ? '' : ' rc-id-blank') + '">' + App.esc(entry.id) + '</span>'
-        + '<span class="rc-lbl">' + App.esc(r.label)
-        + '<small class="cf-cnt">' + (n ? n + ' product' + (n === 1 ? '' : 's') : 'none held') + '</small></span>'
-        + (on && ix === 0 ? '<span class="rc-tag">this proposal</span>' : '') + '</th>';
-      return '<tr class="' + (on ? 'mark' : 'off') + '">' + rowHead + cells + input + '</tr>';
+  var body = shape.lines.map(function (l, ix) {
+    var line = view.lines[ix], bad = customPanel.bad[l.key];
+    var fixed = l.room && feeSolveRoom(l).high <= feeSolveRoom(l).low;
+    var name = byGroup ? l.label : schedule;
+    var cells = targets.map(function (id) {
+      var rate = l.refs[id];
+      return '<td>' + (typeof rate === 'number'
+        ? '<button type="button" class="cf-copy" data-ccopy="' + App.esc(l.key) + '" data-cval="' + rate
+          + '" title="Copy ' + App.esc(id) + ' into Custom">' + customTwo(rate) + '</button>'
+        : '—') + '</td>';
     }).join('');
+    var hold = '';
+    if (byGroup) {
+      hold = '<td class="cf-hold">' + (fixed ? '<span class="cf-fixed">fixed</span>'
+        : '<input type="checkbox" id="cfh-' + l.key.replace(/\W/g, '_') + '" data-chold="' + App.esc(l.key) + '"'
+          + (line.held && line.rate !== null ? ' checked' : '') + (line.rate === null ? ' disabled' : '')
+          + ' aria-label="Hold ' + App.esc(name) + '"'
+          + ' title="' + (line.rate === null ? 'Set a rate to hold it' : 'Keep this rate where it is while the others are solved') + '">')
+        + '</td>';
+    }
+    return '<tr class="' + (feeSolveHeld(line) ? 'held' : '') + '">'
+      + '<th scope="row" class="cf-name">' + App.esc(byGroup ? l.label : schedule)
+      + '<small class="cf-cnt">' + (byGroup ? '' : App.esc(l.label) + ' · ')
+      + l.count + ' product' + (l.count === 1 ? '' : 's') + '</small></th>'
+      + (byGroup ? '<td>' + App.esc(App.num(l.weight, 1, '%')) + '</td>' : '')
+      + '<td>' + (l.room ? l.room.low.toFixed(2) + '–' + l.room.high.toFixed(2) + '%' : '—') + '</td>'
+      + cells
+      + '<td class="cust' + (bad ? ' bad' : '') + '">'
+      + '<input type="text" inputmode="decimal" class="cf-in" id="cf-' + l.key.replace(/\W/g, '_') + '"'
+      + ' data-crate="' + App.esc(l.key) + '" value="' + (line.rate === null ? '' : line.rate.toFixed(2) + '%') + '"'
+      + ' placeholder="—" aria-label="Custom rate for ' + App.esc(name) + '"'
+      + (l.room ? ' title="Between ' + l.room.low.toFixed(2) + '% and ' + l.room.high.toFixed(2) + '%"' : '') + '></td>'
+      + hold + '</tr>';
   }).join('');
 
-  /* the foot prices the DRAFT, so the PWA sees the consequence before Apply */
-  var bp = 0, msum = 0, wsum = 0, all = true;
-  rows().forEach(function (group) {
-    group.items.forEach(function (item) {
-      var m = customRate(schedule, item.feeGroup, draft);
-      if (m === null) { all = false; return; }
-      bp += (item.cost + m) * item.weight; msum += m * item.weight; wsum += item.weight;
-    });
-  });
-  var live = customRowsFor(schedule).filter(function (r) { return r.group ? counts[r.group] : held; });
-  var set = live.filter(function (r) { return customRate(schedule, r.group, draft) !== null; }).length;
-  var foot = set + ' of ' + live.length + ' set';
-  if (all && wsum) {
-    foot += ' · effective ' + App.esc(App.num(msum / wsum, 4, '%')) + ' · '
-      + App.esc(App.num(bp, 1, 'bp')) + ' all-in · ' + App.esc(money(App.mandateSize() * bp / 10000)) + ' a year';
-  } else {
-    foot += ' · ' + live.filter(function (r) { return customRate(schedule, r.group, draft) === null; })
-      .map(function (r) { return r.group || schedule; }).join(', ') + ' still to set';
-  }
-  var badMsg = Object.keys(customPanel.bad).map(function (k) { return customPanel.bad[k]; })[0];
+  var tools = '<div class="rc-controls cf-tools"><span class="cf-lbl">' + (byGroup ? 'Fill every rate from' : 'Fill from') + '</span>'
+    + targets.map(function (id) {
+        return '<button type="button" class="btn btn-ghost" data-cfillfrom="' + App.esc(id) + '">' + App.esc(id) + '</button>';
+      }).join('')
+    + '<button type="button" class="btn btn-ghost" data-cclear>Clear</button>'
+    + (byGroup ? (anyHeld
+        ? '<button type="button" class="btn-inline cf-release" data-cunhold>Release every hold</button>'
+        : '<span class="cf-hint">Tick Hold to keep a rate where it is while the others are solved</span>') : '')
+    + '</div>';
 
-  var tools = '<div class="rc-controls cf-tools"><span class="cf-lbl">Fill Custom from</span>'
-    + '<div class="rc-seg" role="group" aria-label="Source to fill from">' + sources.map(function (s) {
-        return '<button type="button" data-cfsrc="' + App.esc(s) + '" aria-selected="' + (s === customPanel.fillSrc) + '">' + App.esc(s) + '</button>';
-      }).join('') + '</div>'
-    + '<div class="rc-seg" role="group" aria-label="Point to fill from">' + points.map(function (p) {
-        return '<button type="button" data-cfpt="' + App.esc(p) + '" aria-selected="' + (p === customPanel.fillPt) + '">' + App.esc(p) + '</button>';
-      }).join('') + '</div>'
-    + '<button type="button" class="btn btn-ghost" data-cfill>Fill</button>'
-    + '<button type="button" class="btn btn-ghost" data-cclear>Clear</button></div>';
+  /* the panel: the total, where it comes from, and the solver */
+  var rail = '<p class="cf-k">Total management fee</p>'
+    + '<p class="cf-big" id="cfTotal">' + App.esc(view.totalText) + '</p>'
+    + '<p class="cf-sub"><span id="cfYear">' + App.esc(view.year) + '</span> a year on '
+    + App.esc(money(App.mandateSize())) + '</p>';
+  if (byGroup) {
+    rail += '<p class="cf-k">Where it comes from</p><ul class="cf-parts">' + shape.lines.map(function (l, ix) {
+      return '<li><span>' + App.esc(l.label) + (feeSolveHeld(view.lines[ix]) ? '<small>held</small>' : '') + '</span>'
+        + '<i><u data-cfbar="' + ix + '" style="width:' + view.bar(ix) + '"></u></i>'
+        + '<b data-cfbp="' + ix + '">' + App.esc(view.part(ix)) + '</b></li>';
+    }).join('') + '</ul>';
+  }
+  if (view.span) {
+    var rules = customRules();
+    var low = Math.ceil(view.span.min * 1000 - 1e-6), high = Math.floor(view.span.max * 1000 + 1e-6);
+    var stuck = high <= low;
+    var level = App.opt('fees.defaultLevel', null), leanSum = 0;
+    shape.lines.forEach(function (l) { leanSum += l.weight * (l.ref === null ? 0 : l.ref); });
+    var leanTotal = shape.weight && shape.lines.every(function (l) { return l.ref !== null; }) ? leanSum / shape.weight : null;
+    var mark = (!stuck && level && leanTotal !== null && leanTotal >= view.span.min && leanTotal <= view.span.max)
+      ? '<i class="cf-mark" style="left:calc(11px + (100% - 22px) * '
+        + ((leanTotal - view.span.min) / (view.span.max - view.span.min)).toFixed(4) + ')" title="'
+        + App.esc(level + ' totals ' + customPct(leanTotal)) + '"></i>' : '';
+    rail += '<p class="cf-k"><label for="cfslide">Meet a total</label></p>'
+      + '<div class="cf-track">' + mark + '<input type="range" id="cfslide" min="' + low + '" max="' + Math.max(high, low)
+      + '" step="1" value="' + customSlideAt(view) + '"' + (stuck ? ' disabled' : '')
+      + ' aria-valuetext="' + App.esc(view.totalText) + '"></div>'
+      + '<p class="cf-ends"><span>' + App.esc(customPct(view.span.min)) + '</span><span>' + App.esc(customPct(view.span.max)) + '</span></p>'
+      + (stuck ? '<p class="cf-sub">Every fee group is held or fixed, so there is nothing left to solve.</p>'
+        : '<div class="cf-type"><input type="text" inputmode="decimal" id="cftotal" value="'
+          + (view.total === null ? '' : App.esc(view.totalText)) + '" placeholder="e.g. 0.45%" aria-label="Total to meet">'
+          + '<label for="cftotal">or type the total</label></div>')
+      + '<p class="cf-k"><label for="cfrule">Shared out by</label></p>'
+      + '<select id="cfrule">' + FEE_SOLVE_RULES.map(function (r) {
+          return '<option value="' + r + '"' + (r === customPanel.rule ? ' selected' : '') + '>' + App.esc(rules[r][0]) + '</option>';
+        }).join('') + '</select>'
+      + '<p class="cf-sub">' + App.esc(rules[customPanel.rule][1]) + '</p>';
+  } else if (!byGroup) {
+    rail += '<p class="cf-sub">Under ' + App.esc(schedule) + ' every product pays this one rate, so it is also the total: '
+      + 'there is nothing to solve.</p>' + customBlendHtml(schedule);
+  }
+
+  var badMsg = Object.keys(customPanel.bad).map(function (k) { return customPanel.bad[k]; })[0];
+  var error = badMsg ? badMsg + ' The previous value is kept.' : customPanel.error;
 
   host.innerHTML =
       '<div class="scrim" data-customscrim></div>'
     + '<div class="dialog wide rc cf" role="dialog" aria-modal="true" aria-labelledby="customTitle">'
     + '<button type="button" class="dlg-close" id="customclose" aria-label="Close">×</button>'
     + '<div class="rc-head"><h2 id="customTitle">Custom fees</h2>'
-    + '<p class="rc-meta"><span>Schedule <b>' + App.esc(schedule) + '</b></span>'
+    + '<p class="rc-meta">'
     + (tier ? '<span>Tier <b>' + App.esc(tier.id + ' · ' + tier.label) + '</b></span>' : '')
     + '<span>Mandate <b>' + App.esc(money(App.mandateSize())) + '</b></span>'
-    + '</p>'
-    + '</div>'
-    + '<p class="pb-sub">The delivered rates at every level, for reference: a flat schedule at this '
-    + 'mandate’s tier, a marginal one blended for this mandate. Enter one rate per '
-    + (scheduleByGroup(schedule) ? 'fee group' : 'schedule') + ' in the Custom column, or click any '
-    + 'delivered rate to copy it across. A custom rate may be any value between the '
-    + App.esc(bounds.source || 'Management') + ' floor and ceiling shown under it; every product in '
-    + 'the row pays it.</p>'
-    + tools
-    + '<div class="rc-wrap"><table class="rate-grid cf-grid"><thead>' + head1 + head2 + '</thead>'
-    + '<tbody>' + body + '</tbody></table></div>'
-    + '<p class="rc-legend"><span><i class="k-lvl"></i>the level Fill copies from</span>'
-    + '<span><i class="k-mark"></i>' + App.esc(schedule) + ' — this proposal’s schedule, the live rows</span>'
-    + '<span><i class="k-unit"></i>the other schedule, for reference</span></p>'
-    + (badMsg ? '<p class="md-err" role="alert">' + App.esc(badMsg) + ' The previous value is kept.</p>' : '')
-    + '<div class="rc-actions"><span class="rc-note">' + foot + '</span>'
+    + '</p></div>'
+    /* the schedule is said once, of the whole card: on a row of its own it
+       read as that row's alone (D291) */
+    + '<p class="cf-lead">This proposal is priced on <b>' + App.esc(schedule) + '</b>: '
+    + (byGroup
+        ? 'one rate for each fee group it holds. Every product in a fee group pays that group’s rate, which may be '
+        : 'one rate for every product it holds, which may be ')
+    + 'any value between the ' + App.esc(bounds.source || 'Management') + ' floor and ceiling.</p>'
+    + '<div class="cf-body"><div class="cf-main">'
+    + '<div class="rc-wrap"><table class="cf-list"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>'
+    + tools + '</div>'
+    + '<aside class="cf-rail" aria-label="The total">' + rail + '</aside></div>'
+    + '<p class="md-err" role="alert" id="cfErr"' + (error ? '' : ' hidden') + '>' + (error ? App.esc(error) : '') + '</p>'
+    + '<div class="rc-actions"><span class="rc-note" id="cfFoot">' + view.foot + '</span>'
     + '<span class="cf-actions"><button type="button" class="btn btn-ghost" id="customcancel">Cancel</button>'
     + '<button type="button" class="btn btn-primary" id="customapply">Apply</button></span></div>'
     + '</div>';
 }
 
+/* While the slider is being dragged the card is patched, not redrawn: a
+   redraw would take the slider out from under the pointer. */
+function customSoft(skip) {
+  var host = document.getElementById('customDialog'); if (!host || !customPanel.open) return;
+  var shape = customPanel.shape, view = customView();
+  var set = function (id, text) { var el = document.getElementById(id); if (el) el.textContent = text; };
+  shape.lines.forEach(function (l, ix) {
+    var line = view.lines[ix], safe = l.key.replace(/\W/g, '_');
+    var input = document.getElementById('cf-' + safe);
+    if (input && input !== document.activeElement) input.value = line.rate === null ? '' : line.rate.toFixed(2) + '%';
+    var hold = document.getElementById('cfh-' + safe);
+    if (hold) hold.disabled = line.rate === null;
+    var bar = host.querySelector('[data-cfbar="' + ix + '"]'); if (bar) bar.style.width = view.bar(ix);
+    var part = host.querySelector('[data-cfbp="' + ix + '"]'); if (part) part.textContent = view.part(ix);
+  });
+  set('cfTotal', view.totalText); set('cfYear', view.year);
+  var foot = document.getElementById('cfFoot'); if (foot) foot.innerHTML = view.foot;
+  var typed = document.getElementById('cftotal');
+  if (typed && typed !== document.activeElement) typed.value = view.total === null ? '' : view.totalText;
+  var slide = document.getElementById('cfslide');
+  if (slide) { slide.setAttribute('aria-valuetext', view.totalText); if (slide !== skip && view.span) slide.value = customSlideAt(view); }
+  var err = document.getElementById('cfErr');
+  if (err) { err.hidden = !customPanel.error; err.textContent = customPanel.error || ''; }
+  host.querySelectorAll('td.cust.bad').forEach(function (td) { td.classList.remove('bad'); });
+}
+
+/* the slider: every step solves, and the rates follow the thumb */
+document.addEventListener('input', function (e) {
+  if (!customPanel.open || e.target.id !== 'cfslide') return;
+  customSolveFor(parseInt(e.target.value, 10) / 1000);
+  customSoft(e.target);
+});
+document.addEventListener('pointerdown', function () {
+  if (customPanel.open) customPanel.pointerDown = true;
+}, true);
+['pointerup', 'pointercancel'].forEach(function (name) {
+  document.addEventListener(name, function () {
+    if (!customPanel.pointerDown) return;
+    customPanel.pointerDown = false;
+    window.setTimeout(customFlush, 0);          /* after the click this press becomes */
+  }, true);
+});
+
 document.addEventListener('keydown', function (e) {
   if (!customPanel.open) return;
   if (e.key === 'Escape') { e.preventDefault(); closeCustomPanel(false); return; }
+  /* Enter in the total's field solves for it, and the field keeps the focus */
+  if (e.key === 'Enter' && e.target.id === 'cftotal') {
+    e.preventDefault();
+    customTypedTotal(e.target.value);
+    renderCustomPanel();
+    var typed = document.getElementById('cftotal');
+    if (typed) { typed.focus(); typed.select(); }
+    return;
+  }
   /* Enter commits and moves down the Custom column */
   if (e.key === 'Enter' && e.target.dataset && e.target.dataset.crate !== undefined) {
     e.preventDefault();
@@ -4055,9 +4456,30 @@ document.addEventListener('change', function (e) {
     delete customPanel.bad[e.target.dataset.crate];
     if (parsed.bad) customPanel.bad[e.target.dataset.crate] = parsed.bad;
     else setDraftRate(rateSchedule, rateGroup, parsed.empty ? null : parsed.v);
-    renderCustomPanel();
+    /* a rate typed by hand is no longer the solver's answer */
+    customPanel.target = null; customPanel.error = null;
+    customRenderSoon();
     return;
   }
+  if (customPanel.open && e.target.id === 'cftotal') {
+    customTypedTotal(e.target.value);
+    customRenderSoon();
+    return;
+  }
+  if (customPanel.open && e.target.id === 'cfrule') {
+    customPanel.rule = e.target.value;
+    /* the total last asked for is shared out again, by the new rule */
+    if (customPanel.target !== null) customSolveFor(customPanel.target);
+    customRenderSoon();
+    return;
+  }
+  if (customPanel.open && e.target.dataset.chold !== undefined) {
+    if (e.target.checked) customPanel.hold[e.target.dataset.chold] = true;
+    else delete customPanel.hold[e.target.dataset.chold];
+    customRenderSoon();
+    return;
+  }
+  if (customPanel.open && e.target.id === 'cfslide') { customRenderSoon(); return; }
   if (e.target.dataset.tilt !== undefined) {
     App.setTacticalTilt(e.target.checked);
     return;
@@ -4139,29 +4561,35 @@ document.addEventListener('click', function (e) {
   if (e.target.closest && e.target.closest('[data-customview]')) { openCustomPanel(); return; }
   if (e.target.id === 'customclose' || e.target.id === 'customcancel'
       || (e.target.dataset && e.target.dataset.customscrim !== undefined)) { closeCustomPanel(false); return; }
-  if (e.target.id === 'customapply') { closeCustomPanel(true); return; }
-  var cf = e.target.closest ? e.target.closest('[data-cfsrc],[data-cfpt],[data-cfill],[data-cclear],[data-ccopy]') : null;
+  if (e.target.id === 'customapply') {
+    /* a rate or a total just typed and refused is shown, not dropped on the way out */
+    if (customPanel.pending && (Object.keys(customPanel.bad).length || customPanel.error)) { customFlush(); return; }
+    closeCustomPanel(true); return;
+  }
+  var cf = e.target.closest ? e.target.closest('[data-cfillfrom],[data-cclear],[data-cunhold],[data-ccopy]') : null;
   if (cf && customPanel.open) {
     var d = cf.dataset, schedNow = App.feeSchedule();
-    if (d.cfsrc) customPanel.fillSrc = d.cfsrc;
-    else if (d.cfpt) customPanel.fillPt = d.cfpt;
-    else if (d.cfill !== undefined) {
-      var fillId = customPanel.fillSrc + ' ' + customPanel.fillPt;
-      customRowsFor(schedNow).forEach(function (r) {
-        var ref = customReference(schedNow, r.group) || {}, rate = ref[fillId];
+    if (d.cfillfrom) {
+      var fillPoint = App.opt('fees.requiredSource', '') + ' ' + customTargetPoint();
+      customSolveLines().forEach(function (line, ix) {
+        if (feeSolveHeld(line)) return;                     /* a held rate stays (D291) */
+        var row = customPanel.shape.lines[ix], rate = row.refs[d.cfillfrom];
         /* a row without the source fills from Management at the point (D185) */
-        if (typeof rate !== 'number') rate = ref[App.opt('fees.requiredSource', '') + ' ' + customPanel.fillPt];
-        if (typeof rate === 'number') setDraftRate(schedNow, r.group, Math.round(rate * 100) / 100);
+        if (typeof rate !== 'number') rate = row.refs[fillPoint];
+        if (typeof rate === 'number') setDraftRate(schedNow, row.group, Math.round(rate * 100) / 100);
       });
       customPanel.bad = {};
     } else if (d.cclear !== undefined) {
       customRowsFor(schedNow).forEach(function (r) { setDraftRate(schedNow, r.group, null); });
-      customPanel.bad = {};
+      customPanel.bad = {}; customPanel.hold = {};
+    } else if (d.cunhold !== undefined) {
+      customPanel.hold = {};
     } else if (d.ccopy) {
       var parts = d.ccopy.split('|');
       setDraftRate(parts[0], parts[1] || null, Math.round(parseFloat(d.cval) * 100) / 100);
       delete customPanel.bad[d.ccopy];
     }
+    if (d.cunhold === undefined) { customPanel.target = null; customPanel.error = null; }
     renderCustomPanel();
     return;
   }

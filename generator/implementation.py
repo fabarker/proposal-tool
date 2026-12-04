@@ -282,10 +282,10 @@ body.rail-collapsed .dialog.greet{left:calc(var(--rail-w-collapsed,48px) + 26px)
   body.greeting .rail{box-shadow:0 0 0 2px var(--rail-focus,#8FB4FF)}
 }
 
-/* ── custom fees (D96) ──
-   The fee card's by-tier grid with one column added, the PWA's. The chosen
-   schedule's rows are live; the other schedule's stay for reference, and
-   their Custom cell is inert. The rail block under the level lists the rows. */
+/* ── custom fees (D96, D291) ──
+   A list of the rows the proposal holds under its schedule, and beside it a
+   panel in the rail's own colours with the total and the solver. The rail
+   block under the level lists the same rows. */
 #customDialog .scrim{z-index:94}
 #customDialog .dialog{z-index:95}
 /* ── other charges (D177) ──
@@ -313,27 +313,82 @@ body.rail-collapsed .dialog.greet{left:calc(var(--rail-w-collapsed,48px) + 26px)
 .oc-zero .btn{flex:none}
 .oc-must{margin:10px 0 12px;padding:8px 10px;border-radius:6px;background:#EEF4FF;border:1px solid #B9CDF2;
   font-size:13px;font-weight:600;color:var(--ink)}
-.dialog.cf{width:min(1060px,calc(100vw - 32px))}
-.cf-tools .cf-lbl{font-size:13px;color:var(--ink-2)}
-.cf-grid tbody th.rowhead{min-width:232px}
-.cf-grid td.rate{min-width:56px;padding:0 9px}
-.cf-grid .rc-grp{padding-left:14px}
-.cf-cnt{display:block;font-family:var(--f-num);font-size:10.5px;color:var(--ink-3);letter-spacing:.02em;line-height:1.2}
-.rate-grid th.cust,.rate-grid td.cust{border-left:2px solid var(--accent);background:#F7FAFF;
-  text-align:right;white-space:nowrap;min-width:172px}
-.rate-grid thead th.cust{color:#1E4FA3;vertical-align:bottom;padding-bottom:8px}
-.rate-grid tr.off td,.rate-grid tr.off th.rowhead,.rate-grid tr.off .rc-lbl{color:var(--ink-3)}
-.rate-grid tr.off td.cust{background:var(--surface-2)}
-.rc-id-blank{visibility:hidden}
+.dialog.cf{width:min(1120px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto}
+.cf-lead{margin:-8px 0 14px;font-size:13.5px;color:var(--ink-2);line-height:1.45}
+.cf-lead b{color:var(--ink)}
+.cf-body{display:grid;grid-template-columns:minmax(0,1fr) 304px;gap:20px;align-items:start}
+@media (max-width:920px){.cf-body{grid-template-columns:minmax(0,1fr)}}
+.cf-list{border-collapse:collapse;width:100%;font-size:13px}
+.cf-list th,.cf-list td{padding:7px 12px;border-bottom:1px solid var(--line);text-align:right;vertical-align:middle;
+  white-space:nowrap;font-family:var(--f-num);font-variant-numeric:tabular-nums}
+.cf-list thead th{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);
+  background:var(--surface-2);font-weight:700;vertical-align:bottom;white-space:normal;line-height:1.35}
+.cf-list tbody tr:last-child th,.cf-list tbody tr:last-child td{border-bottom:none}
+.cf-list th.cf-nameh,.cf-list th.cf-name{text-align:left}
+.cf-list th.cf-name{font-family:var(--f-body);font-weight:500;color:var(--ink);white-space:normal;min-width:180px;line-height:1.3}
+.cf-cnt{display:block;font-family:var(--f-num);font-size:10.5px;color:var(--ink-3);letter-spacing:.02em;line-height:1.3;font-weight:400}
+.cf-list th.cust,.cf-list td.cust{border-left:2px solid var(--accent);background:#F7FAFF}
+.cf-list thead th.cust{color:#1E4FA3}
+.cf-list th.cf-holdh,.cf-list td.cf-hold{text-align:center;width:58px;padding-left:8px;padding-right:8px}
+.cf-hold input{width:16px;height:16px;margin:0;accent-color:#16243A;cursor:pointer;vertical-align:middle}
+.cf-hold input:disabled{cursor:not-allowed;opacity:.4}
+.cf-fixed{font-size:11.5px;color:var(--ink-3);font-style:italic;font-family:var(--f-body)}
 .cf-copy{appearance:none;background:none;border:1px dashed transparent;border-radius:3px;padding:2px 5px;
   font:inherit;color:inherit;cursor:pointer;font-variant-numeric:tabular-nums}
 .cf-copy:hover,.cf-copy:focus-visible{border-color:var(--accent);color:#1E4FA3;outline:none}
-.rate-grid td.cust .cf-in{width:84px;text-align:right;font-family:var(--f-num);font-variant-numeric:tabular-nums;
+.cf-list td.cust .cf-in{width:84px;text-align:right;font-family:var(--f-num);font-variant-numeric:tabular-nums;
   font-size:13.5px;padding:4px 7px;height:auto}
-.rate-grid td.cust .cf-in:disabled{background:var(--surface-2);color:var(--ink-3);border-style:dashed;cursor:not-allowed}
-.rate-grid td.cust small{display:inline-block;font-family:var(--f-num);font-size:10.5px;color:var(--ink-3);margin-left:8px;min-width:62px;text-align:left}
-.rate-grid td.cust.bad .cf-in{border-color:var(--neg);background:#FDE8E8}
-.rate-grid tr.mark td.cust{background:#EEF3FC}
+.cf-list td.cust.bad .cf-in{border-color:var(--neg);background:#FDE8E8}
+/* a held row: the brand's table highlight, so it reads as pinned and not as wrong */
+.cf-list tr.held th.cf-name{box-shadow:inset 3px 0 0 #C9A72B}
+.cf-list tr.held td.cust .cf-in{background:#FDF3AD;border-color:#C9A72B;font-weight:700}
+.cf-tools{margin:12px 0 0}
+.cf-tools .cf-lbl{font-size:13px;color:var(--ink-2)}
+.cf-tools .btn{padding:8px 13px;font-size:12px}
+.cf-hint{margin-left:auto;font-size:12px;color:var(--ink-3);font-style:italic}
+.cf-release{margin-left:auto;font-size:12.5px;font-weight:600;text-decoration:underline;text-underline-offset:2px}
+.cf-rail{background:var(--rail-bg,#12233f);color:var(--rail-ink,#fff);border-radius:var(--radius);padding:18px}
+.cf-k{margin:16px 0 4px;font-family:var(--f-num);font-size:10.5px;font-weight:700;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--rail-ink-2,#B6C2D2)}
+.cf-k:first-child{margin-top:0}
+.cf-k label{font:inherit;color:inherit;letter-spacing:inherit}
+.cf-big{margin:0;font-family:var(--f-num);font-size:34px;font-weight:600;line-height:1.05;
+  font-variant-numeric:tabular-nums;color:var(--rail-ink,#fff)}
+.cf-sub{margin:4px 0 0;font-size:12px;line-height:1.4;color:var(--rail-ink-2,#B6C2D2)}
+.cf-parts{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:7px}
+.cf-parts li{display:grid;grid-template-columns:1fr 56px 52px;gap:8px;align-items:center;font-size:11.5px;line-height:1.25}
+.cf-parts small{margin-left:5px;font-size:9.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#FDF3AD}
+.cf-parts i{display:block;height:6px;border-radius:3px;background:rgba(255,255,255,.14)}
+.cf-parts u{display:block;height:6px;border-radius:3px;background:#7297C5}
+.cf-parts b{text-align:right;font-family:var(--f-num);font-variant-numeric:tabular-nums;font-weight:600}
+/* the slider: the track and thumb are drawn here so the two engines agree */
+.cf-track{position:relative;height:26px;margin-top:8px}
+.cf-track input[type=range]{position:absolute;left:0;top:0;width:100%;height:26px;margin:0;padding:0;border:0;
+  background:none;-webkit-appearance:none;appearance:none;cursor:pointer}
+.cf-track input[type=range]:disabled{cursor:not-allowed;opacity:.45}
+.cf-track input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:rgba(255,255,255,.28)}
+.cf-track input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:rgba(255,255,255,.28)}
+.cf-track input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;
+  background:#fff;border:2px solid var(--rail-bg,#12233f);box-shadow:0 0 0 1px #fff;margin-top:-8px;cursor:grab}
+.cf-track input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:#fff;
+  border:2px solid var(--rail-bg,#12233f);box-shadow:0 0 0 1px #fff;cursor:grab}
+.cf-track input[type=range]:focus-visible{outline:2px solid var(--rail-focus,#8FB4FF);outline-offset:2px;border-radius:4px}
+/* where the default level's total sits on the track */
+.cf-mark{position:absolute;top:-4px;width:8px;height:8px;background:#FDF3AD;transform:translateX(-50%) rotate(45deg);
+  pointer-events:none;z-index:1}
+.cf-ends{display:flex;justify-content:space-between;margin:2px 0 6px;font-family:var(--f-num);font-size:10.5px;
+  color:var(--rail-ink-2,#B6C2D2)}
+.cf-type{display:flex;align-items:center;gap:8px;margin:4px 0 0}
+.cf-type input[type=text]{width:104px;text-align:right;font-family:var(--f-num);font-variant-numeric:tabular-nums;
+  font-size:13.5px;padding:5px 8px;height:auto;background:#fff;color:#1C2733;border:1px solid #fff}
+.cf-type label{font-size:12px;color:var(--rail-ink-2,#B6C2D2)}
+.dialog .cf-rail select{width:100%;font-size:12.5px;padding:6px 28px 6px 8px;height:auto;color:#1C2733;
+  border:1px solid #fff;background:#fff var(--caret) no-repeat right 9px center/11px 7px}
+.cf-blend{margin:12px 0 0;padding:10px 14px;border:1px solid rgba(255,255,255,.25);border-radius:var(--radius)}
+.cf-blend ul{list-style:none;margin:0;padding:0;font-size:12.5px}
+.cf-blend li{display:flex;justify-content:space-between;gap:10px;padding:3px 0}
+.cf-blend li b{font-family:var(--f-num);font-variant-numeric:tabular-nums;font-weight:600}
+.cf-blend li.sum{margin-top:3px;padding-top:5px;border-top:1px solid rgba(255,255,255,.25);font-weight:700}
 .cf-actions{display:flex;gap:8px}
 /* the custom sleeve builder (D170) */
 .dialog.csl{width:min(980px,calc(100vw - 32px));padding:22px 26px 20px;max-height:calc(100vh - 32px);overflow:auto}
