@@ -1,0 +1,765 @@
+BRIEF: commit the Proposal Tool work in this repository as a planned series of commits, then push
+
+Read this whole brief before you run anything. It is complete: you need no other document.
+
+======================================================================
+0. THE RULE THAT OUTRANKS EVERYTHING ELSE
+======================================================================
+
+My working tree holds a large body of uncommitted work, the Proposal Tool. It exists NOWHERE else: it has never been committed, never pushed, and there is no copy on any other machine. Losing any of it is the one outcome that cannot be repaired. Every other goal in this brief (tidy history, speed, finishing in one go) is worth less than that.
+
+So:
+
+1. Before ANY step that could change a file in the working tree (switching branch, pull, merge, rebase, stash, checkout or restore of files), the backup in Phase 1 must exist and you must have verified it. Fetch is safe and may come earlier.
+
+2. Never run any of these without stopping, telling me what you want to run and why, and getting my explicit yes for that exact command:
+   - git reset --hard (or --merge, or --keep)
+   - git clean (with any flags)
+   - git checkout -- <path>, git restore <path>, git checkout <branch> -- <path>, or anything else that discards or overwrites working changes
+   - git stash drop, git stash clear, git stash pop (use apply if a stash is ever needed)
+   - git branch -d or -D, git tag -d, git reflog expire, git gc --prune
+   - git push --force, --force-with-lease, or any push with a + refspec
+   - git rebase, git commit --amend, or anything else that rewrites a commit
+   - deleting, moving or renaming any file or folder, by any means
+   - changing git config, .gitignore or .gitattributes
+   These unstaging commands are safe and you may use them freely, because they touch only the index: git restore --staged <path>, and git reset with no flags.
+
+3. If a command fails, or prints something this brief did not lead you to expect, STOP and report. Do not try a second, more forceful route to get unstuck. A stuck state with my files intact is fine. A clean state with files gone is not.
+
+4. Do not let any formatter, linter, import optimiser or code-cleanup run over these files. The contents are committed exactly as they are on disk.
+
+======================================================================
+1. GOAL
+======================================================================
+
+Take everything the Proposal Tool work has added or changed in this repository and turn it into the series of commits in section 9, in that order, with those exact messages; bring my branch up to date with the remote first, without losing anything; then, after I confirm, push.
+
+My branch has not been fetched or updated since the work began, so the remote may have moved on. Assume it has until you have looked.
+
+======================================================================
+2. WHAT YOU CAN AND CANNOT DO
+======================================================================
+
+Use only the capabilities you actually have in this IDE. Before Phase 0, tell me in one line whether you can run terminal commands here.
+
+- If you CAN run git in a terminal: follow Phases 0 to 6. The terminal is Windows PowerShell. Use plain git commands. Two PowerShell traps: (a) write the upstream shorthand in quotes, '@{u}', or avoid it and read git status -sb; (b) the > redirect re-encodes text, so never build a patch or a message file with it. Use git's own --output=<file> for patches.
+- If you CANNOT run git commands (no terminal, or it is refused): say so plainly, do not pretend, and switch to section 12, where you guide me through the same plan in PyCharm's own Git windows, one step at a time, waiting for me to tell you what I see.
+- If you can run some commands but not others (for example you cannot stage part of a file), do everything you can and hand me only the step you cannot do, as section 8 describes.
+
+Paths in this brief are relative to the repository root and use forward slashes. Find the root with git rev-parse --show-toplevel. If the root turns out to sit one level higher or lower than the paths assume, match each path by its tail from cyrus_pmg/ onward and tell me what you found.
+
+======================================================================
+3. PHASE 0 - LOOK, CHANGE NOTHING
+======================================================================
+
+Read-only commands only.
+
+  git rev-parse --show-toplevel
+  git status -sb
+  git status --porcelain=v1 -uall
+  git status --porcelain=v1 -uall --ignored
+  git stash list
+  git log --oneline -5
+  git remote -v
+
+Record: the branch name (call it WORK), the current HEAD hash (call it BASE), the remote and upstream branch WORK tracks.
+
+Then reconcile what is really there against section 9, and show me the result as three lists:
+
+  A. Every planned file, marked present or missing. Counts to expect: 61 files under src/cyrus_pmg/pmgService/scenario/ (52 Python modules, 4 data files, 5 fonts under fonts/), 8 files under src/cyrus_pmg/dashboard/proposalTool/, and the changed existing files named in C18, C19 and C23.
+  B. Every changed or untracked file that is NOT in the plan.
+  C. Every planned file that git IGNORES (it appears only in the --ignored listing, or git check-ignore -v <path> names a rule). An ignored file would silently fall out of the backup and out of the commits.
+
+For the existing files in C01, C18, C19, C20 and C23, read git diff -- <file> and tell me whether every hunk matches the description under "Which parts". List any hunk that does not.
+
+Expected leftovers. These are NOT part of the plan and must never be committed; if you see them, put them in list B with this advice:
+  - sleeves.db, proposals.db and their -wal, -shm, -journal companions (often under src/var/): live databases holding client proposals. Never commit.
+  - a scenarios folder of JSON files, anything named backup-* or *.bak*, __pycache__, *.pyc.
+  - .idea/ files, .run/ files and PyCharm run configurations: they hold this machine's paths. Leave out unless I say the team shares them.
+  - helper scripts and their leftovers (update.py, update-report.txt, unbundle.py, part-NN.txt): never commit.
+  - a PowerPoint slide template (.pptx): ask me.
+  - engine.py, liveAdapter.py or money.py under the scenario folder: retired modules that should not be there. Do not commit them; tell me.
+  - any edit to an existing file that the plan does not describe (for example a local sign-on workaround): leave it uncommitted and tell me.
+
+STOP here and wait for me if: list C is not empty; a planned file is missing; list B holds anything not covered by the advice above; WORK has no upstream; a merge, rebase or cherry-pick is already in progress; or git stash list is not empty (tell me what is there; do not touch it).
+
+Otherwise show me the three lists and ask me to confirm before Phase 1.
+
+======================================================================
+4. PHASE 1 - BACK UP (two independent copies)
+======================================================================
+
+1. Ask me to stop the running services (the run configurations isgPMGService, dashboardFrontend and optimizationService) and wait until I say they are stopped. Their databases are open while they run, and Phase 1 briefly takes the tool's files out of the working tree.
+
+2. Copy outside git. Ask me to confirm that a full copy of the project folder exists outside the repository, or make it yourself if you can:
+     robocopy "<root>" "<root>-backup-<yyyymmdd>" /E /R:1 /W:1 /NFL /NDL
+   (robocopy exit codes below 8 mean success.) This copy also holds the files git ignores, such as the databases. Do not continue until it exists.
+
+3. Keep the leftovers from Phase 0 out of the snapshot WITHOUT editing .gitignore: for each one I agreed should stay out, add a line to the local file .git/info/exclude (it is never committed and affects only this machine). Appending lines to that file is allowed. Then confirm with git status --porcelain=v1 -uall that list B is gone and nothing planned has disappeared.
+
+4. Snapshot commit on a backup branch:
+     git switch -c backup/proposal-tool-snapshot
+   If that name exists already, stop and ask; do not reuse or overwrite it.
+     git add -A
+     git status --short            (the list must be the plan's files and nothing else)
+     git commit --no-verify -m "SNAPSHOT of uncommitted work - local backup only, never push"
+   --no-verify is allowed for this one commit only, so that no hook can reformat or refuse the backup.
+
+5. Verify the snapshot, and show me the output:
+     git status --porcelain=v1 -uall      (must be empty)
+     git rev-parse HEAD                   (call this SNAP)
+     git show --stat --format="%h %s" HEAD
+     git ls-tree -r --name-only HEAD -- src/cyrus_pmg/pmgService/scenario      (61 lines)
+     git ls-tree -r --name-only HEAD -- src/cyrus_pmg/dashboard/proposalTool   (8 lines)
+   If a count is short, a file was ignored or missed: stop.
+
+6. Return to the working branch:
+     git switch WORK
+   The tool's new files leave the working tree at this moment. That is expected: they are in SNAP and in the folder copy. Verify git rev-parse HEAD equals BASE and git status --porcelain=v1 is empty.
+
+From here on, never delete, move, amend or push the branch backup/proposal-tool-snapshot. It stays exactly as it is until I remove it myself, long after this job.
+
+======================================================================
+5. PHASE 2 - FETCH AND INSPECT THE REMOTE
+======================================================================
+
+     git fetch origin
+     git status -sb
+     git log --oneline HEAD..origin/WORK        (what the remote gained)
+     git log --oneline origin/WORK..HEAD        (local commits not yet pushed; expected: none)
+     git diff --name-status HEAD origin/WORK
+     git diff --name-only BASE SNAP             (what my work touches)
+
+Tell me:
+  - how many commits the remote gained, and their subjects;
+  - which files appear in BOTH name lists. Those are the only places a conflict can happen;
+  - whether the remote added anything under src/cyrus_pmg/pmgService/scenario/ or src/cyrus_pmg/dashboard/proposalTool/ (if so, stop);
+  - whether the remote changed any of the names my work leans on: in pmgEntitlement.py requireAuth, hasRole, ROLE_ADMIN, UserData, PmgAppException; in dashboardRouter.py the object named router and its imports; in dashboardFrontend.py DASHBOARD_DIR, send_from_directory and the other page routes.
+
+If origin/WORK..HEAD is not empty, WORK holds local commits I did not mention: stop and ask how I want them integrated.
+
+======================================================================
+6. PHASE 3 - INTEGRATE, THEN RESOLVE CONFLICTS
+======================================================================
+
+1. Bring WORK up to date. The tree is clean, so this cannot conflict:
+     git merge --ff-only origin/WORK
+   "Already up to date" is fine. If fast-forward is refused, stop.
+
+2. Bring my work back on top, as uncommitted changes:
+     git merge --squash backup/proposal-tool-snapshot
+   This stages the whole of my work on top of the updated branch and makes no commit. The backup branch is not changed by it.
+
+3. If git reports conflicts, list them with git diff --name-only --diff-filter=U and resolve each by these rules. Mind the direction: in THIS merge "ours" is the remote's up-to-date code and "theirs" is my work.
+
+   How to decide a conflict
+   a. The principle is KEEP BOTH. The remote's change stays in full, and my addition stays in full. My additions to existing files are purely additive: two functions in pmgEntitlement.py, import lines and one endpoint block in dashboardRouter.py, one route in dashboardFrontend.py, one link in index.html, settings lines, requirement lines.
+   b. If the two sides added different things at the same spot (for example both added an import line, or both added a route), keep both, the remote's first, mine after, and make sure no line is doubled.
+   c. If the remote edited or moved lines NEXT TO my addition but not the addition itself, take the remote's version of those lines and re-place my addition unchanged in the equivalent position.
+   d. Never resolve an existing file by taking one whole side (no checkout --ours, no checkout --theirs, no "accept theirs" for the file).
+   e. After resolving a file: check no conflict markers remain (<<<<<<<, =======, >>>>>>>); for a .py file run python -m py_compile on it; show me the resolved region; then git add it.
+
+   STOP and ask me, showing both sides, when:
+   - the remote changed the SAME lines my addition consists of, or the remote and I changed the same existing line in different ways;
+   - the remote renamed, removed or changed the signature of anything my addition calls (the names listed in Phase 2);
+   - the remote deleted or renamed a file I changed;
+   - a conflict appears in any file under scenario/ or proposalTool/;
+   - a conflict appears in a binary file;
+   - you are not certain. Ambiguity is a reason to ask, never a reason to pick.
+
+   If the merge has to be abandoned, do NOT reset. Stop and tell me; undoing it is my decision, and SNAP makes it safe.
+
+4. Check nothing was lost. While everything is still staged:
+     git diff --cached --name-status SNAP
+   This must list ONLY files the remote changed since BASE, plus files whose conflicts you resolved. Any planned file showing up here that the remote did not touch means content was lost or altered: stop.
+
+5. Unstage everything, leaving the working tree as it is:
+     git restore --staged .        (run from the repository root)
+   Then git status --porcelain=v1 -uall should show my work again as modified and untracked files.
+
+======================================================================
+7. PHASE 4 - CREATE THE COMMITS, IN PLAN ORDER
+======================================================================
+
+For each commit in section 9, C01 first, C23 last:
+
+1. Check its condition. A CONDITIONAL commit whose file has no change is skipped: say so and move on. An ONLY ON MY SAY commit needs my yes and my list of what goes in.
+
+2. Stage exactly its files:
+     git add -- <path> <path> ...
+   For a commit marked PART OF AN EXISTING FILE, first read git diff -- <file>. If every hunk in the file matches "Which parts", stage the whole file. If some hunks do not, stage only the matching hunks as section 8 describes.
+
+3. Verify before committing:
+     git diff --cached --name-status
+   The staged list must equal the commit's file list exactly: same paths, same count, nothing extra, nothing missing. If not, git restore --staged . and stop.
+
+4. Commit with the message exactly as written between the markers: the subject line, a blank line, then the body with its line breaks. Add nothing: no sign-off, no co-author or generated-by line, no ticket number, no mention of tools. The dependable way is git commit -F <file> with the message saved as a UTF-8 file WITHOUT a byte order mark, outside the repository (for example under the system temp folder). If you cannot guarantee that, pass the subject and each body paragraph as separate -m arguments.
+   Do not pass --no-verify. If a commit hook refuses the commit or changes any file, stop and show me its output.
+
+5. Verify after committing, and keep the output for the report:
+     git show --stat --format="%h %s" HEAD      (exactly the planned files, nothing else)
+     git log -1 --format=%B                     (the message, character for character)
+     git status --short                         (the remaining work, shrinking each time)
+   If the commit is wrong, do not amend or reset on your own. Stop and tell me what is wrong.
+
+Line-ending warnings from git add ("LF will be replaced by CRLF") are harmless. Do not change any setting to silence them.
+
+======================================================================
+8. PART OF A FILE (STAGING HUNKS)
+======================================================================
+
+The plan needs this only for the existing files of C01, C18, C19, C20 and C23, and only if such a file holds a change that is not the tool's. Recognise the tool's hunks by the description under "Which parts". Any other hunk stays in the working tree, uncommitted, and goes in your final report.
+
+Without an interactive prompt:
+  1. git diff --output=<patch file outside the repository> -- <file>
+  2. Edit the patch file: delete the hunks you do not want. Delete whole hunks only, from one @@ line up to the next. Never edit inside a hunk.
+  3. git apply --cached --check <patch file>     then     git apply --cached <patch file>
+  4. git diff --cached -- <file> must show exactly the wanted hunks. git diff -- <file> must still show the others.
+
+Use git add -p only if you truly have an interactive terminal you can answer.
+
+If you cannot stage hunks reliably with the tools you have, do NOT commit the whole file as an approximation and do NOT skip ahead. Stop, tell me the file and the hunks that belong, and I will make that one commit myself in PyCharm (Commit window, open the file's diff, tick the boxes beside the wanted changes, paste the message, Commit). When I say it is done, verify it with git show --stat HEAD and carry on from the next commit.
+
+======================================================================
+9. THE COMMIT PLAN
+======================================================================
+
+Twenty-three commits. C02 to C17 build the package src/cyrus_pmg/pmgService/scenario/ in dependency order: at every one of them, each module added imports cleanly on top of the commits before it, and nothing outside the package imports it yet, so the existing service is unaffected. C18 and C19 connect it to the service. C22 and C23 add the page and, last of all, the link that makes it visible.
+
+------------------------------------------------------------------------
+C01  [CONDITIONAL - only if the file shows a change]  1 file
+
+Files:
+  requirements.in
+
+Which parts: Only the lines adding python-pptx, openpyxl and pandas (and the same lines in a compiled requirements.txt, if the project keeps one and it changed).
+
+Condition: Skip this commit if no requirements file appears among the changes. The libraries may have been installed without the file being edited.
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Declare the Proposal Tool's Python dependencies
+
+python-pptx renders the proposal deck, openpyxl writes the workbook and
+reads the advisor directory, and pandas builds the portfolio weight
+universe.
+
+Declared ahead of the package that imports them.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C02  [whole new files]  6 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/__init__.py
+  src/cyrus_pmg/pmgService/scenario/types.py
+  src/cyrus_pmg/pmgService/scenario/scenarioPort.py
+  src/cyrus_pmg/pmgService/scenario/registry.py
+  src/cyrus_pmg/pmgService/scenario/csvText.py
+  src/cyrus_pmg/pmgService/scenario/renames.py
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the scenario package: contract and shared types
+
+Start cyrus_pmg.pmgService.scenario, the back end of the Proposal Tool.
+
+scenarioPort defines the interface every data source implements, types
+the keys, inputs and errors that cross it, and registry the switch that
+picks an adapter from SCENARIO_ADAPTER. csvText reads delivered CSV
+extracts the way Excel leaves them, and renames maps implementation
+types that have changed name.
+
+Nothing imports the package yet.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C03  [whole new files]  5 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/portfolio_weights.py
+  src/cyrus_pmg/pmgService/scenario/saaKeys.py
+  src/cyrus_pmg/pmgService/scenario/universe.py
+  src/cyrus_pmg/pmgService/scenario/assetEstimates.py
+  src/cyrus_pmg/pmgService/scenario/assetEstimates.json
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the strategic universe and asset estimates
+
+portfolio_weights builds the full portfolio weight universe and its
+asset metadata. saaKeys parses portfolio names into keys, and universe
+reads the strategic portfolios the supplying database offers.
+
+assetEstimates serves the long-term estimates per asset class, with
+assetEstimates.json as the packaged copy.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C04  [whole new files]  6 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/fees.py
+  src/cyrus_pmg/pmgService/scenario/fees.json
+  src/cyrus_pmg/pmgService/scenario/feeRates.csv
+  src/cyrus_pmg/pmgService/scenario/feeCard.py
+  src/cyrus_pmg/pmgService/scenario/feeTools.py
+  src/cyrus_pmg/pmgService/scenario/otherCharges.py
+
+Note: fees.json and feeRates.csv carry local edits. Commit them exactly as they are on disk.
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the fee framework and the fee card
+
+fees prices a portfolio under the management fee framework (CASP and
+RDR). feeCard keeps the rate card in the repository database so it can
+be maintained from the console, and feeTools gives the same card a
+command line: census, diff, accept and export. otherCharges holds the
+charges a proposal quotes beside its fees.
+
+fees.json and feeRates.csv are the packaged card.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C05  [whole new files]  3 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/products.py
+  src/cyrus_pmg/pmgService/scenario/implementationTypes.py
+  src/cyrus_pmg/pmgService/scenario/entities.py
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the product catalogue, implementation types and custodians
+
+products is the catalogue every sleeve selects from: products, their
+share classes and listings, kept in the repository database and
+maintained from the console.
+
+implementationTypes holds the implementation types an admin keeps, and
+entities the custodians a PMG ESG proposal may be held at.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C06  [whole new files]  3 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/sleeveRules.py
+  src/cyrus_pmg/pmgService/scenario/sleeveRepo.py
+  src/cyrus_pmg/pmgService/scenario/sleeves.py
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the sleeve library
+
+sleeveRepo is the sleeve repository: sleeves, their editions and
+products, and the history of every change, in the tool's own SQLite
+database. sleeveRules decides which strategic portfolios an edition of a
+sleeve applies to.
+
+sleeves is the facade the rest of the package reads through.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C07  [whole new files]  2 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/assetClassOrder.py
+  src/cyrus_pmg/pmgService/scenario/privateMarkets.py
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add asset class ordering and private markets minimums
+
+assetClassOrder holds the order asset classes are listed in within each
+category. privateMarkets holds the minimum mandate a private markets
+product needs, by allocation type, risk level and base currency.
+
+Both are maintained by an admin and stored in the repository database.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C08  [whole new files]  3 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/constructionConditions.py
+  src/cyrus_pmg/pmgService/scenario/notices.py
+  src/cyrus_pmg/pmgService/scenario/marketing.py
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add product conditions, notices and marketing warnings
+
+constructionConditions records what a product needs to be told before a
+proposal can hold it, and the mandate each answer leads to. notices
+holds the notices a PWA must confirm before a sleeve or a product goes
+into a proposal.
+
+marketing holds the offering entities and the warnings a strategic
+allocation raises.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C09  [whole new files]  3 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/rules.py
+  src/cyrus_pmg/pmgService/scenario/payloads.py
+  src/cyrus_pmg/pmgService/scenario/scenarioStore.py
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the product rules and scenario state
+
+rules is the single home of the product rules every adapter shares: what
+is offered, to which mandates, and how inputs are validated.
+
+payloads shapes what goes over the wire, and scenarioStore keeps each
+scenario as a file between requests.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C10  [whole new files]  3 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/overlayRules.py
+  src/cyrus_pmg/pmgService/scenario/fundingSplit.py
+  src/cyrus_pmg/pmgService/scenario/fxHedging.py
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add overlay rules, the funding split and FX hedging
+
+overlayRules holds the overlay rules, fundingSplit the private markets
+funding split, and fxHedging the hedging policy a proposal's deck
+states.
+
+All three are maintained by an admin and stored in the repository
+database.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C11  [whole new files]  3 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/customAccess.py
+  src/cyrus_pmg/pmgService/scenario/customSleeves.py
+  src/cyrus_pmg/pmgService/scenario/customPortfolio.py
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add custom sleeves and custom portfolios
+
+customAccess decides who may enter the custom workflows. customSleeves
+builds a sleeve for a single proposal, and customPortfolio builds a
+proposal product by product.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C12  [whole new files]  3 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/mandateCodes.py
+  src/cyrus_pmg/pmgService/scenario/portfolioBenchmarks.py
+  src/cyrus_pmg/pmgService/scenario/restrictions.py
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add mandate codes, MAP benchmarks and investment restrictions
+
+The reference data an account opening request draws on.
+
+mandateCodes gives the code for each portfolio a PWA can be offered,
+portfolioBenchmarks the benchmark and mnemonic of a multi-asset
+portfolio by risk level, base currency and hedging policy, and
+restrictions the investment restrictions a request may name.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C13  [whole new files]  4 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/exportLock.py
+  src/cyrus_pmg/pmgService/scenario/fontMetrics.py
+  src/cyrus_pmg/pmgService/scenario/sheetDoc.py
+  src/cyrus_pmg/pmgService/scenario/workbook.py
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the report model and the Excel workbook
+
+sheetDoc describes the whole report as data: every table, layout and
+styling decision, independent of any file format. workbook writes it as
+the Excel workbook.
+
+fontMetrics supplies the measured widths of the house typefaces that
+layout depends on, and exportLock holds the switch that decides whether
+a delivered proposal is locked.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C14  [whole new files]  8 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/houseFonts.py
+  src/cyrus_pmg/pmgService/scenario/houseTemplate.py
+  src/cyrus_pmg/pmgService/scenario/pptWriter.py
+  src/cyrus_pmg/pmgService/scenario/fonts/GSSans-Bold.ttf
+  src/cyrus_pmg/pmgService/scenario/fonts/GSSans-Light.ttf
+  src/cyrus_pmg/pmgService/scenario/fonts/GSSans-Regular.ttf
+  src/cyrus_pmg/pmgService/scenario/fonts/GSSansCondensed-Bold.ttf
+  src/cyrus_pmg/pmgService/scenario/fonts/GSSansCondensed-Regular.ttf
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the PowerPoint deck
+
+pptWriter renders the same report model as a PowerPoint deck.
+houseTemplate builds the deck inside the house slide template, filling
+its named areas and fields.
+
+houseFonts locates the house typefaces under fonts/ and carries them in
+the deck.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C15  [whole new files]  2 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/proposalRegister.py
+  src/cyrus_pmg/pmgService/scenario/accountRequests.py
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the proposal register and account opening requests
+
+proposalRegister keeps every delivered proposal, with its workbook and
+deck, permanently.
+
+accountRequests records account opening requests raised against a
+registered proposal.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C16  [whole new files]  5 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/bake.py
+  src/cyrus_pmg/pmgService/scenario/bakedAdapter.py
+  src/cyrus_pmg/pmgService/scenario/fixturesAdapter.py
+  src/cyrus_pmg/pmgService/scenario/advisors.py
+  src/cyrus_pmg/pmgService/scenario/advisors.xlsx
+
+Note: advisors.xlsx is a staff directory with people's names. Ask me before including it; if I say no, commit the other four files with the same message and list it as a leftover.
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the scenario adapters and the bake
+
+bake defines the precomputed store of portfolios and its census.
+bakedAdapter serves scenarios from that store, and fixturesAdapter
+serves static data for development.
+
+advisors is the Primary PWA directory, read from advisors.xlsx.
+
+With the adapters in place, registry can resolve SCENARIO_ADAPTER.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C17  [whole new files]  2 files
+
+Files:
+  src/cyrus_pmg/pmgService/scenario/repositoryFeed.py
+  src/cyrus_pmg/pmgService/scenario/sleeveTools.py
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the repository activity feed and the sleeve command line
+
+repositoryFeed gathers the changes recorded across the repository into
+one feed for the console's Activity tab. sleeveTools manages the sleeve
+repository from the command line: census, import and export.
+
+This completes the package.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C18  [PART OF AN EXISTING FILE - the listed hunks only]  1 file
+
+Files:
+  src/cyrus_pmg/pmgService/core/pmgEntitlement.py
+
+Which parts: Only the hunk adding the functions isAdmin and requireAdmin.
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add an admin gate to pmgEntitlement
+
+isAdmin reports whether a caller holds the admin role. requireAdmin is
+the dependency that refuses anyone who does not, in the same shape
+requireCan uses.
+
+The Proposal Tool's repository endpoints depend on it.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C19  [PART OF AN EXISTING FILE - the listed hunks only]  1 file
+
+Files:
+  src/cyrus_pmg/pmgService/dashboardRouter.py
+
+Which parts: Only: the added imports (io, json, zipfile; isAdmin and requireAdmin from pmgEntitlement; every import from cyrus_pmg.pmgService.scenario), and the endpoint block that starts at the line `_XLSX = ` and ends with the function exportScenario (108 routes, all under /scenario).
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the Proposal Tool endpoints to the dashboard router
+
+Add the /scenario endpoints: the proposal flow (schema, scenarios,
+portfolios, sleeves and export), account opening requests, and the
+repository console.
+
+The proposal flow inherits the router's requireAuth. The repository
+console's endpoints take requireAdmin.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C20  [CONDITIONAL - only if the file shows a change]  1 file
+
+Files:
+  dashboard.env.defaults
+
+Which parts: Only the SCENARIO_* lines and their export line. Find the file by name.
+
+Condition: Skip this commit if the file shows no change. The settings may live only in PyCharm run configurations.
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add Proposal Tool settings to the dashboard defaults
+
+Default the SCENARIO_* settings: the adapter, the precomputed store, the
+extracts, the sleeve and register databases and the scenario store.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C21  [ONLY ON MY SAY - ask me first]  4 files
+
+Files:
+  var/baked/  (manifest.json, assetEstimates.json and one <CCY>_<Hedging>.json per slice)
+  saaSource/saaPortfolios.csv
+  productSource/products.csv
+  sleeveSource/sleeves.csv
+
+Which parts: These are the default locations; the real ones are wherever the run configuration points. Include only files that sit inside the repository and that I approve one by one.
+
+Condition: Only on my say. If the data lives outside the repository, or I say the project does not keep data in version control, skip it. Never include a database.
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the Proposal Tool's reference data
+
+Add the precomputed portfolio store and the strategic extract it was
+built from. The service reads both and writes neither.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C22  [whole new files]  8 files
+
+Files:
+  src/cyrus_pmg/dashboard/proposalTool/proposalTool.html
+  src/cyrus_pmg/dashboard/proposalTool/static/css/proposalTool.css
+  src/cyrus_pmg/dashboard/proposalTool/static/js/proposalTool.js
+  src/cyrus_pmg/dashboard/proposalTool/static/fonts/goldman-sans-regular.woff2
+  src/cyrus_pmg/dashboard/proposalTool/static/fonts/gs-sans-condensed-variable.woff2
+  src/cyrus_pmg/dashboard/proposalTool/static/fonts/gs-sans-variable.woff2
+  src/cyrus_pmg/dashboard/proposalTool/static/fonts/roboto-medium.woff2
+  src/cyrus_pmg/dashboard/proposalTool/static/fonts/roboto-regular.woff2
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the Proposal Tool page
+
+The page, its stylesheet and script, and the web fonts it uses. It calls
+the /scenario endpoints through the dashboard's API proxy.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C23  [PART OF AN EXISTING FILE - the listed hunks only]  2 files
+
+Files:
+  src/cyrus_pmg/dashboard/dashboardFrontend.py
+  src/cyrus_pmg/dashboard/index.html
+
+Which parts: In dashboardFrontend.py only the hunk adding the route function serve_proposal_tool; in index.html only the hunk adding the link to /proposalTool/proposalTool.html. If index.html has no change, commit the route alone with the same message and tell me.
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Serve the Proposal Tool page and link it from the dashboard
+
+Register the /proposalTool route beside the other page routes and add
+the link to the dashboard header.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+
+======================================================================
+10. PHASE 5 - FINAL CHECK, CONFIRM, PUSH
+======================================================================
+
+1. git status --porcelain=v1 -uall
+   Must be empty, apart from leftovers I explicitly agreed to leave uncommitted. List them.
+
+2. git log --reverse --format="%h %s" origin/WORK..HEAD
+   The subjects must be the plan's subjects, in the plan's order, minus the commits you skipped. Nothing else.
+
+3. git diff --stat SNAP HEAD
+   Every line must be explained by one of: a change the remote made; a conflict you resolved; a leftover I agreed to keep out. Anything unexplained: stop.
+
+4. git fetch origin once more. If the remote moved again since Phase 2, stop and tell me. Bringing the new commits in means a rebase of my unpushed commits (git rebase origin/WORK), which needs my yes.
+
+5. CONFIRM WITH ME BEFORE PUSHING. Show me the commit list, the skipped commits, the leftovers and the result of step 3, then ask: "Push these N commits to origin/WORK?" Wait for an explicit yes. A yes given earlier in the conversation does not count.
+
+6. Push, plainly:
+     git push origin WORK
+   Never force. Push only WORK; never push backup/proposal-tool-snapshot. If the push is rejected for any reason (remote moved, protected branch, hook, permissions), stop and show me the message. If the branch turns out to be protected, I will tell you which branch to push to for a pull request.
+
+7. After the push: git status -sb (WORK level with its upstream) and git log --oneline -n <N> origin/WORK.
+
+======================================================================
+11. PHASE 6 - REPORT
+======================================================================
+
+Finish with one summary:
+  - each commit made: hash, subject, number of files;
+  - commits skipped, and why;
+  - what was pushed, and to which branch;
+  - conflicts met, and how each was resolved;
+  - anything left uncommitted in the working tree, and why;
+  - the backups: the branch backup/proposal-tool-snapshot with its hash SNAP, and the folder copy's path. Both untouched. Deleting them is my decision, later;
+  - a reminder that I need to start the three services again.
+
+STOP AND REPORT, RATHER THAN IMPROVISE, WHENEVER REALITY AND THE PLAN DISAGREE:
+  - a file in the working tree that the plan does not cover;
+  - a planned file that is missing, ignored by git, or empty;
+  - a change that fits no planned commit, or that could fit two;
+  - a staged list or a commit that does not match the plan exactly;
+  - a hunk in an existing file that "Which parts" does not describe;
+  - any conflict the rules in Phase 3 send to me;
+  - any hook failure, rejected push or unexpected git message;
+  - anything that would need a command from the list in section 0.
+When you stop, say what you saw, what you expected, the exact state now (branch, HEAD, staged files), and the options you see. Then wait.
+
+======================================================================
+12. IF YOU CANNOT RUN GIT: GUIDE ME THROUGH PYCHARM
+======================================================================
+
+Tell me you cannot run git here, then lead me through these steps one at a time. After each, ask me what I see before giving the next. Every safety rule above still applies to what you ask me to do.
+
+  1. Stop the three run configurations. Copy the whole project folder in Windows Explorer to a new folder beside it.
+  2. Commit window (Alt+0), gear icon, Commit Checks: untick Reformat code, Rearrange code, Optimize imports, Cleanup, Analyze code and Check TODO.
+  3. Compare the Changes and Unversioned Files lists with section 9. Expect 61 files in the scenario folder and 8 in the proposalTool folder. For databases and other leftovers: right-click, Add to .git/info/exclude.
+  4. Main menu, Git, New Branch: backup/proposal-tool-snapshot, with Checkout branch ticked. In the Commit window tick everything, including Unversioned Files; message "SNAPSHOT of uncommitted work - local backup only, never push"; press Commit (never Commit and Push). Confirm the commit in the Git window (Alt+9), Log tab.
+  5. Branch widget: check out the working branch again. Git, Fetch. Then Git, Update Project (Ctrl+T), Merge.
+  6. Git, Merge: choose backup/proposal-tool-snapshot, Modify options, tick --squash, Merge. If a Conflicts window opens: choose Merge for each file; the LEFT pane is the remote's code and the RIGHT pane is my work; keep both sides; never press Accept Yours or Accept Theirs for an existing file.
+  7. For each commit C01 to C23: in the Commit window untick everything, tick only that commit's files (for part of a file, double-click it and tick the boxes beside the wanted changes), paste the message, press Commit, then check it in the Log tab against the plan.
+  8. When the Commit window is empty and the Log shows the plan's commits in order: Git, Push (Ctrl+Shift+K). Check the list shows only those commits on the working branch, and press Push. Never tick Force.
