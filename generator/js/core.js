@@ -3652,11 +3652,11 @@ function renderDialog() {
     + '<button type="button" class="dlg-close" id="dlgclose" aria-label="Close">×</button>'
     + '<h2 id="dlgTitle"' + (first ? ' class="dlg-shout"' : '') + '>'
     + (first ? 'Start a proposal' : 'Edit mandate') + '</h2>'
-    + '<div class="field"><label for="mdtop">Top Account Size ($AUS)</label>'
+    + '<div class="field"><label for="mdtop">Top Account Size ($, USD)</label>'
     + '<input type="text" id="mdtop" inputmode="numeric" autocomplete="off" value="'
     + (draft.top ? esc(money(draft.top)) : '') + '"' + invalid('mdtop')
     + (draft.saving ? ' disabled' : '') + '></div>'
-    + '<div class="field"><label for="mdsize">Mandate size</label>'
+    + '<div class="field"><label for="mdsize">Mandate Size ($, USD)</label>'
     + '<input type="text" id="mdsize" inputmode="numeric" autocomplete="off" value="'
     + (draft.size ? esc(money(draft.size)) : '') + '"' + invalid('mdsize')
     + (draft.saving ? ' disabled' : '') + '>'

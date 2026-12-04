@@ -1962,14 +1962,26 @@ function feeGroupLabel(entry) {
 /* The card pivots on which axis is a whole table and which is one choice.
    By fee group: a group's ladder down the tiers - the shape a rate card is
    published in. By tier: everything that prices at one account size. */
+/* A schedule priced marginally (CASP) has no one tier for a mandate: its
+   rate is a blend of every tier it fills, so its ladder marks none (D289). */
+function feeScheduleIsMarginal(schedule) {
+  return feeSchedules().some(function (s) { return s.id === schedule && s.marginal; });
+}
+
+function feeShownGroup() {
+  var card = feePanel.card;
+  return card.groups[Math.min(feePanel.group, card.groups.length - 1)];
+}
+
 function feePivot() {
   var card = feePanel.card;
   if (feePanel.pivot === 'group') {
-    var group = card.groups[Math.min(feePanel.group, card.groups.length - 1)];
+    var group = feeShownGroup();
+    var blended = feeScheduleIsMarginal(group.schedule);
     return {
       rowHead: 'Account-size tier',
       rows: card.tiers.map(function (t) {
-        return { label: t.id, sub: t.label, mark: t.id === feePanel.mandateTier,
+        return { label: t.id, sub: t.label, mark: !blended && t.id === feePanel.mandateTier,
                  key: function (src, pt) {
                    return feeCellKey(group.schedule, group.feeGroup, t.id, src, pt);
                  } };
@@ -2071,7 +2083,7 @@ function renderFeePanel() {
 
     var keys = ['<span><i class="k-unit"></i>Annual management fee, percent</span>'];
     if (levelId) keys.push('<span><i class="k-lvl"></i>' + App.esc(levelId) + ' — the level this proposal prices at</span>');
-    if (byGroupPivot && mandateTier) {
+    if (byGroupPivot && mandateTier && !feeScheduleIsMarginal(feeShownGroup().schedule)) {
       keys.push('<span><i class="k-mark"></i>' + App.esc(mandateTier + ' · ' + tierLabel(mandateTier)) + ' — this mandate’s tier</span>');
       if (levelId) keys.push('<span><i class="k-ring"></i>This mandate’s rate on the schedule shown</span>');
     } else if (!byGroupPivot && App.feeSchedule && App.feeSchedule()) {
