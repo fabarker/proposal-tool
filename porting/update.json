@@ -1,10 +1,14 @@
 {
-  "from": "4e87322",
-  "to": "9565b16",
+  "from": "9565b16",
+  "to": "1081e08",
   "write": [
-    "package/workbook.py"
+    "package/implementationTypes.py",
+    "package/renames.py",
+    "package/scenarioStore.py",
+    "page/static/css/proposalTool.css",
+    "page/static/js/proposalTool.js"
   ],
   "delete": [],
-  "routerBlock": false,
-  "bytes": 47050
+  "routerBlock": true,
+  "bytes": 91912
 }
