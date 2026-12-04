@@ -87,8 +87,10 @@ _ASSUMPTION_COLUMNS = sheetDoc.ASSUMPTION_COLUMNS
 # name falls in the ALPHABETICAL order of that dimension's names, then the
 # slices are ordered biggest-first to read - the same two steps the page's
 # breakdown() does, so a chart in the workbook is the chart on the screen.
+# The exposure currency's chart is titled short in the files, Exp. Currency,
+# where the page spells it out (D286).
 DONUT_DIMENSIONS = [('style', 'Style'), ('vehicle', 'Vehicle'), ('source', 'Source'),
-                    ('liquidity', 'Liquidity'), ('exposureCurrency', 'Exposure currency')]
+                    ('liquidity', 'Liquidity'), ('exposureCurrency', 'Exp. Currency')]
 # the brand's Data Visualization and Sequencing colours, its first seven (D270)
 DONUT_PALETTE = ['092C61', '7297C5', 'A6428C', '159788', 'E0731A', '7537AD', 'B03030']
 _CHART_SHEET = 'chartData'

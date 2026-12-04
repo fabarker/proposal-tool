@@ -2562,7 +2562,9 @@ def test_the_notional_follows_the_products_and_the_exposure_currency_is_a_doughn
         charts = [archive.read(n).decode('utf-8') for n in archive.namelist()
                   if n.startswith('xl/charts/chart')]
     assert len(charts) == 5
-    assert any('Exposure currency' in chart for chart in charts)
+    # titled short in the files (D286)
+    assert any('Exp. Currency' in chart for chart in charts)
+    assert not any('Exposure currency' in chart for chart in charts)
 
 
 def test_the_portfolios_sheet_closes_on_one_navy_block_of_metrics():

@@ -492,7 +492,8 @@ def test_the_deck_indents_a_quarter_less_and_follows_the_sheets_columns():
     assert 'Exposure ccy' not in head
     titles = [shape.chart.chart_title.text_frame.text for s in prs.slides
               for shape in s.shapes if shape.has_chart]
-    assert 'Exposure currency' in titles and len(titles) == 5
+    # titled short in the files (D286)
+    assert 'Exp. Currency' in titles and 'Exposure currency' not in titles and len(titles) == 5
 
 
 def test_the_allocation_and_implementation_indent_a_third_less_than_the_risk_table():
