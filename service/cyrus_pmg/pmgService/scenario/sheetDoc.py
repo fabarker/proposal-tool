@@ -1336,10 +1336,12 @@ FEE_GROUP_RULE = ('names', '000000')
 FEE_GAP = ('gap', 'FFFFFF')
 
 
-def _oneTo100(values):
-    """Weights to one place, the whole column together, so it closes on
-    100.0% exactly (the reference prints one place)."""
-    return _roundedTo(values, round(sum(values), 1))
+def toOnePlace(pct) -> float:
+    """A weight in percent rounded to one place, each figure on its own and
+    halves away from zero as Excel rounds: 1.35 is 1.4 and 2.25 is 2.3
+    (D285). A sum of two-place weights is cleared of its float noise first,
+    so 16.00 and 8.05 make 24.05 and round to 24.1."""
+    return float(_fixed(round(float(pct), 6), 1))
 
 
 def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
@@ -1347,8 +1349,9 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
     the catalogue's asset class, its weights - initial and target for a
     private-markets book, one otherwise - its product cost and management
     fee, and what each weight costs (weight times product cost plus fee),
-    two places, in percent. Weights to one place, each column rounded
-    together so it closes on 100.0%. Unpriced, it is the weights alone,
+    two places, in percent. Weights rounded to one place, each figure on its
+    own - a product's weight and a category's alike - so a column need not
+    add to the 100.0% its total reads (D285). Unpriced, it is the weights alone,
     which only a private-markets book needs: the Implemented Model already
     prints a book's one weight, so None is returned for the rest."""
     initial = model.get('initial')
@@ -1422,7 +1425,7 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
 
     firstBand = row + 1
     items = [item for group in model['groups'] for item in group['items']]
-    shown = {field: dict(zip(map(id, items), _oneTo100([i.get(field) or 0.0 for i in items])))
+    shown = {field: {id(i): toOnePlace(i.get(field) or 0.0) for i in items}
              for _, field in weights}
     for group in model['groups']:
         if not group['items']:
@@ -1436,10 +1439,11 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
         doc.cell(row, 1).value = group['category']
         doc.merges.append((row, 1, row, 2))
         for offset, (_, field) in enumerate(weights):
-            total = round(sum(shown[field][id(i)] for i in group['items']), 1)
+            # the category's own weight rounded, not its rounded lines added
+            total = sum(i.get(field) or 0.0 for i in group['items'])
             if total:
                 cell = doc.cell(row, 3 + offset)
-                cell.value, cell.fmt = total / 100.0, '0.0%'
+                cell.value, cell.fmt = toOnePlace(total) / 100.0, '0.0%'
         for item in group['items']:
             row += 1
             dress(row, plain, {'bottom': DECK_HAIR})
@@ -1548,9 +1552,13 @@ def buildFeeLadderDoc(model: dict, feeSchedule: str, feeLevel: str) -> SheetDoc:
 def buildImplementationDoc(model: dict, columns, widths,
                            variant=None, feeSchedule=None, feeLevel=None,
                            includeFees: bool = True, proposalId=None,
-                           customFeesBy=None, customFeesAt=None):
+                           customFeesBy=None, customFeesAt=None, weightPlaces: int = 2):
     """The implementation sheet as a Doc: the preamble, the header, grouped
     categories with product line items, subtotals and a grand total.
+
+    *weightPlaces* is how the weights print: two places, as the workbook and
+    the page hold them, or one, as the deck's slide prints them - each figure
+    rounded on its own, the cell holding the rounded weight (D285).
 
     Returns ``(doc, headerRow, totalRow)`` - the two rows the Excel side
     still needs, for the freeze line's sake and for anchoring the doughnut
@@ -1637,6 +1645,10 @@ def buildImplementationDoc(model: dict, columns, widths,
     doc.freeze = 'A' + str(headerRow + 1)
 
     def weightCell(cell, pct):
+        if weightPlaces == 1:
+            cell.value = toOnePlace(pct) / 100.0
+            cell.fmt = '0.0%'
+            return
         cell.value = pct / 100.0
         cell.fmt = '0.00%'
 

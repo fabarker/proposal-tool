@@ -1599,7 +1599,9 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
         model, columns, _WIDTHS,
         variant=variant, feeSchedule=feeSchedule, feeLevel=feeLevel,
         includeFees=implFees, proposalId=None if restyle else proposalId,   # no UID on a template deck
-        customFeesBy=customFeesBy, customFeesAt=customFeesAt)
+        customFeesBy=customFeesBy, customFeesAt=customFeesAt,
+        # the slide's weights rounded to one place, each on its own (D285)
+        weightPlaces=1)
     _bandedRows(implDoc, headerRow, implTotal)
     areas = areas or {}
 
@@ -1709,9 +1711,9 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
                'Stress Periods and Tail Loss')
 
     implView = _tableSlice(implDoc, headerRow)
-    implNotes = ['Weights are rounded to 2dp by largest remainder across the whole table, '
-                 'so the column closes on exactly 100.00%; notionals derive from the '
-                 'printed weight on the {} mandate.'.format(money),
+    implNotes = ['Weights are rounded to one decimal place, each on its own, so they need '
+                 'not add exactly to the totals shown; notionals derive from the weight '
+                 'to two places on the {} mandate.'.format(money),
                  (('Management fees resolve from the schedule and level named above.'
                    if implFees else '')
                   + (' This is the long-term target; the initial allocation, held while '
@@ -1783,8 +1785,8 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
             tables(plans, 'Portfolio Fee Structure' if priced else 'Portfolio Allocation',
                    feeLine,
                    ([sheetDoc.FEE_STRUCTURE_NOTE] if priced else [])
-                   + ['Weights to one place, each column rounded together so it closes on '
-                      'exactly 100.0%.'
+                   + ['Weights are rounded to one decimal place, each on its own, so a '
+                      'column need not add exactly to its total.'
                       + (' Initial is what the portfolio holds while private-markets capital '
                          'is called; target, once it is.' if initial else '')],
                    'fee-structure', '')

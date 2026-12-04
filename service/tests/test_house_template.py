@@ -25,7 +25,7 @@ from pptx.util import Cm, Inches, Pt
 
 from cyrus_pmg.pmgService.scenario import assetEstimates, houseTemplate, pptWriter, rules
 from cyrus_pmg.pmgService.scenario.houseTemplate import TemplateError
-from cyrus_pmg.pmgService.scenario.pptWriter import writeDeck
+from cyrus_pmg.pmgService.scenario.pptWriter import renderNumber, writeDeck
 from cyrus_pmg.pmgService.scenario.types import BasisInput, MandateInput, ValidationError
 from cyrus_pmg.pmgService.scenario.workbook import buildImplementationRows, stampedProposalId
 
@@ -1001,7 +1001,7 @@ def test_the_implemented_model_has_no_fee_columns_in_a_template(placeholder):
     assert 'Allocation (%)' in heads
 
 
-def test_portfolio_fee_structure_closes_on_100_and_carries_the_fees(placeholder):
+def test_portfolio_fee_structure_totals_100_and_carries_the_fees(placeholder):
     from cyrus_pmg.pmgService.scenario import sheetDoc
     model = _model()
     doc = sheetDoc.buildFeeStructureDoc(model)
@@ -1030,13 +1030,11 @@ def test_portfolio_fee_structure_closes_on_100_and_carries_the_fees(placeholder)
         'one black rule above the total, unbroken, none beneath (D277)'
     lines = [r for r in sorted(doc.rows) if r > 2 and 1 in doc.rows[r].cells
              and str(doc.rows[r].cells[1].value or '').startswith('  ')]
-    for column in (3, 4):
-        total = sum(round(doc.rows[r].cells[column].value * 100, 1)
-                    for r in lines if doc.rows[r].cells.get(column) is not None
-                    and doc.rows[r].cells[column].value is not None)
-        assert round(total, 1) == 100.0
     last = doc.rows[max(doc.rows)]
     assert last.cells[1].value == 'Total Portfolio'
+    # the total reads 100.0% whatever the rounded weights above add to (D285)
+    assert [renderNumber(last.cells[c].value, last.cells[c].fmt) for c in (3, 4)] == ['100.0%'] * 2
+    assert lines
     assert last.cells[7].value == pytest.approx(model['initial']['total']['wtdFeeBp'] / 1e4)
     assert last.cells[8].value == pytest.approx(model['total']['wtdFeeBp'] / 1e4)
     prs = Presentation(io.BytesIO(_deck()))
@@ -1507,6 +1505,73 @@ def test_a_nil_weight_prints_a_dash_and_the_fee_table_opens_on_a_thick_rule():
     first = min(fee.sections)
     assert fee.rows[first].cells[3].border['top'] == sheetDoc.FEE_GROUP_RULE == fee.rows[first - 1].cells[3].border['bottom']
     assert sheetDoc.FEE_GROUP_RULE == ('names', '000000')
+
+
+def test_the_slides_weights_are_rounded_to_one_place_each_on_its_own(placeholder):
+    """(D285) The Implemented Model's and Portfolio Fee Structure's weights
+    are rounded to one decimal place - rounded, halves away from zero, each
+    figure on its own: 1.35 prints 1.4% and 2.25 prints 2.3%, where rounding
+    a column together to close on 100.0% printed 1.3% and 2.2%. A category
+    prints its own weight rounded, and the total 100.0%. The cell holds the
+    rounded weight, and the workbook's sheet keeps two places."""
+    from decimal import Decimal, ROUND_HALF_UP
+    from cyrus_pmg.pmgService.scenario import sheetDoc, workbook
+
+    def half(pct):
+        return str(Decimal(repr(round(pct, 6))).quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)) + '%'
+
+    assert [sheetDoc.toOnePlace(v) for v in (1.35, 2.25, 4.05, 3.15, 1.34, 16.0 + 8.05, 0.0)] == [
+        1.4, 2.3, 4.1, 3.2, 1.3, 24.1, 0.0]
+    model = _model()
+    items = [item for group in model['groups'] for item in group['items']]
+    byName = {item['name']: item for item in items}
+    assert any(round(i['printedPct'] * 100) % 10 == 5 for i in items), 'the case holds a weight ending in 5'
+
+    # Portfolio Fee Structure: Initial and Target
+    fee = sheetDoc.buildFeeStructureDoc(model)
+    seen = 0
+    for r in sorted(fee.rows):
+        cells = fee.rows[r].cells
+        name = cells[2].value if 2 in cells else None
+        if name in byName:
+            for column, field in ((3, 'initialPct'), (4, 'printedPct')):
+                if byName[name].get(field):
+                    cell = cells[column]
+                    assert renderNumber(cell.value, cell.fmt) == half(byName[name][field]), (name, field)
+                    assert round(cell.value * 100, 9) == sheetDoc.toOnePlace(byName[name][field]), \
+                        'the cell holds the rounded weight, not a longer one shown short'
+                    seen += 1
+    assert seen > len(items)
+    bands = sorted(fee.sections)
+    groups = [g for g in model['groups'] if g['items']]
+    for band, group in zip(bands, groups):
+        assert fee.rows[band].cells[1].value == group['category']
+        assert renderNumber(fee.rows[band].cells[4].value, '0.0%') == half(sum(i['printedPct'] for i in group['items']))
+
+    # the Implemented Model's slide
+    prs = Presentation(io.BytesIO(_deck()))
+    slide = prs.slides[_titles(prs).index('Implemented Model')]
+    rows = _rows(next(shape for shape in slide.shapes if shape.has_table).table)
+    at, product = rows[0].index('Allocation (%)'), rows[0].index('Products')
+    printed = {row[product]: row[at] for row in rows[1:] if row[product] in byName}
+    assert printed == {name: half(item['printedPct']) for name, item in byName.items() if name in printed}
+    assert len(printed) == len(byName)
+    assert all(len(row[at].split('.')[1]) == 2 for row in rows[1:]), 'one place and the percent sign'
+    assert rows[-1][0] == 'Total' and rows[-1][at] == '100.0%'
+    bandRows = {row[0]: row[at] for row in rows[1:-1] if not row[product]}
+    assert bandRows == {g['category']: half(sum(i['printedPct'] for i in g['items'])) for g in groups}
+
+    # the same figures on the fee slide
+    feeSlide = prs.slides[_titles(prs).index('Portfolio Fee Structure')]
+    feeRows = _rows(next(shape for shape in feeSlide.shapes if shape.has_table).table)
+    target = {row[1]: row[3] for row in feeRows if row[1] in byName}
+    assert target == printed
+
+    # the workbook's sheet keeps its two places
+    columns = workbook.implColumns(True)
+    doc, header, _ = sheetDoc.buildImplementationDoc(model, columns, workbook._WIDTHS)
+    weightAt = columns.index('Allocation (%)') + 1
+    assert {doc.rows[r].cells[weightAt].fmt for r in doc.rows if r > header} == {'0.00%'}
 
 
 def test_the_decks_assets_follow_the_pages_order():
