@@ -1093,6 +1093,17 @@ def saveImplementationTypes(payload: dict = Body(...), caller=Depends(requireAdm
         return _validationError(exc)
 
 
+@router.post('/scenario/repository/implementation-types/rename')
+def renameImplementationType(payload: dict = Body(...), caller=Depends(requireAdmin)):
+    """Give a type a new name everywhere it is stored: {from, to, base,
+    note}. The old name is read as the new wherever it is still said."""
+    try:
+        return {'types': implementationTypes.rename(payload.get('from'), payload.get('to'), payload.get('base'),
+                                                    user=caller.kerberos, note=payload.get('note') or '')}
+    except ValidationError as exc:
+        return _validationError(exc)
+
+
 @router.get('/scenario/repository/asset-class-order')
 def getAssetClassOrder(caller=Depends(requireAdmin)):
     """Each category's asset classes in the order a proposal's tables list

@@ -6156,6 +6156,15 @@ return {
   riskLabel: riskLabel,
   removeComparison: removeComparison,
   variant: function () { return state.variant; },
+  /* a type renamed in the repository (D287): the proposal open here keeps
+     its sleeves and goes by the new name, and the selector lists it so */
+  renameType: function (from, to) {
+    if (state.variant === from) state.variant = to;
+    var o = state.schema && state.schema.options;
+    if (o && Array.isArray(o.implementationVariants)) {
+      o.implementationVariants = o.implementationVariants.map(function (v) { return v === from ? to : v; });
+    }
+  },
   tacticalTilt: function () { return state.tacticalTilt; },
   volPremium: function () { return state.volPremium && canHoldVolPremium(); },
   canHoldVolPremium: canHoldVolPremium,
@@ -14948,6 +14957,7 @@ var ACTION_WORDS = {
   seeded: 'loaded with the library', withdrawn: 'withdrawn from the catalogue',
   removed: 'put back on the default',
   disabled: 'no longer offered to PWAs', enabled: 'offered to PWAs again',
+  renamed: 'renamed',
   /* where a sleeve is offered (D179) */
   shared: 'shared with another type', unshared: 'taken from a type', split: 'a type given its own copy'
 };
@@ -14955,7 +14965,7 @@ var ACTION_LABELS = {
   created: 'Created', updated: 'Edited', reverted: 'Reverted', deleted: 'Archived',
   restored: 'Restored', imported: 'Imported', seeded: 'Loaded', baseline: 'Baseline',
   withdrawn: 'Withdrawn', removed: 'Removed', disabled: 'Disabled', enabled: 'Enabled',
-  shared: 'Shared', unshared: 'Unshared', split: 'Own copy'
+  shared: 'Shared', unshared: 'Unshared', split: 'Own copy', renamed: 'Renamed'
 };
 
 function revisionHtml(entry) {
@@ -24607,9 +24617,10 @@ document.addEventListener('dragend', function () {
    whether it leaves real assets out, whether it asks for a custodian, the
    base currencies it is offered in (D259) and whether PWAs are offered it. A new type starts with no sleeves and is not
    offered until its sleeves are built; a removed one is kept to put back.
-   Saved whole, as a new revision. */
+   Saved whole, as a new revision. A type is renamed on its own, at once,
+   everywhere its name is stored (D287). */
 var typ = { data: null, loaded: false, busy: false, error: null, draft: null, note: '', saving: false,
-            flash: '', newName: '' };
+            flash: '', newName: '', renaming: null, renameTo: '' };
 
 async function loadTypes() {
   typ.busy = true; typ.error = null; render();
@@ -24667,7 +24678,7 @@ function typesViewHtml() {
       + '<td class="typ-mv"><button type="button" class="aco-mv" data-typmove="' + i + '|-1"' + (k === 0 ? ' disabled' : '')
       + ' aria-label="Move ' + esc(t.name) + ' up">↑</button><button type="button" class="aco-mv" data-typmove="' + i + '|1"'
       + (k === live.length - 1 ? ' disabled' : '') + ' aria-label="Move ' + esc(t.name) + ' down">↓</button></td>'
-      + '<th scope="row"><b>' + esc(t.name) + '</b>' + (isNew ? ' <span class="aco-tag">new · not saved</span>' : '') + '</th>'
+      + '<th scope="row">' + typNameHtml(t, isNew) + '</th>'
       + '<td class="c">' + box('data-typoffer="' + i + '"', t.offered && !isNew, 'Offer ' + t.name + ' to PWAs', isNew,
           isNew ? 'A new type is offered once it is saved and its sleeves are built' : '')
       + (t.offered && !isNew && !sleeves ? '<small class="typ-warn">no sleeves</small>' : '') + '</td>'
@@ -24704,6 +24715,7 @@ function typesViewHtml() {
     + 'repository; its sleeves are kept and come back with it. A proposal already delivered keeps its type. '
     + 'A type is offered in every base currency until you untick some: PWAs then see it only in scenarios in the '
     + 'ones left ticked. '
+    + 'Rename beside a type changes its name at once, everywhere it is stored; it is not part of Save types. '
     + 'PWAs see a change when they next open or reload a proposal.</p>'
     + '<p class="aco-who">' + who + (typ.flash ? ' <b>' + esc(typ.flash) + '</b>' : '') + '</p></div>'
     + '<div class="typ-wrap"><table class="typ-t"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>'
@@ -24711,6 +24723,45 @@ function typesViewHtml() {
     + esc(typ.newName) + '" placeholder="Its name"><button type="button" class="btn" data-typadd>Add type</button></div>'
     + (problems.length ? '<ul class="typ-problems">' + problems.map(function (m) { return '<li>' + esc(m) + '</li>'; }).join('') + '</ul>' : '')
     + removed + '</div>';
+}
+/* a type's name, or the box that renames it (D287) */
+function typNameHtml(t, isNew) {
+  if (isNew) return '<b>' + esc(t.name) + '</b> <span class="aco-tag">new · not saved</span>';
+  if (typ.renaming === t.name) {
+    return '<div class="typ-ren"><input id="typRenameIn" type="text" autocomplete="off" maxlength="60" value="' + esc(typ.renameTo) + '"'
+      + ' aria-label="New name for ' + esc(t.name) + '">'
+      + '<button type="button" class="btn btn-primary sm" data-typrengo' + (typ.saving ? ' disabled' : '') + '>' + (typ.saving ? 'Renaming…' : 'Rename') + '</button>'
+      + '<button type="button" class="btn sm" data-typrencancel>Cancel</button>'
+      + '<small>Renames it everywhere at once: its sleeves, its overlay rules and funding split, the mandate code groups '
+      + 'and the proposal register. Files and saved proposals that still say ' + esc(t.name) + ' are read as the new name.</small></div>';
+  }
+  var blocked = !!typ.draft || typ.renaming !== null;
+  return '<b>' + esc(t.name) + '</b> <button type="button" class="typ-ren-b" data-typren="' + esc(t.name) + '"'
+    + (blocked ? ' disabled title="Save or discard the changes to the types first"' : '')
+    + ' aria-label="Rename ' + esc(t.name) + '">Rename</button>';
+}
+async function typRename() {
+  var from = typ.renaming, to = typ.renameTo.trim().replace(/\s+/g, ' ');
+  if (from === null) return;
+  if (!to) { typ.error = 'Give ' + from + ' its new name.'; render(); return; }
+  if (to === from) { typ.renaming = null; typ.renameTo = ''; typ.error = null; render(); return; }
+  if (/\|/.test(to) || to.toLowerCase() === 'all') { typ.error = 'A type cannot be called ' + to + '.'; render(); return; }
+  var other = typRows().filter(function (t) { return t.name !== from && t.name.toLowerCase() === to.toLowerCase(); })[0];
+  if (other) { typ.error = 'There is a type called ' + other.name + ' already' + (other.removed ? ', removed' : '') + '.'; render(); return; }
+  typ.saving = true; typ.error = null; render();
+  try {
+    var r = await api('POST', '/scenario/repository/implementation-types/rename',
+                      { from: from, to: to, base: typ.data.revision, note: typ.note });
+    if (!r) return;
+    if (!r.ok) { typ.error = r.body.error || ('Could not rename (' + r.status + ')'); return; }
+    typ.data = r.body.types; typ.renaming = null; typ.renameTo = ''; typ.note = '';
+    typ.flash = from + ' is now ' + to + ' · version ' + typ.data.revision + '.';
+    /* this page's own choices follow the type */
+    if (App.renameType) App.renameType(from, to);
+    if (repo.variant === from) repo.variant = to;
+    loadRepository();           /* the types every other page lists */
+  } catch (err) { typ.error = err.message; }
+  finally { typ.saving = false; render(); }
 }
 function typesFooterHtml() {
   var ok = !!typ.draft && !typ.saving && !typProblems(typRows()).length;
@@ -24780,6 +24831,14 @@ function typClick(ds) {
   }
   if (ds.typback !== undefined) { typStart(); typ.draft[parseInt(ds.typback, 10)].removed = false; render(); return true; }
   if (ds.typadd !== undefined) { typAdd(); return true; }
+  if (ds.typren !== undefined) {
+    if (typ.draft) return true;
+    typ.renaming = ds.typren; typ.renameTo = ds.typren; typ.error = null; typ.flash = ''; render();
+    var box = document.getElementById('typRenameIn'); if (box) { box.focus(); box.select(); }
+    return true;
+  }
+  if (ds.typrengo !== undefined) { typRename(); return true; }
+  if (ds.typrencancel !== undefined) { typ.renaming = null; typ.renameTo = ''; typ.error = null; render(); return true; }
   if (ds.typdiscard !== undefined) { typ.draft = null; typ.note = ''; typ.error = null; render(); return true; }
   if (ds.typsave !== undefined) { typSave(); return true; }
   return false;
@@ -24814,9 +24873,14 @@ document.addEventListener('input', function (e) {
   if (!repo.open || repo.view !== 'types') return;
   if (e.target.id === 'typNote') typ.note = e.target.value;
   if (e.target.id === 'typNew') { typ.newName = e.target.value; typ.error = null; }
+  if (e.target.id === 'typRenameIn') { typ.renameTo = e.target.value; typ.error = null; }
 });
 document.addEventListener('keydown', function (e) {
   if (repo.open && repo.view === 'types' && e.key === 'Enter' && e.target.id === 'typNew') { e.preventDefault(); typAdd(); }
+  if (repo.open && repo.view === 'types' && e.target.id === 'typRenameIn') {
+    if (e.key === 'Enter') { e.preventDefault(); typRename(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); typ.renaming = null; typ.renameTo = ''; typ.error = null; render(); }
+  }
 });
 
 /* ---- FX Hedging (D244, D261) ---------------------------------------------
@@ -26738,7 +26802,7 @@ document.addEventListener('click', function (e) {
     + '[data-repokeptrestore],[data-repokeptdrop],'
     + '[data-catcols],[data-catshowall],[data-catdensity],[data-catclearall],[data-catsort],[data-catcsv],'
     + '[data-catpin],[data-catunpin],[data-catclearpins],[data-catcompare],[data-catdetailclose],[data-catpinall],[data-catbulk],[data-catbulkgo],[data-catbulkno],'
-    + '[data-acomove],[data-acocat],[data-acodiscard],[data-acosave],[data-typmove],[data-typrm],[data-typback],[data-typadd],[data-typdiscard],[data-typsave],'
+    + '[data-acomove],[data-acocat],[data-acodiscard],[data-acosave],[data-typmove],[data-typrm],[data-typback],[data-typadd],[data-typren],[data-typrengo],[data-typrencancel],[data-typdiscard],[data-typsave],'
     + '[data-catrow],[data-catopen],[data-catorphans],[data-catgroup],[data-catfold],[data-catfoldall],[data-catlst],'
     + '[data-repocopy],[data-reporemove],[data-repoedition],[data-reporuleadd],[data-reporulerm],'
     + '[data-repohistory],[data-reporev],[data-reporevert],'

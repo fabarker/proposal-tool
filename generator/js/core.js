@@ -6062,6 +6062,15 @@ return {
   riskLabel: riskLabel,
   removeComparison: removeComparison,
   variant: function () { return state.variant; },
+  /* a type renamed in the repository (D287): the proposal open here keeps
+     its sleeves and goes by the new name, and the selector lists it so */
+  renameType: function (from, to) {
+    if (state.variant === from) state.variant = to;
+    var o = state.schema && state.schema.options;
+    if (o && Array.isArray(o.implementationVariants)) {
+      o.implementationVariants = o.implementationVariants.map(function (v) { return v === from ? to : v; });
+    }
+  },
   tacticalTilt: function () { return state.tacticalTilt; },
   volPremium: function () { return state.volPremium && canHoldVolPremium(); },
   canHoldVolPremium: canHoldVolPremium,

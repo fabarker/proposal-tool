@@ -953,6 +953,12 @@ body.rail-collapsed .rail-admin-btn{width:30px;height:30px}
 .fxh-slide{margin:0;padding-top:8px;border-top:1px solid var(--line-strong);font-size:12px;color:var(--ink-3)}
 .typ-warn{display:block;font-size:10.5px;color:#B45309}
 .typ-add{display:flex;align-items:center;gap:8px;margin-top:12px}
+.typ-ren-b{font:inherit;font-size:11.5px;color:var(--ink-3);background:none;border:0;padding:0 2px;margin-left:6px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.typ-ren-b:hover:not([disabled]){color:var(--ink)}
+.typ-ren-b[disabled]{cursor:not-allowed;opacity:.5}
+.typ-ren{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:280px;font-weight:400;white-space:normal}
+.typ-ren input{font:inherit;font-size:14px;padding:4px 6px;border:1px solid var(--line-strong);border-radius:3px;width:220px}
+.typ-ren small{flex-basis:100%;color:var(--ink-3);font-size:11.5px;line-height:1.35;max-width:340px}
 .typ-add label{font-family:var(--f-num);font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
 .typ-add input{font:inherit;font-size:14px;padding:6px 8px;border:1px solid var(--line-strong);border-radius:3px;width:260px}
 .typ-problems{margin:10px 0 0;padding-left:18px;color:#B42318;font-size:13px}

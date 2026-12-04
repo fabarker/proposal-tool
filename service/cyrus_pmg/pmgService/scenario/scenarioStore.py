@@ -138,9 +138,9 @@ def getScenario(scenarioId: str) -> dict:
             state = json.load(fh)
     except (OSError, ValueError):
         raise ScenarioNotFound(scenarioId)
-    # one saved under a type since renamed carries on under the new name (D235)
+    # one saved under a type since renamed carries on under the new name (D235, D287)
     from . import renames
-    if isinstance(state, dict) and state.get('variant') in renames.RENAMED:
+    if isinstance(state, dict) and isinstance(state.get('variant'), str):
         state['variant'] = renames.current(state['variant'])
     return state
 

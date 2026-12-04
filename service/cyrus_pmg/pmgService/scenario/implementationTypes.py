@@ -26,7 +26,13 @@ removed.
   too. A PWA is offered the type only in a scenario of one of its
   currencies; the service refuses it in any other; and a scenario moving to
   a currency its type is not offered in chooses another type with the move.
-- A type's name is fixed once made (a rename is a code change, renames.py).
+- A type is RENAMED on its own, not with a save of the list (D287,
+  ``rename``): everywhere its name is stored - the sleeves offered under it
+  and their history, the settings kept for it (its overlay rules and funding
+  split), the mandate code groups that name it, the proposal register - takes
+  the new name at once, and the old one is kept here, so anything that still
+  says it, a sleeve file or a saved scenario, is read as the new
+  (``renames.current``). A name another type has had is not given again.
   The last type offered cannot be withdrawn or removed.
 
 The lists the code reads them through - sleeveRepo.VARIANTS (every type
@@ -37,7 +43,8 @@ from what is saved, whenever the repository's file has moved (``sync``,
 called as the file is opened), so every worker follows a change.
 
 Storage: the ``policies`` and ``policyHistory`` tables (sleeveRepo) under the
-kind 'implementationTypes' and the one scope '*': {types: [...]} in order.
+kind 'implementationTypes' and the one scope '*': {types: [...], renamed:
+{old: new}}, the types in order.
 Until the first save the types are the four that were in the code, at
 revision 0.
 """
@@ -74,6 +81,7 @@ _SEP = '|'
 _lock = threading.RLock()
 _synced = None       # the file's stamp the lists were last filled from
 _entry = None        # what was read then
+_shape = None        # the live types' names and allocations the lists were last filled with
 
 
 def _now() -> str:
@@ -124,7 +132,7 @@ def _seeded() -> dict:
         row = _clean(dict(t, offered=True))
         row['allocations'] = list(t['allocations'])      # the seed's own order
         types.append(row)
-    return {'types': types, 'revision': 0, 'updatedBy': '', 'updatedAt': ''}
+    return {'types': types, 'renamed': {}, 'revision': 0, 'updatedBy': '', 'updatedAt': ''}
 
 
 def _fromRow(row) -> dict:
@@ -135,8 +143,9 @@ def _fromRow(row) -> dict:
         # the order a saved type's allocations were given in stays
         clean['allocations'] = [a for a in (t.get('allocations') or []) if a in ALLOCATIONS]
         types.append(clean)
-    return {'types': types, 'revision': row['revision'], 'updatedBy': row['updatedBy'],
-            'updatedAt': row['updatedAt']}
+    renamed = body.get('renamed') if isinstance(body.get('renamed'), dict) else {}
+    return {'types': types, 'renamed': {str(k): str(v) for k, v in renamed.items()},
+            'revision': row['revision'], 'updatedBy': row['updatedBy'], 'updatedAt': row['updatedAt']}
 
 
 def _readOn(conn) -> dict:
@@ -158,6 +167,14 @@ def _fill(entry) -> None:
     entities.CUSTODY_TYPES[:] = [t['name'] for t in live if t['custodian']]
     rules.VARIANT_CURRENCIES.clear()
     rules.VARIANT_CURRENCIES.update({t['name']: list(t['currencies']) for t in live if t['currencies']})
+    # the mandate codes' portfolios on offer are kept from the types: worked
+    # out again when a type comes, goes, is renamed or offers other allocations
+    global _shape
+    shape = tuple((t['name'], tuple(t['allocations']), t['excludesRealAssets']) for t in live)
+    if shape != _shape:
+        from . import mandateCodes
+        mandateCodes._offered.cache_clear()
+        _shape = shape
 
 
 def sync(force=False) -> dict:
@@ -202,6 +219,24 @@ def names() -> list:
 def offered() -> list:
     """The types a PWA is offered, in order."""
     return [t['name'] for t in sync()['types'] if not t['removed'] and t['offered']]
+
+
+def renamed() -> dict:
+    """The types renamed here (D287): each old name -> the name it goes by
+    now."""
+    return dict(sync().get('renamed') or {})
+
+
+def _formerOf(name, entry):
+    """The type *name* was a name of, by the name it goes by now - here
+    (D287) or in the code (D235) - or None."""
+    from . import renames
+    gone = {k.lower(): v for k, v in renames.RENAMED.items()}
+    gone.update({k.lower(): v for k, v in (entry.get('renamed') or {}).items()})
+    now = gone.get(name.lower())
+    if now is None:
+        return None
+    return (entry.get('renamed') or {}).get(now, now)
 
 
 def isRemoved(name) -> bool:
@@ -259,7 +294,11 @@ def _check(types, before) -> list:
         seen.add(name.lower())
         was = old.get(name.lower())
         if was is not None and was['name'] != name:
-            raise ValidationError('types', 'A type keeps its name: {} cannot become {}.'.format(was['name'], name))
+            raise ValidationError('types', 'A type keeps its name: {} cannot become {}. Rename it on its own.'
+                                  .format(was['name'], name))
+        if was is None and _formerOf(name, before) is not None:
+            raise ValidationError('types', '{} was a name of {}: choose another, so nothing that still says it '
+                                           'is read as the wrong type.'.format(name, _formerOf(name, before)))
         if not t['removed'] and not t['allocations']:
             raise ValidationError('types', '{} offers no allocation: tick at least one.'.format(name))
         if t['currencies'] and known is not None:
@@ -349,7 +388,7 @@ def save(types, base=None, user='', note='') -> dict:
                 raise ValidationError('types', 'That is what is in force already.')
             top = conn.execute('SELECT COALESCE(MAX(revision), 0) FROM policyHistory WHERE kind = ? '
                                'AND scope = ?', (KIND, SCOPE)).fetchone()[0]
-            text = json.dumps({'types': clean})
+            text = json.dumps({'types': clean, 'renamed': before['renamed']})
             conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, updatedAt) '
                          'VALUES (?, ?, ?, ?, ?, ?)', (KIND, SCOPE, text, top + 1, user or '', stamp))
             conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) '
@@ -359,4 +398,144 @@ def save(types, base=None, user='', note='') -> dict:
     finally:
         conn.close()
     sync(force=True)
+    return describe()
+
+
+# ------------------------------------------------------------ a rename ---
+
+#: the setting whose stored body names types: the mandate code groups
+_NAMED_IN_BODY = 'mandateCodes'
+
+
+def _mandateBody(text, old, new):
+    """A mandate codes body with *old* renamed: each group's types, and the
+    portfolio cells a revision from before groups kept codes by."""
+    from . import renames
+    try:
+        body = json.loads(text)
+    except (TypeError, ValueError):
+        return text
+    if not isinstance(body, dict):
+        return text
+    for group in body.get('groups') or []:
+        if isinstance(group, dict) and isinstance(group.get('types'), list):
+            group['types'] = [new if t == old else t for t in group['types']]
+    for key in ('codes', 'given'):
+        if isinstance(body.get(key), dict):
+            body[key] = {renames.inTypes(k, old, new): v for k, v in body[key].items()}
+    again = json.dumps(body, separators=(',', ':'))
+    return again if json.loads(again) != json.loads(text) else text
+
+
+def _renameStored(conn, old, new) -> int:
+    """Every place the repository's file stores *old* as a type, renamed:
+    the sleeves offered under it, their history and their switches; the
+    settings kept for it (a scope of its own: overlay rules, funding split);
+    the mandate code groups. Inside the caller's transaction. How many
+    values changed."""
+    from . import renames
+    changed = 0
+    for table, key in (('sleeves', 'id'), ('sleeveHistory', 'id'), ('sleeveSwitches', 'id')):
+        rows = conn.execute('SELECT {k}, variant FROM {t} WHERE instr(variant, ?) > 0'.format(k=key, t=table),
+                            (old,)).fetchall()
+        for row in rows:
+            now = renames.inTypes(row['variant'], old, new)
+            if now != row['variant']:
+                conn.execute('UPDATE {t} SET variant = ? WHERE {k} = ?'.format(k=key, t=table), (now, row[key]))
+                changed += 1
+    for table in ('policies', 'policyHistory'):
+        changed += conn.execute('UPDATE {} SET scope = ? WHERE scope = ?'.format(table), (new, old)).rowcount
+    rows = conn.execute('SELECT scope, body FROM policies WHERE kind = ?', (_NAMED_IN_BODY,)).fetchall()
+    for row in rows:
+        now = _mandateBody(row['body'], old, new)
+        if now != row['body']:
+            conn.execute('UPDATE policies SET body = ? WHERE kind = ? AND scope = ?',
+                         (now, _NAMED_IN_BODY, row['scope']))
+            changed += 1
+    rows = conn.execute('SELECT id, body FROM policyHistory WHERE kind = ?', (_NAMED_IN_BODY,)).fetchall()
+    for row in rows:
+        now = _mandateBody(row['body'], old, new)
+        if now != row['body']:
+            conn.execute('UPDATE policyHistory SET body = ? WHERE id = ?', (now, row['id']))
+            changed += 1
+    return changed
+
+
+def _renameRegister(old, new) -> int:
+    """The proposals the register holds under *old*, under *new*: the
+    register's type, which its filters and the account opening requests
+    read. What was delivered - the files - is as it was."""
+    from . import proposalRegister, renames
+    conn = proposalRegister._connect()
+    try:
+        with conn:
+            rows = conn.execute('SELECT proposalId, variant FROM proposals WHERE instr(variant, ?) > 0',
+                                (old,)).fetchall()
+            changed = 0
+            for row in rows:
+                now = renames.inTypes(row['variant'], old, new)
+                if now != row['variant']:
+                    conn.execute('UPDATE proposals SET variant = ? WHERE proposalId = ?', (now, row['proposalId']))
+                    changed += 1
+            return changed
+    finally:
+        conn.close()
+
+
+def rename(old, new, base=None, user='', note='') -> dict:
+    """Give the type *old* the name *new* (D287), everywhere it is stored,
+    as a new revision of the types. *base* the revision the admin started
+    from: one saved since is refused (409)."""
+    from . import sleeveRepo
+    note = _text(note)
+    if len(note) > NOTE_MAX:
+        raise ValidationError('note', 'Keep the note to {} characters.'.format(NOTE_MAX))
+    old, new = _text(old), _text(new)
+    if not new:
+        raise ValidationError('name', 'Give the type its new name.')
+    if len(new) > NAME_MAX:
+        raise ValidationError('name', 'Keep the name to {} characters.'.format(NAME_MAX))
+    if _SEP in new or new.lower() in _RESERVED:
+        raise ValidationError('name', 'A type cannot be called {!r}: files use it for every type, '
+                                      'and | separates a shared sleeve\'s types.'.format(new))
+    conn = sleeveRepo.connection()
+    try:
+        with conn:
+            before = _readOn(conn)
+            if base is not None and int(base) != before['revision']:
+                raise sleeveRepo.StaleError('types', 'Someone saved the implementation types since you opened '
+                                                     'them. Reload to see theirs.')
+            held = next((t for t in before['types'] if t['name'] == old), None)
+            if held is None:
+                raise ValidationError('name', 'There is no implementation type called {}.'.format(old))
+            if new == old:
+                raise ValidationError('name', '{} is its name already.'.format(old))
+            other = next((t for t in before['types'] if t['name'].lower() == new.lower() and t is not held), None)
+            if other is not None:
+                raise ValidationError('name', 'There is a type called {} already{}.'.format(
+                    other['name'], ', removed' if other['removed'] else ''))
+            former = _formerOf(new, before)
+            if former is not None and former != old:
+                raise ValidationError('name', '{} was a name of {}: choose another, so nothing that still says '
+                                              'it is read as the wrong type.'.format(new, former))
+            types = [dict(t, name=new) if t is held else dict(t) for t in before['types']]
+            # what each old name goes by now: the type's former names follow
+            # it, and a name it is given back is no longer a former one
+            renamedNow = {k: (new if v == old else v) for k, v in before['renamed'].items() if k != new}
+            renamedNow[old] = new
+            _renameStored(conn, old, new)
+            stamp = _now()
+            top = conn.execute('SELECT COALESCE(MAX(revision), 0) FROM policyHistory WHERE kind = ? '
+                               'AND scope = ?', (KIND, SCOPE)).fetchone()[0]
+            text = json.dumps({'types': types, 'renamed': renamedNow})
+            conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, updatedAt) '
+                         'VALUES (?, ?, ?, ?, ?, ?)', (KIND, SCOPE, text, top + 1, user or '', stamp))
+            conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) '
+                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                         (KIND, SCOPE, top + 1, 'renamed', text,
+                          '{} renamed {}'.format(old, new) + ('. ' + note if note else ''), user or '', stamp))
+    finally:
+        conn.close()
+    sync(force=True)
+    _renameRegister(old, new)
     return describe()

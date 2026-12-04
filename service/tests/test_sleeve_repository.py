@@ -531,6 +531,8 @@ def test_every_repository_route_requires_the_admin_role():
         ('/scenario/repository/asset-class-order', ('PUT',)),
         ('/scenario/repository/implementation-types', ('GET',)),
         ('/scenario/repository/implementation-types', ('PUT',)),
+        # a type renamed (D287)
+        ('/scenario/repository/implementation-types/rename', ('POST',)),
         # the deck's FX hedging table (D244), shown and not edited (D261)
         ('/scenario/repository/fx-hedging', ('GET',)),
         ('/scenario/repository/products/restore', ('POST',)),

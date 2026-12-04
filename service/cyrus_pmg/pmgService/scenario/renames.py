@@ -1,4 +1,4 @@
-"""Implementation types renamed (D235).
+"""Implementation types renamed (D235, D287).
 
 An implementation type's name is stored wherever a sleeve, a setting or a
 proposal names it - the sleeves and their history, the settings kept beside
@@ -6,6 +6,11 @@ them, the proposal register - and a file or a saved scenario may still say
 the old one. RENAMED maps each old name to its new one: what is stored is
 renamed once per file, and what is read is renamed on the way in, so a
 library or a proposal made under the old name carries on under the new.
+
+An admin renames a type in the repository too (D287,
+``implementationTypes.rename``): what is stored is renamed then and there,
+and the old name is kept with the types, so ``current`` reads it as the new
+one in whatever still says it - a sleeve file, a saved scenario.
 """
 
 import json
@@ -17,10 +22,33 @@ RENAMED = {'PMG Multi-Asset Portfolio': 'PMG Standard'}
 _META_KEY = 'typesRenamed'
 
 
+def _renamedHere() -> dict:
+    """The types renamed in the repository (D287): old name -> new."""
+    try:
+        from . import implementationTypes
+        return implementationTypes.renamed()
+    except Exception:                      # noqa: BLE001 - no repository to read: none
+        return {}
+
+
 def current(name):
     """The name an implementation type goes by now: *name*, or what it was
-    renamed to."""
-    return RENAMED.get(name, name) if isinstance(name, str) else name
+    renamed to - in the code (D235) or in the repository (D287)."""
+    if not isinstance(name, str):
+        return name
+    name = RENAMED.get(name, name)
+    return _renamedHere().get(name, name)
+
+
+def inTypes(text, old, new):
+    """*text* with *old* replaced by *new* wherever it stands as a whole
+    type: the whole text, or one of the parts a ``|`` separates - a shared
+    sleeve's 'A|B', a mandate code cell's 'type|form|risk|currency|hedging'.
+    A name that merely contains it, a sleeve's 'Funds US Onshore', is left
+    alone."""
+    if not isinstance(text, str) or old not in text:
+        return text
+    return '|'.join(new if part == old else part for part in text.split('|'))
 
 
 def currentText(text):
