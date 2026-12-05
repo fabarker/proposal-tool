@@ -331,14 +331,10 @@ def describe() -> dict:
 
 # --------------------------------------------------------- the checking ---
 
-def normalise(card, current=None) -> dict:
-    """A card as the console sent it - {tiers: [{id, min, max}], feeGroups,
-    rates} - as one that may be stored, or a ValidationError naming the
-    first thing wrong with it, in the words the Fees tab shows. *current* is
-    the stored card in force, whose tier ids are kept when the edges have
-    not moved."""
-    if not isinstance(card, dict):
-        raise ValidationError('card', 'The fee card is not one the tool can read.')
+def _cardTiers(card) -> list:
+    """The card's account-size tiers, lowest first, as [{key, min, max}]:
+    from $0, edge to edge, the highest with no upper edge, each with an id
+    of its own."""
     given = card.get('tiers')
     if not isinstance(given, list) or not given:
         raise ValidationError('tiers', 'The card needs at least one account-size tier.')
@@ -373,13 +369,21 @@ def normalise(card, current=None) -> dict:
     keys = [t['key'] for t in tierList]
     if not all(keys) or len(set(keys)) != len(keys):
         raise ValidationError('tiers', 'Every tier needs an id of its own.')
+    return tierList
+
+
+def _tierIds(tierList, current) -> list:
+    """The ids the tiers are stored under: the stored card's where the edges
+    have not moved, else T1, T2 and on."""
     edges = [(t['min'], t['max']) for t in tierList]
     kept = current is not None and edges == [(float(t['min']), None if t['max'] is None
                                              else float(t['max'])) for t in current['tiers']]
-    ids = [t['id'] for t in current['tiers']] if kept else ['T{}'.format(i + 1)
-                                                         for i in range(len(tierList))]
+    return [t['id'] for t in current['tiers']] if kept else ['T{}'.format(i + 1)
+                                                             for i in range(len(tierList))]
 
-    groups = card.get('feeGroups')
+
+def _cardGroups(groups) -> list:
+    """The card's fee groups, each named, briefly, and once."""
     if not isinstance(groups, list) or not groups:
         raise ValidationError('feeGroups', 'The card needs at least one fee group.')
     cleanGroups, seen = [], set()
@@ -393,6 +397,83 @@ def normalise(card, current=None) -> dict:
             raise ValidationError('feeGroups', 'There are two fee groups called {}.'.format(name))
         seen.add(name.lower())
         cleanGroups.append(name)
+    return cleanGroups
+
+
+def _sourcesLeftOut(schedule, boxes, tierList) -> set:
+    """The sources a row gives no rates for. A row may leave out every rate
+    of a source but the required one - a - in each box - and none of a
+    source it gives (D185); a fee group may have no rates yet: a - in every
+    box (D187)."""
+    dashed = {source: all(_noRate(boxes[t['key']].get(fees.levelId(source, point)))
+                          for t in tierList for point in fees.POINTS)
+              for source in fees.SOURCES}
+    if fees.byGroup(schedule) and all(dashed.values()):
+        return set(fees.SOURCES)
+    return {s for s, d in dashed.items() if d and s != fees.REQUIRED_SOURCE}
+
+
+def _tierRates(schedule, group, label, byLevel, left) -> dict:
+    """One tier's rates on a row, by level, each a rate, and on every band
+    the floor at most the target and the target at most the ceiling."""
+    out = {}
+    for level in fees.LEVELS:
+        source = fees.splitLevel(level)[0]
+        if source in left:
+            continue
+        value = _number(byLevel.get(level))
+        if value is None:
+            raise ValidationError('rates', '{} has no rate. {}'.format(
+                _where(schedule, group, label, level),
+                ('Give its {} rates, or none of its rates yet: a - in every '
+                 'box.'.format(source) if fees.byGroup(schedule) else
+                 'Every product is priced by this row: it has its {} '
+                 'rates.'.format(source))
+                if source == fees.REQUIRED_SOURCE else
+                'Give every {0} rate on the row, or none: a - in each {0} box.'.format(
+                    source)))
+        if value < 0 or value >= RATE_MAX:
+            raise ValidationError('rates', '{}: {} is not a rate. A rate is a '
+                                  'percentage from 0 up to {:g}: 0.45 means 0.45%.'.format(
+                                      _where(schedule, group, label, level),
+                                      _rateText(value), RATE_MAX))
+        out[level] = round(value, 6)
+    for source in [x for x in fees.SOURCES if x not in left]:
+        band = [(point, out[fees.levelId(source, point)]) for point in fees.POINTS]
+        for (pa, a), (pb, b) in zip(band, band[1:]):
+            if a > b:
+                raise ValidationError('rates', '{} · {}: {} {} is above {} {}. On '
+                                      'every band the floor is at most the target, '
+                                      'and the target at most the ceiling.'.format(
+                                          _where(schedule, group, label), source,
+                                          pa, _rateText(a), pb, _rateText(b)))
+    return out
+
+
+def _rowRates(schedule, group, byRow, tierList, ids) -> dict:
+    """A row's rates, by stored tier id."""
+    boxes = {}
+    for t in tierList:
+        byLevel = byRow.get(t['key'])
+        boxes[t['key']] = byLevel if isinstance(byLevel, dict) else {}
+    left = _sourcesLeftOut(schedule, boxes, tierList)
+    return {tierId: _tierRates(schedule, group, fees.tierLabel(t['min'], t['max']),
+                               boxes[t['key']], left)
+            for t, tierId in zip(tierList, ids)}
+
+
+def normalise(card, current=None) -> dict:
+    """A card as the console sent it - {tiers: [{id, min, max}], feeGroups,
+    rates} - as one that may be stored, or a ValidationError naming the
+    first thing wrong with it, in the words the Fees tab shows. *current* is
+    the stored card in force, whose tier ids are kept when the edges have
+    not moved."""
+    if not isinstance(card, dict):
+        raise ValidationError('card', 'The fee card is not one the tool can read.')
+    tierList = _cardTiers(card)
+    ids = _tierIds(tierList, current)
+    groups = card.get('feeGroups')
+    cleanGroups = _cardGroups(groups)
 
     given = card.get('rates')
     if not isinstance(given, dict):
@@ -404,57 +485,9 @@ def normalise(card, current=None) -> dict:
         rates[schedule] = {}
         for group in _rowsFor(schedule, cleanGroups):
             byRow = bySchedule.get(originals.get(group, group), bySchedule.get(group))
-            byRow = byRow if isinstance(byRow, dict) else {}
-            rates[schedule][group] = {}
-            # A row may leave out every rate of a source but the required
-            # one - a - in each box - and none of a source it gives (D185).
-            boxes = {}
-            for t in tierList:
-                byLevel = byRow.get(t['key'])
-                boxes[t['key']] = byLevel if isinstance(byLevel, dict) else {}
-            dashed = {source: all(_noRate(boxes[t['key']].get(fees.levelId(source, point)))
-                                  for t in tierList for point in fees.POINTS)
-                      for source in fees.SOURCES}
-            # a fee group may have no rates yet: a - in every box (D187)
-            if fees.byGroup(schedule) and all(dashed.values()):
-                left = set(fees.SOURCES)
-            else:
-                left = {s for s, d in dashed.items() if d and s != fees.REQUIRED_SOURCE}
-            for t, tierId in zip(tierList, ids):
-                label = fees.tierLabel(t['min'], t['max'])
-                byLevel = boxes[t['key']]
-                out = {}
-                for level in fees.LEVELS:
-                    source = fees.splitLevel(level)[0]
-                    if source in left:
-                        continue
-                    value = _number(byLevel.get(level))
-                    if value is None:
-                        raise ValidationError('rates', '{} has no rate. {}'.format(
-                            _where(schedule, group, label, level),
-                            ('Give its {} rates, or none of its rates yet: a - in every '
-                             'box.'.format(source) if fees.byGroup(schedule) else
-                             'Every product is priced by this row: it has its {} '
-                             'rates.'.format(source))
-                            if source == fees.REQUIRED_SOURCE else
-                            'Give every {0} rate on the row, or none: a - in each {0} box.'.format(
-                                source)))
-                    if value < 0 or value >= RATE_MAX:
-                        raise ValidationError('rates', '{}: {} is not a rate. A rate is a '
-                                              'percentage from 0 up to {:g}: 0.45 means 0.45%.'.format(
-                                                  _where(schedule, group, label, level),
-                                                  _rateText(value), RATE_MAX))
-                    out[level] = round(value, 6)
-                for source in [x for x in fees.SOURCES if x not in left]:
-                    band = [(point, out[fees.levelId(source, point)]) for point in fees.POINTS]
-                    for (pa, a), (pb, b) in zip(band, band[1:]):
-                        if a > b:
-                            raise ValidationError('rates', '{} · {}: {} {} is above {} {}. On '
-                                                  'every band the floor is at most the target, '
-                                                  'and the target at most the ceiling.'.format(
-                                                      _where(schedule, group, label), source,
-                                                      pa, _rateText(a), pb, _rateText(b)))
-                rates[schedule][group][tierId] = out
+            rates[schedule][group] = _rowRates(schedule, group,
+                                               byRow if isinstance(byRow, dict) else {},
+                                               tierList, ids)
     body = {'tiers': [{'id': tierId, 'min': t['min'], 'max': t['max']}
                       for t, tierId in zip(tierList, ids)],
             'feeGroups': cleanGroups, 'rates': rates, 'placeholder': False}

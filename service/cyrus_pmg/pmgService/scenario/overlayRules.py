@@ -155,6 +155,180 @@ def _canonicalInto(into: str) -> str:
     return into
 
 
+def _reservedKeys(ruleList) -> set:
+    """The keys the rules already carry, checked, reserved first so a new
+    rule's generated key can never take one an existing rule holds."""
+    reserved = set()
+    for position, rule in enumerate(ruleList, start=1):
+        if not isinstance(rule, dict):
+            raise ValidationError('rules', 'Rule {} is not a rule.'.format(position))
+        given = _text(rule.get('id'), 'the key of rule {}'.format(position)).lower()
+        if not given:
+            continue
+        if not _ID.match(given):
+            raise ValidationError('rules', 'The key {!r} of rule {} is not a short lower-case '
+                                  'key.'.format(given, position))
+        if given in reserved:
+            raise ValidationError('rules', 'Two rules carry the key {!r}.'.format(given))
+        reserved.add(given)
+    return reserved
+
+
+def _ruleName(rule, position, names) -> str:
+    """The rule's name, one no rule above it has (*names*, lower-cased, is
+    added to)."""
+    name = _text(rule.get('name'), 'the name of rule {}'.format(position))
+    if not name:
+        raise ValidationError('rules', 'Rule {} has no name.'.format(position))
+    if len(name) > NAME_MAX:
+        raise ValidationError('rules', 'The name of rule {} is over {} characters.'.format(
+            position, NAME_MAX))
+    if name.lower() in names:
+        raise ValidationError('rules', 'Two rules are called {}.'.format(name))
+    names.add(name.lower())
+    return name
+
+
+def _ruleKey(rule, at, name, reserved) -> str:
+    """The key the rule carries, or a new one from its name that no other
+    rule in the list has (*reserved* is added to)."""
+    ident = _text(rule.get('id'), 'the key of ' + at).lower()
+    if ident:
+        return ident
+    base = _slug(name)
+    ident, n = base, 2
+    while ident in reserved:
+        ident = '{}-{}'.format(base, n)
+        n += 1
+    reserved.add(ident)
+    return ident
+
+
+def _ruleInto(rule, at, taken, intos):
+    """The category the rule goes into and the row it prints as, as
+    ``(into, row)``: not a strategic category or another rule's, judged
+    without regard to case (*intos* is added to)."""
+    into = _canonicalInto(_text(rule.get('into'), 'the category {} goes into'.format(at)))
+    if not into:
+        raise ValidationError('rules', 'Name the category {} goes into.'.format(at))
+    if len(into) > NAME_MAX:
+        raise ValidationError('rules', 'The category {} goes into has a name over {} '
+                              'characters.'.format(at, NAME_MAX))
+    if into.lower() == R.OVERLAY_END:
+        raise ValidationError('rules', '{} cannot go into a category called {!r}.'.format(at, into))
+    if into.lower() in taken:
+        raise ValidationError('rules', '{} cannot go into {}: it is a strategic category, and an '
+                              'overlay goes into a category of its own.'.format(at, into))
+    if into.lower() in intos:
+        raise ValidationError('rules', 'Two rules go into {}.'.format(into))
+    intos.add(into.lower())
+    row = _text(rule.get('row'), 'the row of ' + at) or into
+    if len(row) > NAME_MAX:
+        raise ValidationError('rules', 'The row of {} has a name over {} characters.'.format(
+            at, NAME_MAX))
+    return into, row
+
+
+def _ruleSize(rule, at):
+    """The rule's basis and its size, above zero and at most 100, to four
+    places, as ``(basis, size)``."""
+    basis = rule.get('basis')
+    if basis not in R.OVERLAY_BASES:
+        raise ValidationError('rules', 'The basis of {} must be one of {}.'.format(
+            at, ', '.join(R.OVERLAY_BASES)))
+    size = _number(rule.get('size'), 'the size of ' + at)
+    if not size > 0:
+        raise ValidationError('rules', 'The size of {} must be above zero.'.format(at))
+    if size > 100:
+        raise ValidationError('rules', 'The size of {} is over 100%.'.format(at))
+    if not _places(size):
+        raise ValidationError('rules', 'The size of {} has more than {} decimal places.'.format(
+            at, PLACES))
+    return basis, size
+
+
+def _ruleSources(rule, at, strategic) -> list:
+    """The one to four strategic categories the rule is funded from, each
+    once, their weights to four places adding up to exactly 100."""
+    sources = rule.get('sources')
+    if not isinstance(sources, (list, tuple)) or not sources:
+        raise ValidationError('rules', 'Name at least one category {} is funded from.'.format(at))
+    if len(sources) > MAX_SOURCES:
+        raise ValidationError('rules', '{} can be funded from at most {} categories.'.format(
+            at, MAX_SOURCES))
+    cleaned, seen, units = [], set(), 0
+    for source in sources:
+        if not isinstance(source, dict):
+            raise ValidationError('rules', 'One of the sources of {} is not a category and a '
+                                  'weight.'.format(at))
+        category = _text(source.get('category'), 'a source of ' + at)
+        if category not in strategic:
+            raise ValidationError('rules', '{} cannot be funded from {!r}: fund it from a strategic '
+                                  'category.'.format(at, category))
+        if category in seen:
+            raise ValidationError('rules', '{} names {} twice.'.format(at, category))
+        seen.add(category)
+        what = 'the weight {} puts on {}'.format(at, category)
+        weight = _number(source.get('weightPct'), what)
+        if not weight > 0:
+            raise ValidationError('rules', 'The weight {} puts on {} must be above zero.'.format(
+                at, category))
+        if weight > 100:
+            raise ValidationError('rules', 'The weight {} puts on {} is over 100%.'.format(
+                at, category))
+        if not _places(weight):
+            raise ValidationError('rules', 'The weight {} puts on {} has more than {} decimal '
+                                  'places.'.format(at, category, PLACES))
+        units += int(round(weight * _SCALE))
+        cleaned.append({'category': category, 'weightPct': round(weight, PLACES)})
+    if units != _WHOLE:
+        raise ValidationError('rules', 'The weights of {} add up to {:.{p}f}%; they must add up to '
+                              'exactly 100%.'.format(at, units / _SCALE, p=PLACES))
+    return cleaned
+
+
+def _rulePlace(rule, at, into, sources, strategic, above) -> str:
+    """Where the rule's category sits: at the end, after a strategic
+    category, or after the category of a rule ABOVE it; by default, after
+    its first source."""
+    place = _text(rule.get('place'), 'where {} sits'.format(at)) or sources[0]['category']
+    if place.lower() == into.lower():
+        raise ValidationError('rules', '{} cannot be placed after itself.'.format(at))
+    if place != R.OVERLAY_END and place not in strategic and place not in above:
+        raise ValidationError('rules', '{} is placed after {!r}: it can only sit at the end of the '
+                              'table, after a strategic category, or after the category of a rule '
+                              'above it.'.format(at, place))
+    return place
+
+
+def _ruleToggle(rule, at, toggles):
+    """The switch on the proposal the rule answers to, if any: at most one
+    rule per switch (*toggles* is added to)."""
+    toggle = rule.get('toggle') or None
+    if toggle is not None:
+        if toggle not in R.OVERLAY_TOGGLES:
+            raise ValidationError('rules', 'The switch {!r} on {} is not one the proposal '
+                                  'has.'.format(toggle, at))
+        if toggle in toggles:
+            raise ValidationError('rules', 'Two rules answer to the same switch on the proposal.')
+        toggles.add(toggle)
+    return toggle
+
+
+def _ruleCurrencies(rule, at, currencies) -> list:
+    """The currencies the rule is held in, each a known one, once."""
+    held = rule.get('currencies') or []
+    if not isinstance(held, (list, tuple)):
+        raise ValidationError('rules', 'The currencies of {} must be a list.'.format(at))
+    kept = []
+    for currency in held:
+        if currency not in currencies:
+            raise ValidationError('rules', '{} names an unknown currency {!r}.'.format(at, currency))
+        if currency not in kept:
+            kept.append(currency)
+    return kept
+
+
 def normalise(ruleList) -> list:
     """The canonical form of a list of rules, in the order given, or a
     ValidationError naming ``rules``. Each rule: a name; the category it goes
@@ -172,141 +346,21 @@ def normalise(ruleList) -> list:
     strategic = R.overlaySourceCategories()
     taken = {c.lower() for c in strategic} | {g['name'].lower() for g in R.SLEEVE_GROUPS}
     currencies = R._derived()['CURRENCIES']
-
-    # the keys rules already carry are reserved first, so a new rule's
-    # generated key can never take one an existing rule holds
-    reserved = set()
-    for position, rule in enumerate(ruleList, start=1):
-        if not isinstance(rule, dict):
-            raise ValidationError('rules', 'Rule {} is not a rule.'.format(position))
-        given = _text(rule.get('id'), 'the key of rule {}'.format(position)).lower()
-        if not given:
-            continue
-        if not _ID.match(given):
-            raise ValidationError('rules', 'The key {!r} of rule {} is not a short lower-case '
-                                  'key.'.format(given, position))
-        if given in reserved:
-            raise ValidationError('rules', 'Two rules carry the key {!r}.'.format(given))
-        reserved.add(given)
+    reserved = _reservedKeys(ruleList)
 
     out, names, intos, toggles, above = [], set(), set(), set(), []
     for position, rule in enumerate(ruleList, start=1):
-        name = _text(rule.get('name'), 'the name of rule {}'.format(position))
-        if not name:
-            raise ValidationError('rules', 'Rule {} has no name.'.format(position))
-        if len(name) > NAME_MAX:
-            raise ValidationError('rules', 'The name of rule {} is over {} characters.'.format(
-                position, NAME_MAX))
-        if name.lower() in names:
-            raise ValidationError('rules', 'Two rules are called {}.'.format(name))
-        names.add(name.lower())
+        name = _ruleName(rule, position, names)
         at = name
-
-        ident = _text(rule.get('id'), 'the key of ' + at).lower()
-        if not ident:
-            base = _slug(name)
-            ident, n = base, 2
-            while ident in reserved:
-                ident = '{}-{}'.format(base, n)
-                n += 1
-            reserved.add(ident)
-
-        into = _canonicalInto(_text(rule.get('into'), 'the category {} goes into'.format(at)))
-        if not into:
-            raise ValidationError('rules', 'Name the category {} goes into.'.format(at))
-        if len(into) > NAME_MAX:
-            raise ValidationError('rules', 'The category {} goes into has a name over {} '
-                                  'characters.'.format(at, NAME_MAX))
-        if into.lower() == R.OVERLAY_END:
-            raise ValidationError('rules', '{} cannot go into a category called {!r}.'.format(at, into))
-        if into.lower() in taken:
-            raise ValidationError('rules', '{} cannot go into {}: it is a strategic category, and an '
-                                  'overlay goes into a category of its own.'.format(at, into))
-        if into.lower() in intos:
-            raise ValidationError('rules', 'Two rules go into {}.'.format(into))
-        intos.add(into.lower())
-        row = _text(rule.get('row'), 'the row of ' + at) or into
-        if len(row) > NAME_MAX:
-            raise ValidationError('rules', 'The row of {} has a name over {} characters.'.format(
-                at, NAME_MAX))
-
-        basis = rule.get('basis')
-        if basis not in R.OVERLAY_BASES:
-            raise ValidationError('rules', 'The basis of {} must be one of {}.'.format(
-                at, ', '.join(R.OVERLAY_BASES)))
-        size = _number(rule.get('size'), 'the size of ' + at)
-        if not size > 0:
-            raise ValidationError('rules', 'The size of {} must be above zero.'.format(at))
-        if size > 100:
-            raise ValidationError('rules', 'The size of {} is over 100%.'.format(at))
-        if not _places(size):
-            raise ValidationError('rules', 'The size of {} has more than {} decimal places.'.format(
-                at, PLACES))
-
-        sources = rule.get('sources')
-        if not isinstance(sources, (list, tuple)) or not sources:
-            raise ValidationError('rules', 'Name at least one category {} is funded from.'.format(at))
-        if len(sources) > MAX_SOURCES:
-            raise ValidationError('rules', '{} can be funded from at most {} categories.'.format(
-                at, MAX_SOURCES))
-        cleaned, seen, units = [], set(), 0
-        for source in sources:
-            if not isinstance(source, dict):
-                raise ValidationError('rules', 'One of the sources of {} is not a category and a '
-                                      'weight.'.format(at))
-            category = _text(source.get('category'), 'a source of ' + at)
-            if category not in strategic:
-                raise ValidationError('rules', '{} cannot be funded from {!r}: fund it from a strategic '
-                                      'category.'.format(at, category))
-            if category in seen:
-                raise ValidationError('rules', '{} names {} twice.'.format(at, category))
-            seen.add(category)
-            what = 'the weight {} puts on {}'.format(at, category)
-            weight = _number(source.get('weightPct'), what)
-            if not weight > 0:
-                raise ValidationError('rules', 'The weight {} puts on {} must be above zero.'.format(
-                    at, category))
-            if weight > 100:
-                raise ValidationError('rules', 'The weight {} puts on {} is over 100%.'.format(
-                    at, category))
-            if not _places(weight):
-                raise ValidationError('rules', 'The weight {} puts on {} has more than {} decimal '
-                                      'places.'.format(at, category, PLACES))
-            units += int(round(weight * _SCALE))
-            cleaned.append({'category': category, 'weightPct': round(weight, PLACES)})
-        if units != _WHOLE:
-            raise ValidationError('rules', 'The weights of {} add up to {:.{p}f}%; they must add up to '
-                                  'exactly 100%.'.format(at, units / _SCALE, p=PLACES))
-
-        place = _text(rule.get('place'), 'where {} sits'.format(at)) or cleaned[0]['category']
-        if place.lower() == into.lower():
-            raise ValidationError('rules', '{} cannot be placed after itself.'.format(at))
-        if place != R.OVERLAY_END and place not in strategic and place not in above:
-            raise ValidationError('rules', '{} is placed after {!r}: it can only sit at the end of the '
-                                  'table, after a strategic category, or after the category of a rule '
-                                  'above it.'.format(at, place))
-
-        toggle = rule.get('toggle') or None
-        if toggle is not None:
-            if toggle not in R.OVERLAY_TOGGLES:
-                raise ValidationError('rules', 'The switch {!r} on {} is not one the proposal '
-                                      'has.'.format(toggle, at))
-            if toggle in toggles:
-                raise ValidationError('rules', 'Two rules answer to the same switch on the proposal.')
-            toggles.add(toggle)
-
-        held = rule.get('currencies') or []
-        if not isinstance(held, (list, tuple)):
-            raise ValidationError('rules', 'The currencies of {} must be a list.'.format(at))
-        kept = []
-        for currency in held:
-            if currency not in currencies:
-                raise ValidationError('rules', '{} names an unknown currency {!r}.'.format(at, currency))
-            if currency not in kept:
-                kept.append(currency)
-
+        ident = _ruleKey(rule, at, name, reserved)
+        into, row = _ruleInto(rule, at, taken, intos)
+        basis, size = _ruleSize(rule, at)
+        sources = _ruleSources(rule, at, strategic)
+        place = _rulePlace(rule, at, into, sources, strategic, above)
+        toggle = _ruleToggle(rule, at, toggles)
+        kept = _ruleCurrencies(rule, at, currencies)
         out.append({'id': ident, 'name': name, 'into': into, 'row': row, 'place': place,
-                    'size': round(size, PLACES), 'basis': basis, 'sources': cleaned,
+                    'size': round(size, PLACES), 'basis': basis, 'sources': sources,
                     'toggle': toggle, 'currencies': kept})
         above.append(into)
     return out

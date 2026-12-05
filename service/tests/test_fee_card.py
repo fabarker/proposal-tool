@@ -276,8 +276,14 @@ def test_a_custom_rate_is_checked_again_against_the_card_in_force(store):
     with pytest.raises(ValidationError) as caught:
         rules.validateCustomFees({'CASP': round(high - 0.01, 4)}, mandate)
     assert caught.value.field == 'customFees' and 'outside' in caught.value.message
+    # the export runs the same check on the built model, before it delivers
     source = inspect.getsource(dashboardRouter._assembleExport)
-    assert 'validateCustomFees(implementation[\'customFees\'], mandate)' in source
+    assert '_refuseUndeliverableModel(model, variant, includeFees, feeLevel,' in source
+    assert 'implementation[\'customFees\'], mandate)' in source
+    check = inspect.getsource(dashboardRouter._refuseUndeliverableModel)
+    assert '_refuseUnpriced(model, includeFees, feeLevel, customFees, mandate)' in check
+    priced = inspect.getsource(dashboardRouter._refuseUnpriced)
+    assert 'validateCustomFees(customFees, mandate)' in priced
 
 
 def test_a_delivered_proposal_records_the_catalogue_and_card_that_priced_it(store):

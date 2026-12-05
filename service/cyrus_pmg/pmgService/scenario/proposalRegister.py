@@ -385,24 +385,9 @@ def isProposalId(value) -> bool:
 
 # ------------------------------------------------------------------ write ---
 
-def record(proposalId: str, scenarioId: str, user: str, createdBy: str, basis, mandate,
-           results, implementation: dict, model: dict, workbook: bytes, filename: str,
-           deck: bytes = None, deckName: str = None) -> dict:
-    """Write one delivered proposal. One transaction, one row, both files.
-
-    A delivery is the workbook AND the deck, or nothing (D123): the deck is
-    held to the workbook's own checks - stamped with this UID, named with
-    it - and the row is refused without it. Keyword arguments only so the
-    old call shape fails loudly rather than recording half a delivery.
-
-    Raises on any failure, and the export endpoint lets that propagate: a
-    proposal that could not be recorded is not delivered.
-
-    *proposalId* is the UID the caller minted with ``newProposalId`` and wrote
-    into the workbook and its name. There is only ever one UID for a finished
-    proposal (D75), so the register checks rather than trusts: the workbook
-    must be stamped with this id and the filename must carry it, or nothing is
-    written. The column is the primary key, so an id can never take two rows."""
+def _refuseUnmatchedFiles(proposalId, workbook, filename, deck, deckName) -> None:
+    """The register checks rather than trusts: a workbook and a deck, each
+    stamped with this UID and named with it (D75, D123)."""
     if not workbook:
         raise ValidationError('workbook', 'Nothing to record: the export produced no file.')
     if not isProposalId(proposalId):
@@ -428,6 +413,79 @@ def record(proposalId: str, scenarioId: str, user: str, createdBy: str, basis, m
         raise ValidationError(
             'proposalId', 'The deck name {!r} does not carry the Proposal UID {}.'.format(
                 deckName, proposalId))
+
+
+def _pricingColumns(implementation) -> dict:
+    """What priced the proposal, where fees did."""
+    priced = bool(implementation.get('includeFees'))
+    return {
+        'includeFees': 1 if priced else 0,
+        'feeSchedule': implementation.get('feeSchedule') if priced else None,
+        'feeLevel': implementation.get('feeLevel') if priced else None,
+        # the PWA's rates go on the record only when they priced it (D96)
+        'customFees': (json.dumps(implementation.get('customFees') or {})
+                       if priced and fees.isCustom(implementation.get('feeLevel')) else None),
+    }
+
+
+def _fileColumns(workbook, filename, deck, deckName) -> dict:
+    """Both files, each with its name, digest and size."""
+    return {'workbook': sqlite3.Binary(workbook), 'workbookName': filename,
+            'workbookSha': hashlib.sha256(workbook).hexdigest(), 'workbookBytes': len(workbook),
+            'deck': sqlite3.Binary(deck), 'deckName': deckName,
+            'deckSha': hashlib.sha256(deck).hexdigest(), 'deckBytes': len(deck)}
+
+
+def _recordColumns(model, implementation, mandate, raised, builtByHand) -> dict:
+    """What the files were made from beyond the choices: the split, the
+    overlays, the custom build, the charges, the custodian, the notices, the
+    benchmark and the conditions."""
+    initial = model.get('initial') or {}
+    return {
+        # the split that parked the commitment, for a book with one (D148)
+        'fundingSplit': json.dumps(initial.get('split')) if initial.get('split') else None,
+        # the overlay rules in force and what each did (D155)
+        'overlays': json.dumps(model['overlays']) if model.get('overlays') else None,
+        # the strategic allocation left out of the files (D170)
+        'departs': 1 if model.get('departs') else 0,
+        # a portfolio built product by product (D171)
+        'customPortfolio': json.dumps(builtByHand) if builtByHand else None,
+        # the charges quoted beside the fees, when fees priced it (D177)
+        'otherCharges': (json.dumps(implementation.get('otherCharges'))
+                         if implementation.get('includeFees') and implementation.get('otherCharges')
+                         else None),
+        # the custodian / entity the account is held at (D193)
+        'entity': getattr(mandate, 'entity', '') or None,
+        # the notices raised and their confirmations (D199)
+        'notices': json.dumps(raised) if raised else None,
+        # the portfolio's benchmark the files named (D211)
+        'benchmark': implementation.get('benchmark') or None,
+        'benchmarkMnemonic': implementation.get('benchmarkMnemonic') or None,
+        # the conditions its products came under and the answers given (D264)
+        'constructionConditions': (json.dumps(implementation.get('constructionConditions'))
+                                   if implementation.get('constructionConditions') else None),
+    }
+
+
+def record(proposalId: str, scenarioId: str, user: str, createdBy: str, basis, mandate,
+           results, implementation: dict, model: dict, workbook: bytes, filename: str,
+           deck: bytes = None, deckName: str = None) -> dict:
+    """Write one delivered proposal. One transaction, one row, both files.
+
+    A delivery is the workbook AND the deck, or nothing (D123): the deck is
+    held to the workbook's own checks - stamped with this UID, named with
+    it - and the row is refused without it. Keyword arguments only so the
+    old call shape fails loudly rather than recording half a delivery.
+
+    Raises on any failure, and the export endpoint lets that propagate: a
+    proposal that could not be recorded is not delivered.
+
+    *proposalId* is the UID the caller minted with ``newProposalId`` and wrote
+    into the workbook and its name. There is only ever one UID for a finished
+    proposal (D75), so the register checks rather than trusts: the workbook
+    must be stamped with this id and the filename must carry it, or nothing is
+    written. The column is the primary key, so an id can never take two rows."""
+    _refuseUnmatchedFiles(proposalId, workbook, filename, deck, deckName)
     builtByHand = model.get('customPortfolio')
     allocation = customAllocationPicture(model) if builtByHand else allocationPicture(results)
     baseKey = (PortfolioKey.fromStr(results[0]['keyStr'])
@@ -447,63 +505,29 @@ def record(proposalId: str, scenarioId: str, user: str, createdBy: str, basis, m
     raised = _notices.delivered(implementation.get('raisedNotices') or [],
                                 {'notices': implementation.get('notices') or {}})
     stamp = _now()
-    sha = hashlib.sha256(workbook).hexdigest()
-    deckSha = hashlib.sha256(deck).hexdigest()
     conn = _connect()
     try:
         with conn:
             sequence = conn.execute(
                 'SELECT COALESCE(MAX(sequence), 0) + 1 FROM proposals WHERE scenarioId = ?',
                 (scenarioId,)).fetchone()[0]
-            conn.execute(
-                'INSERT INTO proposals (proposalId, scenarioId, sequence, exportedAt, exportedBy, '
-                'createdBy, primaryPwa, topAccountSize, mandateSize, currency, hedging, variant, '
-                'baseKey, tacticalTilt, volPremium, includeFees, feeSchedule, '
-                'feeLevel, customFees, allocation, implemented, workbook, workbookName, '
-                'workbookSha, workbookBytes, deck, deckName, deckSha, deckBytes, fundingSplit, '
-                'overlays, catalogueRevision, feeCardRevision, departs, customPortfolio, '
-                'otherCharges, entity, notices, benchmark, benchmarkMnemonic, constructionConditions) '
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                (proposalId, scenarioId, sequence, stamp, user or '', createdBy or '',
-                 mandate.primaryPwa, float(mandate.topAccountSize), float(mandate.mandateSize),
-                 basis.currency, basis.hedging, implementation.get('variant') or '',
-                 allocation.get('keyStr') or '',
-                 1 if implementation.get('tacticalTilt') else 0,
-                 1 if implementation.get('volPremium') else 0,
-                 1 if implementation.get('includeFees') else 0,
-                 implementation.get('feeSchedule') if implementation.get('includeFees') else None,
-                 implementation.get('feeLevel') if implementation.get('includeFees') else None,
-                 # the PWA's rates go on the record only when they priced it (D96)
-                 (json.dumps(implementation.get('customFees') or {})
-                  if implementation.get('includeFees') and fees.isCustom(implementation.get('feeLevel'))
-                  else None),
-                 json.dumps(allocation), json.dumps(implemented),
-                 sqlite3.Binary(workbook), filename, sha, len(workbook),
-                 sqlite3.Binary(deck), deckName, deckSha, len(deck),
-                 # the split that parked the commitment, for a book with one (D148)
-                 (json.dumps((model.get('initial') or {}).get('split'))
-                  if (model.get('initial') or {}).get('split') else None),
-                 # the overlay rules in force and what each did (D155)
-                 json.dumps(model['overlays']) if model.get('overlays') else None,
-                 catalogueRevision, feeCardRevision,
-                 # the strategic allocation left out of the files (D170)
-                 1 if model.get('departs') else 0,
-                 # a portfolio built product by product (D171)
-                 json.dumps(builtByHand) if builtByHand else None,
-                 # the charges quoted beside the fees, when fees priced it (D177)
-                 (json.dumps(implementation.get('otherCharges'))
-                  if implementation.get('includeFees') and implementation.get('otherCharges')
-                  else None),
-                 # the custodian / entity the account is held at (D193)
-                 getattr(mandate, 'entity', '') or None,
-                 # the notices raised and their confirmations (D199)
-                 json.dumps(raised) if raised else None,
-                 # the portfolio's benchmark the files named (D211)
-                 implementation.get('benchmark') or None,
-                 implementation.get('benchmarkMnemonic') or None,
-                 # the conditions its products came under and the answers given (D264)
-                 (json.dumps(implementation.get('constructionConditions'))
-                  if implementation.get('constructionConditions') else None)))
+            row = {'proposalId': proposalId, 'scenarioId': scenarioId, 'sequence': sequence,
+                   'exportedAt': stamp, 'exportedBy': user or '', 'createdBy': createdBy or '',
+                   'primaryPwa': mandate.primaryPwa,
+                   'topAccountSize': float(mandate.topAccountSize),
+                   'mandateSize': float(mandate.mandateSize),
+                   'currency': basis.currency, 'hedging': basis.hedging,
+                   'variant': implementation.get('variant') or '',
+                   'baseKey': allocation.get('keyStr') or '',
+                   'tacticalTilt': 1 if implementation.get('tacticalTilt') else 0,
+                   'volPremium': 1 if implementation.get('volPremium') else 0}
+            row.update(_pricingColumns(implementation))
+            row.update(allocation=json.dumps(allocation), implemented=json.dumps(implemented))
+            row.update(_fileColumns(workbook, filename, deck, deckName))
+            row.update(catalogueRevision=catalogueRevision, feeCardRevision=feeCardRevision)
+            row.update(_recordColumns(model, implementation, mandate, raised, builtByHand))
+            conn.execute('INSERT INTO proposals ({}) VALUES ({})'.format(
+                ', '.join(row), ','.join('?' * len(row))), tuple(row.values()))
             conn.executemany(
                 'INSERT INTO proposalSleeves (proposalId, category, sleeveId, revision, sleeveName, '
                 'custom) VALUES (?,?,?,?,?,?)',

@@ -1540,6 +1540,242 @@ def _initialSlide(model: dict, includeFees: bool, proposalId: str = None, box=No
     return plans, 'Implemented Portfolio: Initial Allocation', sub, notes
 
 
+def _tableSlides(slides, plans, heading, sub, notes, mark, short) -> None:
+    """A table's slides: one per part it runs to, the parts after the first
+    marked as continued."""
+    for part, plan in enumerate(plans, 1):
+        slides.append({'kind': 'table', 'heading': heading,
+                       'sub': _continued(sub, part, len(plans)),
+                       'short': short if part == 1 else (short + ' (continued)' if short
+                                                         else 'Continued'),
+                       'notes': notes, 'tables': [plan], 'mark': mark})
+
+
+def _areaSlide(slides, areas, name, doc, shares, header=(1,), fixed=None) -> None:
+    """A table for an area on the template's own slide, planned in it."""
+    plans = planTable(doc, areas[name], shares, header=header, fitLabel=True,
+                      pad=_PAD_REFERENCE_EM, fixed=fixed)
+    slides.append({'kind': 'area', 'mark': name, 'tables': plans})
+
+
+def _customAllocationSlides(slides, model, results, box, basisLine, names) -> None:
+    """A custom portfolio (D171) leads with its own allocation, the strategic
+    portfolios set beside it as comparisons."""
+    count = len(results)
+    customDoc = sheetDoc.buildCustomAllocationDoc(model, results)
+    customPlans = planTable(customDoc, box,
+                            _shares(_PORT_LABEL.get(count + 1, 30.0), _docColumns(customDoc)),
+                            fitLabel=True)
+    strategicRows(customPlans)
+    _tableSlides(slides, customPlans, 'Custom Allocation',
+                 '{} — built product by product, {} risk profile{}'.format(
+                     basisLine, model['customPortfolio']['profileLabel'],
+                     ', against ' + names if results else ''),
+                 sheetDoc.customNotes(model), 'comparing-allocations',
+                 '{} Risk Profile'.format(model['customPortfolio']['profileLabel']))
+
+
+def _pairedTables(portDoc, riskDoc, box, portShares, riskShares):
+    """The allocation and the risk table side by side on one slide (D124), or
+    None where either needs more than one. The pair keeps a little padding on
+    every row, and sets smaller where its rows need the height to have it
+    (D140)."""
+    leftBox, rightBox = combinedBoxes(box)
+    left = planTable(portDoc, leftBox, portShares, fitLabel=True, pad=_PAD_PAIR_EM)
+    headed, headedRows = headedRisk(riskDoc)
+    right = planTable(headed, rightBox, riskShares, rows=headedRows, fitLabel=True,
+                      pad=_PAD_PAIR_EM)
+    if len(left) == 1 and len(right) == 1:
+        together = left + right
+        shareSlide(together)
+        return together
+    return None
+
+
+def _referenceSlides(slides, results, box, areas, basisLine, names) -> None:
+    """In a template, the strategic slides as the reference slides lay them
+    out: Comparing Allocations and Risk and Return Analysis, always a slide
+    each, one portfolio or four (D251), or each in an area of the template's
+    own slide."""
+    count = len(results)
+    names2 = '{} — {}'.format(basisLine, names)
+    compDoc = sheetDoc.buildComparingDoc(results)
+    # every row 0.5 cm, or as tall as keeps the table on one slide (D274);
+    # every character one size, 9pt whenever the rows hold it (D276)
+    compPlans = planTable(compDoc, box, _shares(_PORT_LABEL.get(count, 30.0),
+                                                _docColumns(compDoc)),
+                          header=(1, 2, 3), fitLabel=True, pad=_PAD_REFERENCE_EM,
+                          fixed=halfCmRows(compDoc, box))
+    centreDown(compPlans)
+    riskDoc2 = sheetDoc.buildReturnRiskDoc(results)
+    riskPlans2 = planTable(riskDoc2, box, _shares(_RISK_LABEL.get(count, 20.0),
+                                                  _docColumns(riskDoc2)),
+                           header=(1, 2, 3), fitLabel=True, pad=_PAD_REFERENCE_EM,
+                           fixed=halfCmRows(riskDoc2, box))
+    centreDown(riskPlans2)
+    if 'comparing-allocations' in areas:
+        _areaSlide(slides, areas, 'comparing-allocations', compDoc, compPlans[0].shares, (1, 2, 3),
+                   fixed=halfCmRows(compDoc, areas['comparing-allocations']))
+    else:
+        _tableSlides(slides, compPlans, 'Strategic Asset Allocation', names2,
+                     [_NOTE_GROUPS, _NOTE_ESTIMATES], 'comparing-allocations',
+                     'Comparing Allocations')
+    if 'risk-return' in areas:
+        _areaSlide(slides, areas, 'risk-return', riskDoc2, riskPlans2[0].shares, (1, 2, 3),
+                   fixed=halfCmRows(riskDoc2, areas['risk-return']))
+    else:
+        _tableSlides(slides, riskPlans2, 'Strategic Asset Allocation', names2,
+                     [_NOTE_STRESS, _NOTE_VAR], 'risk-return', 'Risk and Return Analysis')
+
+
+def _strategicSlides(slides, portDoc, riskDoc, box, portShares, riskShares,
+                     basisLine, names) -> None:
+    """The allocation and the risk table each on a slide of its own, rows
+    opened a little and centred (D139)."""
+    portPlans = planTable(portDoc, box, portShares, fitLabel=True)
+    strategicRows(portPlans)
+    riskPlans = planTable(riskDoc, box, riskShares, fitLabel=True)
+    strategicRows(riskPlans)
+    _tableSlides(slides, portPlans, 'Strategic Asset Allocation',
+                 '{} — {}, per asset category with portfolio-level estimates'.format(
+                     basisLine, names), [_NOTE_ALLOC, _NOTE_ESTIMATES], 'comparing-allocations',
+                 'Comparing Allocations')
+    _tableSlides(slides, riskPlans, 'Risk Dashboard',
+                 'Factor-based risk analytics — stress periods and tail-loss measures, '
+                 'nominal and real, per portfolio', [_NOTE_RISK, _NOTE_TAIL], 'risk-return',
+                 'Stress Periods and Tail Loss')
+
+
+def _implementationSlides(slides, implDoc, headerRow, columns, areas, box, heading, notes,
+                          variant, basisLine) -> None:
+    """The Implemented Model: nothing on a second line, every row one height,
+    a little space under the rule (D137); the category and product columns
+    exactly as wide as their longest names and the rest of the slide's width
+    shared equally among the others, so the table always spans the slide
+    (D138)."""
+    implView = _tableSlice(implDoc, headerRow)
+    held = [columns.index(c) for c in ('Categories & Asset Classes', 'Products')
+            if c in columns]
+    if 'implemented-model' in areas:
+        # in an area of the template's own slide, its wording and footnotes
+        # the slide's; a table that runs on goes over copies of it (D252)
+        implPlans = planTable(implView, areas['implemented-model'], [_WIDTHS[c] for c in columns],
+                              header=(headerRow,), natural=True, hold=held, size=_PRODUCT_TABLE_PT)
+        openRows(implPlans)
+        slides.append({'kind': 'area', 'mark': 'implemented-model', 'tables': implPlans,
+                       'continues': True})
+    else:
+        implPlans = planTable(implView, _dropped(box), [_WIDTHS[c] for c in columns],
+                              header=(headerRow,), natural=True, hold=held, size=_PRODUCT_TABLE_PT)
+        openRows(implPlans)
+        _tableSlides(slides, implPlans, 'Implemented Model', heading, notes,
+                     'implemented-model', variant or basisLine)
+
+
+def _implementationNotes(money, implFees, initial, restyle) -> list:
+    """The Implemented Model's footnotes."""
+    return ['Weights are rounded to one decimal place, each on its own, so they need '
+            'not add exactly to the totals shown; notionals derive from the weight '
+            'to two places on the {} mandate.'.format(money),
+            (('Management fees resolve from the schedule and level named above.'
+              if implFees else '')
+             + (' This is the long-term target; the initial allocation, held while '
+                'private-markets capital is called, is on the next slide.'
+                if initial and not restyle else '')
+             + (' This is the long-term target; Portfolio Fee Structure sets the '
+                'initial allocation beside it.' if initial and restyle else '')).strip()]
+
+
+def _compositionSlide(slides, model, areas, box) -> None:
+    """The five doughnuts of the implemented model, where it holds anything."""
+    items = [item for group in model.get('groups', []) for item in group['items']]
+    if items and 'composition' in areas:
+        # the five doughnuts in an area of the template's own slide (D252)
+        slides.append({'kind': 'area', 'mark': 'composition', 'charts': items})
+    elif items:
+        slides.append({
+            'kind': 'charts', 'heading': 'Composition of the Implemented Model',
+            'sub': 'Share of allocation by product attribute — five views of the same 100%',
+            'notes': ['Slice colours follow the page’s palette by the alphabetical rule '
+                      'the screen uses; printed shares close on exactly 100.0.'],
+            'items': items, 'box': box, 'mark': 'composition', 'short': 'By Product Attribute'})
+
+
+def _feeStructureSlides(slides, model, includeFees, areas, box, basisLine, feeSchedule,
+                        feeLevel, initial) -> None:
+    """In a template, Portfolio Fee Structure in place of the implementation's
+    fee columns and the initial allocation slide (D176), and the fee ladder
+    where the template has an area for it."""
+    structure = sheetDoc.buildFeeStructureDoc(model, includeFees)
+    if structure is not None:
+        head = tuple(r for r in sorted(structure.rows) if r < min(structure.sections))
+        columnCount = _docColumns(structure)
+        plans = planTable(structure, areas.get('fee-structure') or _dropped(box),
+                          [24.0, 30.0] + [11.0] * (columnCount - 2),
+                          header=head, natural=True, hold=(0, 1), size=_PRODUCT_TABLE_PT)
+        openRows(plans)
+        priced = 'Product Cost' in [c.value for c in structure.rows[head[-1]].cells.values()]
+    if structure is not None and 'fee-structure' in areas:
+        # in an area of the template's own slide, running on over copies
+        # of it as the implementation does (D253)
+        slides.append({'kind': 'area', 'mark': 'fee-structure', 'tables': plans,
+                       'continues': True})
+    elif structure is not None:
+        feeLine = ' · '.join(part for part in (
+            basisLine,
+            'Fee Schedule ' + feeSchedule if priced and feeSchedule else None,
+            # the level the model was priced at (D185)
+            'Fee Level ' + (feeLevel or model.get('feeLevel'))
+            if priced and (feeLevel or model.get('feeLevel')) else None,
+            'Effective Rate {:.4f}%'.format(model['effectiveRate'])
+            if priced and model.get('marginal') and model.get('effectiveRate') is not None
+            else None) if part)
+        _tableSlides(slides, plans, 'Portfolio Fee Structure' if priced else 'Portfolio Allocation',
+                     feeLine,
+                     ([sheetDoc.FEE_STRUCTURE_NOTE] if priced else [])
+                     + ['Weights are rounded to one decimal place, each on its own, so a '
+                        'column need not add exactly to its total.'
+                        + (' Initial is what the portfolio holds while private-markets capital '
+                           'is called; target, once it is.' if initial else '')],
+                     'fee-structure', '')
+    if 'fee-ladder' in areas:
+        ladder = sheetDoc.buildFeeLadderDoc(model, feeSchedule if includeFees else None,
+                                            feeLevel)
+        if ladder is not None:
+            _areaSlide(slides, areas, 'fee-ladder', ladder, [60.0, 40.0])
+
+
+def _assumptionsSlides(slides, assumDoc, areas, box, basisLine) -> None:
+    """Long-Term Capital Market Assumptions: nothing on a second line and
+    every row one height, across the width as before; moved down under the
+    rule where the slide has the room (D137); its rows at their own height,
+    not opened into the slide (D138); its column heads' row at 1.4 cm, the
+    mean return's head on two lines broken where the sheet breaks it, after
+    'Return' (D142)."""
+    meanReturn = [(2, c) for c, cell in assumDoc.rows[2].cells.items()
+                  if str(cell.value or '').startswith('Estimated Mean Return')]
+    if 'assumptions' in areas:
+        # the table alone, in an area of the template's own slide: its title,
+        # wording and disclaimers are the slide's (D249)
+        slides.append({'kind': 'area', 'mark': 'assumptions', 'tables': planTable(
+            assumDoc, areas['assumptions'], [w for _, w in sheetDoc.ASSUMPTION_WIDTHS],
+            header=(1, 2), oneLine=True, fixed={2: _ASSUMPTIONS_HEAD_PT}, breaks=meanReturn)})
+        return
+    assumptions = planTable(assumDoc, box, [w for _, w in sheetDoc.ASSUMPTION_WIDTHS],
+                            header=(1, 2), oneLine=True, fixed={2: _ASSUMPTIONS_HEAD_PT},
+                            breaks=meanReturn)
+    settleDown(assumptions)
+    _tableSlides(slides, assumptions,
+                 'Long-Term Capital Market Assumptions',
+                 'Per-asset estimates behind the analytics — risk premia ranges, volatility '
+                 'and modelling windows',
+                 ['Range ends are inked red and green, low — mean — high across; the table '
+                  'shows only the assets the strategic slides hold.',
+                  'Estimates are a property of the {} universe recorded at bake time; '
+                  'modelling windows are per asset, at a 2.5% risk-free rate.'.format(basisLine)],
+                 'assumptions', 'Per-Asset Estimates')
+
+
 def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = True,
              variant: str = None, feeSchedule: str = None, feeLevel: str = None,
              proposalId: str = None, customFeesBy: str = None, customFeesAt=None,
@@ -1616,78 +1852,16 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
     slides = []
     if cover:
         slides.append({'kind': 'cover', 'mark': 'cover'})
-
-    def tables(plans, heading, sub, notes, mark, short):
-        for part, plan in enumerate(plans, 1):
-            slides.append({'kind': 'table', 'heading': heading,
-                           'sub': _continued(sub, part, len(plans)),
-                           'short': short if part == 1 else (short + ' (continued)' if short
-                                                             else 'Continued'),
-                           'notes': notes, 'tables': [plan], 'mark': mark})
-
-    def area(name, doc, shares, header=(1,), fixed=None):
-        """A table for an area on the template's own slide, planned in it."""
-        plans = planTable(doc, areas[name], shares, header=header, fitLabel=True,
-                          pad=_PAD_REFERENCE_EM, fixed=fixed)
-        slides.append({'kind': 'area', 'mark': name, 'tables': plans})
-
     if custom:
-        customDoc = sheetDoc.buildCustomAllocationDoc(model, results)
-        customPlans = planTable(customDoc, box,
-                                _shares(_PORT_LABEL.get(count + 1, 30.0), _docColumns(customDoc)),
-                                fitLabel=True)
-        strategicRows(customPlans)
-        tables(customPlans, 'Custom Allocation',
-               '{} — built product by product, {} risk profile{}'.format(
-                   basisLine, model['customPortfolio']['profileLabel'],
-                   ', against ' + names if results else ''),
-               sheetDoc.customNotes(model), 'comparing-allocations',
-               '{} Risk Profile'.format(model['customPortfolio']['profileLabel']))
-
-    together = None
+        _customAllocationSlides(slides, model, results, box, basisLine, names)
     # one portfolio or two, and both tables on one slide at the floor: the
     # combined slide (D124) - without a template only: in one, the two
     # tables have a slide each whatever the count (D251)
+    together = None
     if strategic and count <= 2 and not restyle:
-        leftBox, rightBox = combinedBoxes(box)
-        # the pair keeps a little padding on every row, and sets smaller
-        # where its rows need the height to have it (D140)
-        left = planTable(portDoc, leftBox, portShares, fitLabel=True, pad=_PAD_PAIR_EM)
-        headed, headedRows = headedRisk(riskDoc)
-        right = planTable(headed, rightBox, riskShares, rows=headedRows, fitLabel=True,
-                          pad=_PAD_PAIR_EM)
-        if len(left) == 1 and len(right) == 1:
-            together = left + right
-            shareSlide(together)
+        together = _pairedTables(portDoc, riskDoc, box, portShares, riskShares)
     if restyle and strategic:
-        names2 = '{} — {}'.format(basisLine, names)
-        compDoc = sheetDoc.buildComparingDoc(results)
-        # every row 0.5 cm, or as tall as keeps the table on one slide (D274);
-        # every character one size, 9pt whenever the rows hold it (D276)
-        compPlans = planTable(compDoc, box, _shares(_PORT_LABEL.get(count, 30.0),
-                                                    _docColumns(compDoc)),
-                              header=(1, 2, 3), fitLabel=True, pad=_PAD_REFERENCE_EM,
-                              fixed=halfCmRows(compDoc, box))
-        centreDown(compPlans)
-        riskDoc2 = sheetDoc.buildReturnRiskDoc(results)
-        riskPlans2 = planTable(riskDoc2, box, _shares(_RISK_LABEL.get(count, 20.0),
-                                                      _docColumns(riskDoc2)),
-                               header=(1, 2, 3), fitLabel=True, pad=_PAD_REFERENCE_EM,
-                               fixed=halfCmRows(riskDoc2, box))
-        centreDown(riskPlans2)
-        if 'comparing-allocations' in areas:
-            area('comparing-allocations', compDoc, compPlans[0].shares, (1, 2, 3),
-                 fixed=halfCmRows(compDoc, areas['comparing-allocations']))
-        else:
-            tables(compPlans, 'Strategic Asset Allocation', names2,
-                   [_NOTE_GROUPS, _NOTE_ESTIMATES], 'comparing-allocations',
-                   'Comparing Allocations')
-        if 'risk-return' in areas:
-            area('risk-return', riskDoc2, riskPlans2[0].shares, (1, 2, 3),
-                 fixed=halfCmRows(riskDoc2, areas['risk-return']))
-        else:
-            tables(riskPlans2, 'Strategic Asset Allocation', names2,
-                   [_NOTE_STRESS, _NOTE_VAR], 'risk-return', 'Risk and Return Analysis')
+        _referenceSlides(slides, results, box, areas, basisLine, names)
     if together:
         slides.append({
             'kind': 'table', 'heading': 'Strategic Asset Allocation & Risk',
@@ -1696,135 +1870,21 @@ def planDeck(basis, mandate, results, model, assets=None, includeFees: bool = Tr
             'notes': [_NOTE_ALLOC, _NOTE_RISK + ' ' + _NOTE_TAIL],
             'tables': together, 'mark': 'comparing-allocations', 'short': 'Allocation and Risk'})
     if strategic and not restyle and not together:
-        # each on a slide of its own, rows opened a little and centred (D139)
-        portPlans = planTable(portDoc, box, portShares, fitLabel=True)
-        strategicRows(portPlans)
-        riskPlans = planTable(riskDoc, box, riskShares, fitLabel=True)
-        strategicRows(riskPlans)
-        tables(portPlans, 'Strategic Asset Allocation',
-               '{} — {}, per asset category with portfolio-level estimates'.format(
-                   basisLine, names), [_NOTE_ALLOC, _NOTE_ESTIMATES], 'comparing-allocations',
-               'Comparing Allocations')
-        tables(riskPlans, 'Risk Dashboard',
-               'Factor-based risk analytics — stress periods and tail-loss measures, '
-               'nominal and real, per portfolio', [_NOTE_RISK, _NOTE_TAIL], 'risk-return',
-               'Stress Periods and Tail Loss')
+        _strategicSlides(slides, portDoc, riskDoc, box, portShares, riskShares, basisLine, names)
 
-    implView = _tableSlice(implDoc, headerRow)
-    implNotes = ['Weights are rounded to one decimal place, each on its own, so they need '
-                 'not add exactly to the totals shown; notionals derive from the weight '
-                 'to two places on the {} mandate.'.format(money),
-                 (('Management fees resolve from the schedule and level named above.'
-                   if implFees else '')
-                  + (' This is the long-term target; the initial allocation, held while '
-                     'private-markets capital is called, is on the next slide.'
-                     if initial and not restyle else '')
-                  + (' This is the long-term target; Portfolio Fee Structure sets the '
-                     'initial allocation beside it.' if initial and restyle else '')).strip()]
-    # nothing on a second line, every row one height, a little space under
-    # the rule (D137); the category and product columns exactly as wide as
-    # their longest names and the rest of the slide's width shared equally
-    # among the others, so the table always spans the slide (D138)
-    held = [columns.index(c) for c in ('Categories & Asset Classes', 'Products')
-            if c in columns]
-    if 'implemented-model' in areas:
-        # in an area of the template's own slide, its wording and footnotes
-        # the slide's; a table that runs on goes over copies of it (D252)
-        implPlans = planTable(implView, areas['implemented-model'], [_WIDTHS[c] for c in columns],
-                              header=(headerRow,), natural=True, hold=held, size=_PRODUCT_TABLE_PT)
-        openRows(implPlans)
-        slides.append({'kind': 'area', 'mark': 'implemented-model', 'tables': implPlans,
-                       'continues': True})
-    else:
-        implPlans = planTable(implView, _dropped(box), [_WIDTHS[c] for c in columns],
-                              header=(headerRow,), natural=True, hold=held, size=_PRODUCT_TABLE_PT)
-        openRows(implPlans)
-        tables(implPlans, 'Implemented Model', ' · '.join(preamble) if preamble else basisLine,
-               implNotes, 'implemented-model', variant or basisLine)
+    _implementationSlides(slides, implDoc, headerRow, columns, areas, box,
+                          ' · '.join(preamble) if preamble else basisLine,
+                          _implementationNotes(money, implFees, initial, restyle),
+                          variant, basisLine)
     if initial and not restyle:
-        tables(*_initialSlide(model, includeFees, proposalId, box), 'implemented-model',
-               'While Private-Markets Capital Is Called')
-
-    items = [item for group in model.get('groups', []) for item in group['items']]
-    if items and 'composition' in areas:
-        # the five doughnuts in an area of the template's own slide (D252)
-        slides.append({'kind': 'area', 'mark': 'composition', 'charts': items})
-    elif items:
-        slides.append({
-            'kind': 'charts', 'heading': 'Composition of the Implemented Model',
-            'sub': 'Share of allocation by product attribute — five views of the same 100%',
-            'notes': ['Slice colours follow the page’s palette by the alphabetical rule '
-                      'the screen uses; printed shares close on exactly 100.0.'],
-            'items': items, 'box': box, 'mark': 'composition', 'short': 'By Product Attribute'})
-
+        _tableSlides(slides, *_initialSlide(model, includeFees, proposalId, box),
+                     'implemented-model', 'While Private-Markets Capital Is Called')
+    _compositionSlide(slides, model, areas, box)
     if restyle:
-        structure = sheetDoc.buildFeeStructureDoc(model, includeFees)
-        if structure is not None:
-            head = tuple(r for r in sorted(structure.rows) if r < min(structure.sections))
-            count = _docColumns(structure)
-            plans = planTable(structure, areas.get('fee-structure') or _dropped(box),
-                              [24.0, 30.0] + [11.0] * (count - 2),
-                              header=head, natural=True, hold=(0, 1), size=_PRODUCT_TABLE_PT)
-            openRows(plans)
-            priced = 'Product Cost' in [c.value for c in structure.rows[head[-1]].cells.values()]
-        if structure is not None and 'fee-structure' in areas:
-            # in an area of the template's own slide, running on over copies
-            # of it as the implementation does (D253)
-            slides.append({'kind': 'area', 'mark': 'fee-structure', 'tables': plans,
-                           'continues': True})
-        elif structure is not None:
-            feeLine = ' · '.join(part for part in (
-                basisLine,
-                'Fee Schedule ' + feeSchedule if priced and feeSchedule else None,
-                # the level the model was priced at (D185)
-                'Fee Level ' + (feeLevel or model.get('feeLevel'))
-                if priced and (feeLevel or model.get('feeLevel')) else None,
-                'Effective Rate {:.4f}%'.format(model['effectiveRate'])
-                if priced and model.get('marginal') and model.get('effectiveRate') is not None
-                else None) if part)
-            tables(plans, 'Portfolio Fee Structure' if priced else 'Portfolio Allocation',
-                   feeLine,
-                   ([sheetDoc.FEE_STRUCTURE_NOTE] if priced else [])
-                   + ['Weights are rounded to one decimal place, each on its own, so a '
-                      'column need not add exactly to its total.'
-                      + (' Initial is what the portfolio holds while private-markets capital '
-                         'is called; target, once it is.' if initial else '')],
-                   'fee-structure', '')
-        if 'fee-ladder' in areas:
-            ladder = sheetDoc.buildFeeLadderDoc(model, feeSchedule if includeFees else None,
-                                                feeLevel)
-            if ladder is not None:
-                area('fee-ladder', ladder, [60.0, 40.0])
-
-    # nothing on a second line and every row one height, across the width
-    # as before; moved down under the rule where the slide has the room
-    # (D137); its rows at their own height, not opened into the slide (D138)
-    # its column heads' row at 1.4 cm, the mean return's head on two lines
-    # broken where the sheet breaks it, after 'Return' (D142)
-    if not strategic:
-        return slides
-    meanReturn = [(2, c) for c, cell in assumDoc.rows[2].cells.items()
-                  if str(cell.value or '').startswith('Estimated Mean Return')]
-    if 'assumptions' in areas:
-        # the table alone, in an area of the template's own slide: its title,
-        # wording and disclaimers are the slide's (D249)
-        slides.append({'kind': 'area', 'mark': 'assumptions', 'tables': planTable(
-            assumDoc, areas['assumptions'], [w for _, w in sheetDoc.ASSUMPTION_WIDTHS],
-            header=(1, 2), oneLine=True, fixed={2: _ASSUMPTIONS_HEAD_PT}, breaks=meanReturn)})
-        return slides
-    assumptions = planTable(assumDoc, box, [w for _, w in sheetDoc.ASSUMPTION_WIDTHS],
-                            header=(1, 2), oneLine=True, fixed={2: _ASSUMPTIONS_HEAD_PT},
-                            breaks=meanReturn)
-    settleDown(assumptions)
-    tables(assumptions,
-           'Long-Term Capital Market Assumptions',
-           'Per-asset estimates behind the analytics — risk premia ranges, volatility '
-           'and modelling windows',
-           ['Range ends are inked red and green, low — mean — high across; the table '
-            'shows only the assets the strategic slides hold.',
-            'Estimates are a property of the {} universe recorded at bake time; '
-            'modelling windows are per asset, at a 2.5% risk-free rate.'.format(basisLine)],
-           'assumptions', 'Per-Asset Estimates')
+        _feeStructureSlides(slides, model, includeFees, areas, box, basisLine, feeSchedule,
+                            feeLevel, initial)
+    if strategic:
+        _assumptionsSlides(slides, assumDoc, areas, box, basisLine)
     return slides
 
 

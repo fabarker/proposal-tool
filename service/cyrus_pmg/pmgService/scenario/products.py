@@ -779,24 +779,11 @@ def _norm(column) -> str:
     return ''.join(ch for ch in str(column).lower() if ch.isalnum())
 
 
-def _load(path: str, feeGroups=None, strict=False, data: bytes = None, categories=None,
-          found=None, moved=None):
-    """The extract at *path* (or the upload *data* named *path*) as
-    ({id: record}, [ids in file order]). Refuses the whole file with
-    BadCatalogue at the first bad row, naming the row and the product: a
-    file is loaded whole or not at all. *feeGroups*, when given, is the set
-    a product's group must belong to, and *categories* the list its category
-    must be one of. *strict* is the check a save gets
-    (``clean``); without it, what the tool has always accepted from a file.
-    *found*, when given, is a set the optional columns the file has are
-    added to - 'Rank' for rank columns, which are not read (D214),
-    BaseCurrency for the layout before listings. *moved*, when given, is a
-    dict told what the file's older layout was read as (D218): how many
-    tickers shaped like an ISIN were read as the ISIN, and the products
-    whose UCITS or ICAV vehicle was read as a fund's."""
-    rows = _readRows(path, data)
-    head = next(rows)
-    name = os.path.basename(path)
+def _columnIndex(head):
+    """Where each column the catalogue reads sits in the file's header, as
+    ``(index, ranked)``: *index* maps a column to its position, by its
+    heading or one it is known by, and *ranked* says the file has rank
+    columns, which are not read (D214)."""
     index = {}
     for c in COLUMNS + OPTIONAL + OLD_COLUMNS:
         if c in head:
@@ -817,75 +804,134 @@ def _load(path: str, feeGroups=None, strict=False, data: bytes = None, categorie
         # a file from before the strategy had its heading (D220): its Name
         # is the product's, as it was then, not a class's (D225)
         index['Strategy'] = index.pop('Name')
-    missing = [c for c in COLUMNS if c not in index]
-    if missing:
-        raise BadCatalogue('{}: missing column(s) {}'.format(name, ', '.join(missing)))
-    baseAt = next((at for at, column in enumerate(head) if _norm(column) in _BASE_HEADERS), None)
-    rows = list(rows)
+    return index, ranked
+
+
+def _incomeFromShareClass(index, rows) -> None:
+    """A file from before the levels (D218): a ShareClass column that says
+    only Accumulating or Distributing is the Income column."""
     if 'ShareClass' in index and 'Income' not in index:
-        # a file from before the levels (D218): a ShareClass column that says
-        # only Accumulating or Distributing is the Income column
         at = index['ShareClass']
         said = {_text(row[at] if at < len(row) else '') for row in rows}
         if said - {''} and not any(v and not _incomeWord(v) for v in said):
             index['Income'] = index.pop('ShareClass')
-    if found is not None:
-        found.update(c for c in OPTIONAL + OLD_COLUMNS if c in index)
-        if ranked:
-            found.add('Rank')
-        if baseAt is not None:
-            found.add(BASE_COLUMN)
-    isinsFromTickers, tickersDropped, vehiclesMoved = 0, 0, []
-    rowsOf, order = {}, []
-    for n, row in enumerate(rows, start=2):
-        fields = {}
-        for key, column in _COLUMN_OF.items():
-            if column not in index:
-                fields[key] = None
-                continue
-            at = index[column]
-            fields[key] = row[at] if at < len(row) else ''
-            if isinstance(fields[key], str) and fields[key].strip().lower() in BLANK_CELLS:
-                fields[key] = ''
-        old = {c: (row[index[c]] if index[c] < len(row) else '') for c in OLD_COLUMNS if c in index}
-        pid = _text(fields['productId'], keepSpaces=True)
+
+
+def _rowFields(row, index):
+    """One row's values by the catalogue's own field names, a blank cell's
+    word read as blank, and the older layout's columns it has, as
+    ``(fields, old)``."""
+    fields = {}
+    for key, column in _COLUMN_OF.items():
+        if column not in index:
+            fields[key] = None
+            continue
+        at = index[column]
+        fields[key] = row[at] if at < len(row) else ''
+        if isinstance(fields[key], str) and fields[key].strip().lower() in BLANK_CELLS:
+            fields[key] = ''
+    old = {c: (row[index[c]] if index[c] < len(row) else '') for c in OLD_COLUMNS if c in index}
+    return fields, old
+
+
+class _OlderLayout:
+    """What a file in an older layout was read as (D218): the tickers shaped
+    like an ISIN read as the ISIN, the tickers dropped, and the products
+    whose UCITS or ICAV vehicle was read as a fund's."""
+
+    def __init__(self):
+        self.isinsFromTickers, self.tickersDropped, self.vehiclesMoved = 0, 0, []
+
+    def read(self, fields, old, index, pid) -> None:
         ticker = _text(old.get('Ticker'))
         if ticker in (NO_TICKER, '-', '–'):
             ticker = ''
         if _isinShaped(ticker) and not _text(fields.get('isin')):
             # a file from before the ISIN had a column of its own (D218)
             fields['isin'] = ticker.upper()
-            isinsFromTickers += 1
+            self.isinsFromTickers += 1
         elif ticker:
             # a ticker is no longer kept (D220): a listing is its exchange,
             # its CUSIP and SEDOL, and its issue currency
-            tickersDropped += 1
+            self.tickersDropped += 1
         if 'UCITSCompliant' not in index and _text(old.get('Regulation')):
             fields['ucits'] = _ucitsOf(old['Regulation'])
         vehicle = _text(fields.get('vehicle'))
-        if vehicle.upper() in REGULATED_VEHICLES and pid not in {m['productId'] for m in vehiclesMoved}:
-            vehiclesMoved.append({'productId': pid, 'name': _text(fields.get('name')), 'was': vehicle,
-                                  'now': _fundVehicle(fields.get('name')), 'ucits': _ucitsOf(vehicle)})
-        currency = ALL
+        if vehicle.upper() in REGULATED_VEHICLES and pid not in {m['productId'] for m in self.vehiclesMoved}:
+            self.vehiclesMoved.append({'productId': pid, 'name': _text(fields.get('name')), 'was': vehicle,
+                                       'now': _fundVehicle(fields.get('name')), 'ucits': _ucitsOf(vehicle)})
+
+    def report(self, moved) -> None:
+        moved.update(isinsFromTickers=self.isinsFromTickers, tickersDropped=self.tickersDropped,
+                     vehicles=self.vehiclesMoved)
+
+
+def _rowCurrency(row, baseAt, fields, rowsOf, pid, name, n):
+    """The base currency a row is for, in the layout before listings (a
+    BaseCurrency column), or All. A currency's row names the product without
+    its currency, and says what the product is only where it differs from
+    the product's first row."""
+    if baseAt is None:
+        return ALL
+    given = _text(row[baseAt] if baseAt < len(row) else '')
+    currency = ALL if given.lower() in ('', 'all') else given.upper()
+    if currency not in CURRENCIES + (ALL,):
+        raise BadCatalogue('{}: row {} ({}): the {} {!r} is not one of {} or All.'.format(
+            name, n, pid or 'no ProductId', BASE_COLUMN, given, ', '.join(CURRENCIES)))
+    same = [m for m, c, _ in rowsOf.get(pid, []) if c == currency]
+    if same:
+        raise BadCatalogue('{}: row {}: {} already has a row for {}, row {}.'.format(
+            name, n, pid, 'All' if currency == ALL else currency, same[0]))
+    if currency != ALL:
+        # 'Green Bond ETF (GBP)' on the GBP row is the product's name
+        fields['name'] = _withoutCurrency(fields['name'], currency)
+    if pid in rowsOf:
+        # a currency's row says what the product is only where it differs
+        first = rowsOf[pid][0][2]
+        for key in FUND_PRODUCT_FIELDS:
+            if key != 'productId' and not _text(fields.get(key)):
+                fields[key] = first.get(key)
+    return currency
+
+
+def _load(path: str, feeGroups=None, strict=False, data: bytes = None, categories=None,
+          found=None, moved=None):
+    """The extract at *path* (or the upload *data* named *path*) as
+    ({id: record}, [ids in file order]). Refuses the whole file with
+    BadCatalogue at the first bad row, naming the row and the product: a
+    file is loaded whole or not at all. *feeGroups*, when given, is the set
+    a product's group must belong to, and *categories* the list its category
+    must be one of. *strict* is the check a save gets
+    (``clean``); without it, what the tool has always accepted from a file.
+    *found*, when given, is a set the optional columns the file has are
+    added to - 'Rank' for rank columns, which are not read (D214),
+    BaseCurrency for the layout before listings. *moved*, when given, is a
+    dict told what the file's older layout was read as (D218): how many
+    tickers shaped like an ISIN were read as the ISIN, and the products
+    whose UCITS or ICAV vehicle was read as a fund's."""
+    rows = _readRows(path, data)
+    head = next(rows)
+    name = os.path.basename(path)
+    index, ranked = _columnIndex(head)
+    missing = [c for c in COLUMNS if c not in index]
+    if missing:
+        raise BadCatalogue('{}: missing column(s) {}'.format(name, ', '.join(missing)))
+    baseAt = next((at for at, column in enumerate(head) if _norm(column) in _BASE_HEADERS), None)
+    rows = list(rows)
+    _incomeFromShareClass(index, rows)
+    if found is not None:
+        found.update(c for c in OPTIONAL + OLD_COLUMNS if c in index)
+        if ranked:
+            found.add('Rank')
         if baseAt is not None:
-            given = _text(row[baseAt] if baseAt < len(row) else '')
-            currency = ALL if given.lower() in ('', 'all') else given.upper()
-            if currency not in CURRENCIES + (ALL,):
-                raise BadCatalogue('{}: row {} ({}): the {} {!r} is not one of {} or All.'.format(
-                    name, n, pid or 'no ProductId', BASE_COLUMN, given, ', '.join(CURRENCIES)))
-            same = [m for m, c, _ in rowsOf.get(pid, []) if c == currency]
-            if same:
-                raise BadCatalogue('{}: row {}: {} already has a row for {}, row {}.'.format(
-                    name, n, pid, 'All' if currency == ALL else currency, same[0]))
-            if currency != ALL:
-                # 'Green Bond ETF (GBP)' on the GBP row is the product's name
-                fields['name'] = _withoutCurrency(fields['name'], currency)
-            if pid in rowsOf:
-                # a currency's row says what the product is only where it differs
-                first = rowsOf[pid][0][2]
-                for key in FUND_PRODUCT_FIELDS:
-                    if key != 'productId' and not _text(fields.get(key)):
-                        fields[key] = first.get(key)
+            found.add(BASE_COLUMN)
+    older = _OlderLayout()
+    rowsOf, order = {}, []
+    for n, row in enumerate(rows, start=2):
+        fields, old = _rowFields(row, index)
+        pid = _text(fields['productId'], keepSpaces=True)
+        older.read(fields, old, index, pid)
+        currency = _rowCurrency(row, baseAt, fields, rowsOf, pid, name, n)
         try:
             record = clean(fields, feeGroups, strict=strict, categories=categories)
         except ValidationError as exc:
@@ -895,8 +941,7 @@ def _load(path: str, feeGroups=None, strict=False, data: bytes = None, categorie
             order.append(pid)
         rowsOf.setdefault(pid, []).append((n, currency, record))
     if moved is not None:
-        moved.update(isinsFromTickers=isinsFromTickers, tickersDropped=tickersDropped,
-                     vehicles=vehiclesMoved)
+        older.report(moved)
     byId = {pid: _assemble(name, pid, rowsOf[pid], baseAt is not None, feeGroups, strict,
                            categories, 'ClassCurrency' in index) for pid in order}
     _refuseShared(name, byId, order)
@@ -1216,6 +1261,172 @@ def _listingsGiven(fields):
     return [{f: fields.get(f) for f in LISTING_FIELDS}], True
 
 
+def _capped(text, limit, strict, field, message) -> str:
+    """*text*, refused with *message* where it runs over *limit* characters."""
+    if strict and len(text) > limit:
+        raise ValidationError(field, message)
+    return text
+
+
+def _listingFeeGroup(given, record, sma, strict, bare, feeGroups, box, where) -> str:
+    """The fee group a listing is priced by. A mandate names its own; a
+    fund's listings all have the product's (D263). A mandate read from a file
+    the tool has always accepted, or one of a product given its values at the
+    top level, has the product's where it names none."""
+    group = _text(record.get('feeGroup'))
+    if not sma:
+        return group
+    own = _text(given.get('feeGroup'))
+    if not own and (bare or not strict):
+        own = group
+    if not own:
+        raise ValidationError(box('feeGroup'), 'Choose the fee group{}: each mandate of an SMA '
+                              'names the one the fee card prices it by.'.format(where))
+    return _onCard(own, box('feeGroup'), feeGroups, where)
+
+
+def _listingClassLetter(given, vehicle, name, strict, box, where):
+    """The class's letter and its income, as ``(letter, income)``. Only a
+    Mutual Fund's (and an Index Fund's, an LP's or a Ltd's) class has a
+    letter."""
+    letter, income = _text(given.get('shareClass')), _text(given.get('income'))
+    if letter and _incomeWord(letter) and (not income or _incomeWord(income)
+                                           and INCOME_SHORT.get(income, income) == INCOME_SHORT.get(letter, letter)):
+        # Accumulating or Distributing where the class letter goes: the
+        # income, as the field was called before the two were apart
+        income, letter = letter, ''
+    if strict and len(letter) > SHARE_CLASS_MAX:
+        raise ValidationError(box('shareClass'), 'Keep the share class{} to {} characters: the letter '
+                              'or letters the fund names it by, such as A or I.'.format(where, SHARE_CLASS_MAX))
+    if letter and vehicle not in LETTER_VEHICLES:
+        raise ValidationError(box('shareClass'), 'An ETF\'s and an SMA\'s classes have no share class '
+                              'letter: {} is {}. Take the share class{} off, or make the vehicle '
+                              'Mutual Fund, Index Fund, LP or Ltd.'.format(name, _an(vehicle), where))
+    return letter, income
+
+
+def _listingExposure(given, listing, sma, strict, box, where) -> str:
+    """The exposure currency. A fully hedged fund class's is its class
+    currency."""
+    exposure = _word(given.get('exposureCurrency'), box('exposureCurrency'),
+                     LABELS['exposureCurrency'] + where, strict, required=False)
+    if not sma and listing['hedging'] == FULLY_HEDGED and listing['classCurrency']:
+        # hedged to the class currency means that currency's exposure
+        if not exposure:
+            exposure = listing['classCurrency']
+        elif exposure.upper() != listing['classCurrency']:
+            if strict:
+                raise ValidationError(box('exposureCurrency'), 'A class 100% hedged to {} gives {} '
+                                      'exposure, not {}: leave the exposure currency{} blank to fill it '
+                                      'in, or give the class a lower hedging.'.format(listing['classCurrency'],
+                                                                        listing['classCurrency'],
+                                                                        exposure, where))
+            exposure = listing['classCurrency']
+    if strict and not exposure:
+        raise ValidationError(box('exposureCurrency'), '{}{} is needed.'.format(
+            LABELS['exposureCurrency'], where))
+    return exposure
+
+
+def _listingFigures(given, listing, strict, box, where) -> None:
+    """The listing's figures, each refused under its own box."""
+    for figure in LISTING_FIGURES:
+        try:
+            listing[figure] = _figure(given.get(figure), figure, required=figure == 'productCost',
+                                      strict=strict)
+        except ValidationError as exc:
+            raise ValidationError(box(figure), exc.message.replace(
+                LABELS[figure], LABELS[figure] + where, 1))
+
+
+def _settleSmaListing(listing, name, box, where) -> None:
+    """An SMA's mandate has no class: the currency a sheet gives it as its
+    class's is the one it is run in, its issue currency (D226); and it has
+    none of the fields a separate account does not."""
+    if listing['classCurrency']:
+        ccy = listing['classCurrency']
+        if listing['issueCurrency'] and listing['issueCurrency'].upper() != ccy:
+            raise ValidationError(box('classCurrency'), 'A separate account is run in one currency, '
+                                  'its issue currency: {} gives {} {} and {} as its class currency. Give '
+                                  'one, or the same in both.'.format(name, listing['issueCurrency'],
+                                                                     'as its issue currency' + where, ccy))
+        listing['issueCurrency'], listing['classCurrency'] = listing['issueCurrency'] or ccy, ''
+    wrong = next((f for f in SMA_REFUSED if listing[f]), None)
+    if wrong is not None:
+        raise ValidationError(box(wrong), 'A separate account has no {}: {} is an SMA, listed under '
+                              'its mandate codes. Take it off{}.'.format(_lower(LABELS[wrong]), name,
+                                                                          where))
+
+
+def _oneListing(given, n, record, sma, strict, bare, ucits, feeGroups) -> dict:
+    """Listing *n* as given, whole and checked; see ``_listings``."""
+    vehicle = record.get('vehicle') or ''
+    name = record.get('name') or record.get('productId') or 'the product'
+
+    def box(field):
+        return field if bare else 'listing{}{}'.format(n, field)
+    named = ((_text(given.get('code')) if sma else '') or _text(given.get('isin')).upper()
+             or _text(given.get('sedol')).upper() or _text(given.get('cusip')).upper()
+             or _text(given.get('ric')) or _text(given.get('code')))
+    where = '' if bare else ' of listing {}{}'.format(n + 1, ' ({})'.format(named) if named else '')
+    listing = {'isin': _isin(given.get('isin'), box('isin'), strict, where)}
+    listing['code'] = _capped(_text(given.get('code')), CODE_MAX, strict, box('code'),
+                              'Keep the mandate code{} to {} characters.'.format(where, CODE_MAX))
+    # a mandate's asset class, else the strategy's; a fund's listings all
+    # have the product's (D230)
+    own = _word(given.get('assetClass'), box('assetClass'), LABELS['assetClass'] + where, strict,
+                required=False)
+    listing['assetClass'] = (own if sma and own else '') or _text(record.get('assetClass'))
+    listing['feeGroup'] = _listingFeeGroup(given, record, sma, strict, bare, feeGroups, box, where)
+    # the class's name, or the mandate's (D222, D225); a listing saved
+    # before keeps its mandate name under it
+    listing['className'] = _capped(_text(given.get('className', given.get('mandateName'))),
+                                   NAME_MAX, strict, box('className'),
+                                   'Keep the name{} to {} characters.'.format(where, NAME_MAX))
+    letter, income = _listingClassLetter(given, vehicle, name, strict, box, where)
+    listing['shareClass'] = letter
+    listing['income'] = _income(income, box('income'), where) or None
+    listing['hedging'], listing['isg'] = _hedging(given.get('hedging'), given.get('isg'), record, sma,
+                                                  box('hedging'), box('isg'), where)
+    listing['classCurrency'] = _currencyCode(given.get('classCurrency'), box('classCurrency'), strict, where)
+    listing['exposureCurrency'] = _listingExposure(given, listing, sma, strict, box, where)
+    listing['domicile'] = _domicile(given.get('domicile'), box('domicile'), strict, where)
+    listing['ucits'] = _yesNo(given.get('ucits'), box('ucits'), 'ucits', where) or ('' if sma else ucits)
+    listing['replication'] = _replication(given.get('replication'), box('replication'), where)
+    listing['ukReporting'] = _yesNo(given.get('ukReporting'), box('ukReporting'), 'ukReporting', where)
+    _listingFigures(given, listing, strict, box, where)
+    listing['benchmark'] = _capped(_text(given.get('benchmark')), BENCHMARK_MAX, strict,
+                                   box('benchmark'),
+                                   'Keep the benchmark{} to {} characters.'.format(where, BENCHMARK_MAX))
+    listing['exchange'] = _capped(_text(given.get('exchange')), EXCHANGE_MAX, strict, box('exchange'),
+                                  'Keep the exchange{} to {} characters, as you name '
+                                  'it: LSE, Xetra.'.format(where, EXCHANGE_MAX))
+    listing['exchangeCountry'] = _country(given.get('exchangeCountry'), box('exchangeCountry'),
+                                          'exchange country', strict, where, 'United Kingdom, Germany')
+    listing['ric'] = _ric(given.get('ric'), box('ric'), strict, where)
+    listing['cusip'] = _identifier(given.get('cusip'), box('cusip'), 'cusip', strict, where)
+    listing['sedol'] = _identifier(given.get('sedol'), box('sedol'), 'sedol', strict, where)
+    listing['issueCurrency'] = _word(given.get('issueCurrency'), box('issueCurrency'),
+                                     LABELS['issueCurrency'] + where, strict, required=False)
+    if sma:
+        _settleSmaListing(listing, name, box, where)
+    return listing
+
+
+def _refuseRepeatedListing(listing, first, n, sma, name, bare) -> None:
+    """Listing *n* is listing *first* again."""
+    box = (lambda field: field) if bare else (lambda field: 'listing{}{}'.format(n, field))
+    if sma:
+        raise ValidationError(box('code'), 'Listings {} and {} of {} are the '
+                              'same listing: {}. Give one its own issue currency, '
+                              'hedging or ISG tick.'.format(first + 1, n + 1, name, showListing(listing, ident=True)))
+    raise ValidationError(box('exchange'), 'Listings {} and {} of {} are the same listing: {}. A '
+                          'share class is listed once on an exchange in a currency, so give one '
+                          'its own exchange or issue currency{}.'.format(
+                              first + 1, n + 1, name, showListing(listing, ident=True),
+                              '' if listing['isin'] else ', or its own share class values'))
+
+
 def _listings(value, record, strict=True, bare=False, ucits='', feeGroups=None) -> list:
     """The listings as stored (D207, D218): [{the share class's values, the
     listing's own, and an SMA's code}], in the order given, each whole and
@@ -1237,140 +1448,13 @@ def _listings(value, record, strict=True, bare=False, ucits='', feeGroups=None) 
         raise ValidationError('listings', 'A product has at least one listing: its share class, its '
                                           'cost and the rest.')
     sma = isSma(record)
-    vehicle = record.get('vehicle') or ''
     name = record.get('name') or record.get('productId') or 'the product'
     out, seen = [], {}
     for n, given in enumerate(value):
-        def box(field, n=n):
-            return field if bare else 'listing{}{}'.format(n, field)
-        named = ((_text(given.get('code')) if sma else '') or _text(given.get('isin')).upper()
-                 or _text(given.get('sedol')).upper() or _text(given.get('cusip')).upper()
-                 or _text(given.get('ric')) or _text(given.get('code')))
-        where = '' if bare else ' of listing {}{}'.format(n + 1, ' ({})'.format(named) if named else '')
-        listing = {'isin': _isin(given.get('isin'), box('isin'), strict, where)}
-        code = _text(given.get('code'))
-        if strict and len(code) > CODE_MAX:
-            raise ValidationError(box('code'), 'Keep the mandate code{} to {} characters.'.format(
-                where, CODE_MAX))
-        listing['code'] = code
-        # a mandate's asset class, else the strategy's; a fund's listings
-        # all have the product's (D230)
-        own = _word(given.get('assetClass'), box('assetClass'), LABELS['assetClass'] + where, strict,
-                    required=False)
-        listing['assetClass'] = (own if sma and own else '') or _text(record.get('assetClass'))
-        # a mandate names the fee group it is priced by; a fund's listings
-        # all have the product's (D263). A mandate read from a file the tool
-        # has always accepted, or one of a product given its values at the
-        # top level, has the product's where it names none.
-        group = _text(record.get('feeGroup'))
-        if sma:
-            own = _text(given.get('feeGroup'))
-            if not own and (bare or not strict):
-                own = group
-            if not own:
-                raise ValidationError(box('feeGroup'), 'Choose the fee group{}: each mandate of an SMA '
-                                      'names the one the fee card prices it by.'.format(where))
-            group = _onCard(own, box('feeGroup'), feeGroups, where)
-        listing['feeGroup'] = group
-        # the class's name, or the mandate's (D222, D225); a listing saved
-        # before keeps its mandate name under it
-        className = _text(given.get('className', given.get('mandateName')))
-        if strict and len(className) > NAME_MAX:
-            raise ValidationError(box('className'), 'Keep the name{} to {} characters.'.format(
-                where, NAME_MAX))
-        listing['className'] = className
-        letter, income = _text(given.get('shareClass')), _text(given.get('income'))
-        if letter and _incomeWord(letter) and (not income or _incomeWord(income)
-                                               and INCOME_SHORT.get(income, income) == INCOME_SHORT.get(letter, letter)):
-            # Accumulating or Distributing where the class letter goes: the
-            # income, as the field was called before the two were apart
-            income, letter = letter, ''
-        if strict and len(letter) > SHARE_CLASS_MAX:
-            raise ValidationError(box('shareClass'), 'Keep the share class{} to {} characters: the letter '
-                                  'or letters the fund names it by, such as A or I.'.format(where, SHARE_CLASS_MAX))
-        if letter and vehicle not in LETTER_VEHICLES:
-            raise ValidationError(box('shareClass'), 'An ETF\'s and an SMA\'s classes have no share class '
-                                  'letter: {} is {}. Take the share class{} off, or make the vehicle '
-                                  'Mutual Fund, Index Fund, LP or Ltd.'.format(name, _an(vehicle), where))
-        listing['shareClass'] = letter
-        listing['income'] = _income(income, box('income'), where) or None
-        listing['hedging'], listing['isg'] = _hedging(given.get('hedging'), given.get('isg'), record, sma,
-                                                      box('hedging'), box('isg'), where)
-        listing['classCurrency'] = _currencyCode(given.get('classCurrency'), box('classCurrency'), strict, where)
-        exposure = _word(given.get('exposureCurrency'), box('exposureCurrency'),
-                         LABELS['exposureCurrency'] + where, strict, required=False)
-        if not sma and listing['hedging'] == FULLY_HEDGED and listing['classCurrency']:
-            # hedged to the class currency means that currency's exposure
-            if not exposure:
-                exposure = listing['classCurrency']
-            elif exposure.upper() != listing['classCurrency']:
-                if strict:
-                    raise ValidationError(box('exposureCurrency'), 'A class 100% hedged to {} gives {} '
-                                          'exposure, not {}: leave the exposure currency{} blank to fill it '
-                                          'in, or give the class a lower hedging.'.format(listing['classCurrency'],
-                                                                            listing['classCurrency'],
-                                                                            exposure, where))
-                exposure = listing['classCurrency']
-        if strict and not exposure:
-            raise ValidationError(box('exposureCurrency'), '{}{} is needed.'.format(
-                LABELS['exposureCurrency'], where))
-        listing['exposureCurrency'] = exposure
-        listing['domicile'] = _domicile(given.get('domicile'), box('domicile'), strict, where)
-        listing['ucits'] = _yesNo(given.get('ucits'), box('ucits'), 'ucits', where) or ('' if sma else ucits)
-        listing['replication'] = _replication(given.get('replication'), box('replication'), where)
-        listing['ukReporting'] = _yesNo(given.get('ukReporting'), box('ukReporting'), 'ukReporting', where)
-        for figure in LISTING_FIGURES:
-            try:
-                listing[figure] = _figure(given.get(figure), figure, required=figure == 'productCost',
-                                          strict=strict)
-            except ValidationError as exc:
-                raise ValidationError(box(figure), exc.message.replace(
-                    LABELS[figure], LABELS[figure] + where, 1))
-        benchmark = _text(given.get('benchmark'))
-        if strict and len(benchmark) > BENCHMARK_MAX:
-            raise ValidationError(box('benchmark'), 'Keep the benchmark{} to {} characters.'.format(
-                where, BENCHMARK_MAX))
-        listing['benchmark'] = benchmark
-        exchange = _text(given.get('exchange'))
-        if strict and len(exchange) > EXCHANGE_MAX:
-            raise ValidationError(box('exchange'), 'Keep the exchange{} to {} characters, as you name '
-                                  'it: LSE, Xetra.'.format(where, EXCHANGE_MAX))
-        listing['exchange'] = exchange
-        listing['exchangeCountry'] = _country(given.get('exchangeCountry'), box('exchangeCountry'),
-                                              'exchange country', strict, where, 'United Kingdom, Germany')
-        listing['ric'] = _ric(given.get('ric'), box('ric'), strict, where)
-        listing['cusip'] = _identifier(given.get('cusip'), box('cusip'), 'cusip', strict, where)
-        listing['sedol'] = _identifier(given.get('sedol'), box('sedol'), 'sedol', strict, where)
-        listing['issueCurrency'] = _word(given.get('issueCurrency'), box('issueCurrency'),
-                                         LABELS['issueCurrency'] + where, strict, required=False)
-        if sma and listing['classCurrency']:
-            # an SMA's mandate has no class: the currency a sheet gives it as
-            # its class's is the one it is run in, its issue currency (D226)
-            ccy = listing['classCurrency']
-            if listing['issueCurrency'] and listing['issueCurrency'].upper() != ccy:
-                raise ValidationError(box('classCurrency'), 'A separate account is run in one currency, '
-                                      'its issue currency: {} gives {} {} and {} as its class currency. Give '
-                                      'one, or the same in both.'.format(name, listing['issueCurrency'],
-                                                                         'as its issue currency' + where, ccy))
-            listing['issueCurrency'], listing['classCurrency'] = listing['issueCurrency'] or ccy, ''
-        if sma:
-            wrong = next((f for f in SMA_REFUSED if listing[f]), None)
-            if wrong is not None:
-                raise ValidationError(box(wrong), 'A separate account has no {}: {} is an SMA, listed under '
-                                      'its mandate codes. Take it off{}.'.format(_lower(LABELS[wrong]), name,
-                                                                                  where))
+        listing = _oneListing(given, n, record, sma, strict, bare, ucits, feeGroups)
         key = _listingKey(listing, sma)
         if key in seen:
-            first = seen[key]
-            if sma:
-                raise ValidationError(box('code'), 'Listings {} and {} of {} are the '
-                                      'same listing: {}. Give one its own issue currency, '
-                                      'hedging or ISG tick.'.format(first + 1, n + 1, name, showListing(listing, ident=True)))
-            raise ValidationError(box('exchange'), 'Listings {} and {} of {} are the same listing: {}. A '
-                                  'share class is listed once on an exchange in a currency, so give one '
-                                  'its own exchange or issue currency{}.'.format(
-                                      first + 1, n + 1, name, showListing(listing, ident=True),
-                                      '' if listing['isin'] else ', or its own share class values'))
+            _refuseRepeatedListing(listing, seen[key], n, sma, name, bare)
         seen[key] = n
         out.append(listing)
     _refuseDisagreeing(out, bare)

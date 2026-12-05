@@ -1719,6 +1719,111 @@ def createScenario(payload: dict = Body(...), caller=Depends(requireAuth)):
         return _validationError(exc)
 
 
+def _mandateFromWrite(raw, current, port) -> MandateInput:
+    """The mandate a write sends, checked. The custodian (D193) is kept when
+    the write does not name it, if it is still one on the list (D195)."""
+    mandate = MandateInput.fromDict(raw or {})
+    if 'entity' not in (raw or {}):
+        held = (current.get('mandate') or {}).get('entity') or ''
+        mandate = MandateInput(topAccountSize=mandate.topAccountSize,
+                               mandateSize=mandate.mandateSize,
+                               primaryPwa=mandate.primaryPwa,
+                               entity=held if entities.get(held) else '')
+    entities.checkChoice(mandate.entity)
+    port.validate_mandate(mandate)
+    return mandate
+
+
+def _variantFromWrite(payload, current, basis):
+    """The implementation type after a write, or None where it stays as it
+    is. A type is held in a base currency it is offered in (D259): a write
+    that moves either keeps the two together."""
+    currencyNow = (basis or BasisInput.fromDict(current['basis'])).currency
+    if 'variant' in payload:
+        validateVariant(payload['variant'], currencyNow)
+        return payload['variant']
+    if basis is not None and current.get('variant') \
+            and not variantOffersCurrency(current['variant'], currencyNow):
+        # a scenario holding no portfolio yet drops its type, and chooses
+        # again in the new currency as it chose first; one holding
+        # portfolios names the new type in the same write
+        if _holdsPortfolios(current) or any(
+                field in payload for field in ('sleeves', 'customSleeves', 'customPortfolio')):
+            validateVariantCurrency(current['variant'], currencyNow)
+        return ''
+    return None
+
+
+def _mandateForType(mandate, current, variant):
+    """A custodian only under a type that asks for one (D195): moving to a
+    type that does not clears it, and one named for such a type is not kept.
+    Returns the mandate to store, None where it stays as it is."""
+    typeNow = variant if variant is not None else current.get('variant')
+    if entities.needed(typeNow):
+        return mandate
+    held = mandate if mandate is not None else MandateInput.fromDict(current['mandate'])
+    if not held.entity:
+        return mandate
+    return MandateInput(topAccountSize=held.topAccountSize, mandateSize=held.mandateSize,
+                        primaryPwa=held.primaryPwa, entity='')
+
+
+def _noticeFromWrite(raw, current, caller):
+    """A notice confirmed, its box ticked where it asks for one, or
+    declined, as the signed-in user and now (D199):
+    {notice, action, ticked, category, sleeve}."""
+    said = raw or {}
+    if not isinstance(said, dict):
+        raise ValidationError('notice', 'Confirm the notice, or decline it.')
+    return notices.respond(current, said.get('notice'), said.get('action'), caller.kerberos,
+                           ticked=said.get('ticked'), category=said.get('category'),
+                           sleeve=said.get('sleeve'))
+
+
+def _answerFromWrite(raw, current, caller):
+    """The answer under a product's condition, as the signed-in user and now
+    (D264): {product, answer}."""
+    said = raw or {}
+    if not isinstance(said, dict):
+        raise ValidationError('condition', 'Choose an answer.')
+    return constructionConditions.respond(current, said.get('product'), said.get('answer'),
+                                          caller.kerberos)
+
+
+def _sleevesFromWrite(raw, current, variant, mandate) -> dict:
+    """The sleeve map a write sends, each name checked against the library
+    for the type in force after the write; a category that carries its
+    sleeve automatically is refused, so a client bug cannot store one."""
+    from cyrus_pmg.pmgService.scenario.rules import autoSleeveCategories
+    automatic = autoSleeveCategories()
+    against = variant or current.get('variant')
+    if not against:
+        raise ValidationError(
+            'variant',
+            'Choose an implementation type before attaching sleeves.')
+    # a name resolves for the base portfolio in force (D89): with no base yet
+    # only fallbacks can answer, which is the honest state - at the custodian
+    # / entity in force after this write (D193)
+    baseKey = _baseKeyFrom(current.get('base'))
+    entityNow = (mandate.entity if mandate is not None
+                 else (current.get('mandate') or {}).get('entity')) or None
+    sleeves = {}
+    for category, name in (raw or {}).items():
+        if category in automatic:
+            raise ValidationError(
+                'sleeves',
+                '{} carries its sleeve automatically.'.format(category))
+        if name is not None and not sleeveExists(category, name, against, baseKey, entityNow):
+            # *category* is already the group name where there is one: the
+            # page sends what it picked under (D60)
+            raise ValidationError(
+                'sleeves',
+                'No sleeve named {!r} for {} under {}.'.format(
+                    name, category, against))
+        sleeves[category] = name
+    return sleeves
+
+
 @router.put('/scenario/{scenarioId}')
 def updateScenario(scenarioId: str, payload: dict = Body(...),
                    caller=Depends(requireAuth)):
@@ -1741,66 +1846,20 @@ def updateScenario(scenarioId: str, payload: dict = Body(...),
     port = getScenarioPort()
     try:
         current = scenarioStore.getScenario(scenarioId)
-        mandate = basis = sleeves = variant = None
+        mandate = basis = sleeves = None
         tacticalTilt = feeSchedule = feeLevel = includeFees = None
         volPremium = customFees = customs = built = charges = record = answers = None
         if 'mandate' in payload:
-            mandate = MandateInput.fromDict(payload['mandate'] or {})
-            # the custodian (D193): kept when the write does not name it, if
-            # it is still one on the list (D195)
-            if 'entity' not in (payload['mandate'] or {}):
-                held = (current.get('mandate') or {}).get('entity') or ''
-                mandate = MandateInput(topAccountSize=mandate.topAccountSize,
-                                       mandateSize=mandate.mandateSize,
-                                       primaryPwa=mandate.primaryPwa,
-                                       entity=held if entities.get(held) else '')
-            entities.checkChoice(mandate.entity)
-            port.validate_mandate(mandate)
+            mandate = _mandateFromWrite(payload['mandate'], current, port)
         if 'basis' in payload:
             basis = BasisInput.fromDict(payload['basis'] or {})
             validateBasis(basis)
-        # a type in a base currency it is offered in (D259): a write that
-        # moves either keeps the two together
-        currencyNow = (basis or BasisInput.fromDict(current['basis'])).currency
-        if 'variant' in payload:
-            variant = payload['variant']
-            validateVariant(variant, currencyNow)
-        elif basis is not None and current.get('variant') \
-                and not variantOffersCurrency(current['variant'], currencyNow):
-            # a scenario holding no portfolio yet drops its type, and chooses
-            # again in the new currency as it chose first; one holding
-            # portfolios names the new type in the same write
-            if _holdsPortfolios(current) or any(
-                    field in payload for field in ('sleeves', 'customSleeves', 'customPortfolio')):
-                validateVariantCurrency(current['variant'], currencyNow)
-            variant = ''
-        # a custodian only under a type that asks for one (D195): moving to a
-        # type that does not clears it, and one named for such a type is not kept
-        typeNow = variant if variant is not None else current.get('variant')
-        if not entities.needed(typeNow):
-            held = mandate if mandate is not None else MandateInput.fromDict(current['mandate'])
-            if held.entity:
-                mandate = MandateInput(topAccountSize=held.topAccountSize,
-                                       mandateSize=held.mandateSize,
-                                       primaryPwa=held.primaryPwa, entity='')
+        variant = _variantFromWrite(payload, current, basis)
+        mandate = _mandateForType(mandate, current, variant)
         if 'noticeAction' in payload:
-            # a notice confirmed, its box ticked where it asks for one, or
-            # declined, as the signed-in user and now (D199):
-            # {notice, action, ticked, category, sleeve}
-            said = payload['noticeAction'] or {}
-            if not isinstance(said, dict):
-                raise ValidationError('notice', 'Confirm the notice, or decline it.')
-            record = notices.respond(current, said.get('notice'), said.get('action'), caller.kerberos,
-                                     ticked=said.get('ticked'), category=said.get('category'),
-                                     sleeve=said.get('sleeve'))
+            record = _noticeFromWrite(payload['noticeAction'], current, caller)
         if 'conditionAnswer' in payload:
-            # the answer under a product's condition, as the signed-in
-            # user and now (D264): {product, answer}
-            said = payload['conditionAnswer'] or {}
-            if not isinstance(said, dict):
-                raise ValidationError('condition', 'Choose an answer.')
-            answers = constructionConditions.respond(current, said.get('product'), said.get('answer'),
-                                        caller.kerberos)
+            answers = _answerFromWrite(payload['conditionAnswer'], current, caller)
         if 'tacticalTilt' in payload:
             tacticalTilt = bool(payload['tacticalTilt'])
         if 'volPremium' in payload:
@@ -1820,33 +1879,7 @@ def updateScenario(scenarioId: str, payload: dict = Body(...),
         if 'otherCharges' in payload:
             charges = _otherCharges.clean(payload['otherCharges'])
         if 'sleeves' in payload:
-            from cyrus_pmg.pmgService.scenario.rules import autoSleeveCategories
-            automatic = autoSleeveCategories()
-            against = variant or current.get('variant')
-            if not against:
-                raise ValidationError(
-                    'variant',
-                    'Choose an implementation type before attaching sleeves.')
-            # a name resolves for the base portfolio in force (D89): with no
-            # base yet only fallbacks can answer, which is the honest state -
-            # at the custodian / entity in force after this write (D193)
-            baseKey = _baseKeyFrom(current.get('base'))
-            entityNow = (mandate.entity if mandate is not None
-                         else (current.get('mandate') or {}).get('entity')) or None
-            sleeves = {}
-            for category, name in (payload['sleeves'] or {}).items():
-                if category in automatic:
-                    raise ValidationError(
-                        'sleeves',
-                        '{} carries its sleeve automatically.'.format(category))
-                if name is not None and not sleeveExists(category, name, against, baseKey, entityNow):
-                    # *category* is already the group name where there is one:
-                    # the page sends what it picked under (D60)
-                    raise ValidationError(
-                        'sleeves',
-                        'No sleeve named {!r} for {} under {}.'.format(
-                            name, category, against))
-                sleeves[category] = name
+            sleeves = _sleevesFromWrite(payload['sleeves'], current, variant, mandate)
         if 'customSleeves' in payload:
             customs = _customSleevesFrom(payload['customSleeves'], current, variant, caller)
         if 'customPortfolio' in payload:
@@ -2132,55 +2165,29 @@ def removePortfolio(scenarioId: str, portfolioKey: str,
         return _validationError(exc)
 
 
-def _assembleExport(scenarioId: str, port):
-    """Everything both export formats share (D122): read the stored state,
-    validate it exactly as the workbook export always has, resolve every
-    column through the port, and build the implementation model ONCE (D69) -
-    refusing on a missing variant or sleeve, an unpriced custom row and a
-    position below its product's minimum, so neither format can be a way
-    around the other's gate. Raises what the endpoints map: ScenarioNotFound,
-    ValidationError, AnalyticsError."""
-    state = scenarioStore.getScenario(scenarioId)
-    if (state.get('customPortfolio') or {}).get('active'):
-        return _assembleCustomExport(state, port)
-    if not state['base']:
-        raise ValidationError('base', 'No base portfolio to implement.')
-    variant = state.get('variant')
-    validateVariant(variant)
-    # A proposal that excludes fees needs no schedule to export, and the
-    # sheet it produces carries no fee column to price (D52). One that
-    # includes them must have chosen one: there is no default.
+def _pricingToDeliver(state):
+    """The proposal's ``(includeFees, feeSchedule, feeLevel)``, checked. A
+    proposal that excludes fees needs no schedule to export, and the sheet it
+    produces carries no fee column to price (D52). One that includes them
+    must have chosen one: there is no default."""
     includeFees = _includeFees(state)
     feeSchedule = state.get('feeSchedule')
     feeLevel = state.get('feeLevel')
     if includeFees:
         validateFeeSchedule(feeSchedule)
         validateFeeLevel(feeLevel)
-    basis = BasisInput.fromDict(state['basis'])
-    validateVariantCurrency(variant, basis.currency)
-    mandate = _mandateToDeliver(state)
-    entity = _entityToDeliver(mandate, variant)
+    return includeFees, feeSchedule, feeLevel
 
-    keys = [state['base']] + list(state['comparisons'])
-    results = [port.resolve_portfolio(basis, PortfolioKey.fromStr(k))
-               for k in keys]
 
-    from cyrus_pmg.pmgService.scenario.rules import AUTO_SLEEVE_CATEGORIES, sleeveCategory
-    # The overlay rules in force for this type, read ONCE: the categories
-    # they attach automatically and the model below come from the same list,
-    # so a save landing mid-export cannot split them (D155).
-    overlayEntry = overlayRules.current(variant, entity)
-    automatic = list(AUTO_SLEEVE_CATEGORIES) + [
-        r['into'] for r in overlayEntry['rules'] if r['into'] not in AUTO_SLEEVE_CATEGORIES]
-    from cyrus_pmg.pmgService.scenario.workbook import buildImplementationRows
-    sleeves = state['sleeves'] or {}
-    # the proposal's own sleeves (D170): one is in force where no library
-    # sleeve is chosen
-    customs = state.get('customSleeves') or {}
-    # one choice per sleeve category: grouped categories share theirs (D60)
+def _refuseUnchosenSleeves(categories, automatic, sleeves, customs, variant, baseKey,
+                           entity) -> None:
+    """Refuse unless every category the overlays do not fill has a sleeve
+    that can be built for this portfolio, or a custom sleeve that holds only
+    what it may. One choice per sleeve category: grouped categories share
+    theirs (D60)."""
+    from cyrus_pmg.pmgService.scenario.rules import sleeveCategory
     missing, unresolved, customProblems = [], [], []
-    baseKey = _baseKeyFrom(state['base'])
-    for c in results[0]['categories']:
+    for c in categories:
         if c['name'] in automatic:
             continue
         under = sleeveCategory(c['name'])
@@ -2212,39 +2219,49 @@ def _assembleExport(scenarioId: str, port):
             'A custom sleeve holds a product it no longer may: {}. Edit it before '
             'exporting.'.format('; '.join(customProblems)))
 
-    # a switch whose rule the type has no sleeve for was greyed out on the
-    # rail, so it is recorded off whatever the scenario last held (D191)
+
+def _implementationRecord(state, sleeves, customs, variant, overlayEntry, includeFees,
+                          feeSchedule, feeLevel) -> dict:
+    """What the proposal implements, as the writers and the register take
+    it. A switch whose rule the type has no sleeve for was greyed out on the
+    rail, so it is recorded off whatever the scenario last held (D191)."""
     greyed = {r.get('toggle') for r in overlayEntry.get('withheld') or []}
-    implementation = {'sleeves': sleeves, 'customSleeves': customs, 'variant': variant,
-                      'tacticalTilt': bool(state.get('tacticalTilt', True))
-                                      and 'tacticalTilt' not in greyed,
-                      'volPremium': bool(state.get('volPremium', True)) and 'volPremium' not in greyed,
-                      'includeFees': includeFees,
-                      'feeSchedule': feeSchedule, 'feeLevel': feeLevel,
-                      'customFees': state.get('customFees') or {},
-                      'customFeesBy': state.get('customFeesBy') or '',
-                      'customFeesAt': state.get('customFeesAt'),
-                      'otherCharges': _otherCharges.withDefaults(state.get('otherCharges')),
-                      # the notices confirmed, for the register (D199)
-                      'notices': notices.recordOf(state)}
-    # the answers under its products' conditions (D264)
-    answers = constructionConditions.recordOf(state)
-    # The implemented model is built ONCE here and handed to both the
-    # writer and the register, so the sheet a client receives and the
-    # record kept of it are the same model rather than two builds (D69).
-    # An unpriced proposal is built unpriced whatever schedule the
-    # scenario happens to remember (D52) - the writer does the same.
-    model = buildImplementationRows(
-        results[0], sleeves, automatic, mandate.mandateSize, variant,
-        implementation['tacticalTilt'], feeSchedule if includeFees else None, feeLevel,
-        mandate.topAccountSize, implementation['volPremium'], basis.currency,
-        customFees=implementation['customFees'], overlayEntry=overlayEntry,
-        customSleeves=customs, entity=entity, hedging=basis.hedging, answers=answers)
-    # the level the book is priced at: a fee group the card leaves without
-    # the chosen source moves it to Management (D185), and the files and
-    # the register say what priced it
-    if model.get('feeLevel'):
-        feeLevel = implementation['feeLevel'] = model['feeLevel']
+    return {'sleeves': sleeves, 'customSleeves': customs, 'variant': variant,
+            'tacticalTilt': bool(state.get('tacticalTilt', True))
+                            and 'tacticalTilt' not in greyed,
+            'volPremium': bool(state.get('volPremium', True)) and 'volPremium' not in greyed,
+            'includeFees': includeFees,
+            'feeSchedule': feeSchedule, 'feeLevel': feeLevel,
+            'customFees': state.get('customFees') or {},
+            'customFeesBy': state.get('customFeesBy') or '',
+            'customFeesAt': state.get('customFeesAt'),
+            'otherCharges': _otherCharges.withDefaults(state.get('otherCharges')),
+            # the notices confirmed, for the register (D199)
+            'notices': notices.recordOf(state)}
+
+
+def _refuseUnpriced(model, includeFees, feeLevel, customFees, mandate) -> None:
+    """Refuse a model a priced proposal cannot price."""
+    # Under the custom level a row without a rate leaves its products
+    # unpriced, and an unpriced product cannot go on a priced sheet (D96).
+    if model.get('unratedGroups'):
+        raise ValidationError('feeCard', _unratedText(model['unratedGroups']))
+    if model.get('unpricedGroups'):
+        raise ValidationError(
+            'customFees',
+            'Set a custom rate for every fee group in the model - missing: {}.'.format(
+                ', '.join(model['unpricedGroups'])))
+    # A custom rate is held between the card's floor and ceiling for this
+    # mandate (D96), and the card now changes in the repository (D166): a
+    # rate entered before a change may sit outside the bounds it gives
+    # today, so it is checked again here as it was when it was entered.
+    if includeFees and fees.isCustom(feeLevel):
+        validateCustomFees(customFees, mandate)
+
+
+def _refuseUndeliverableModel(model, variant, includeFees, feeLevel, customFees,
+                              mandate) -> None:
+    """Refuse a built model that cannot be delivered as it stands."""
     # A custom sleeve weighted against the portfolio sets its category's
     # weight and nothing else moves (D170): the person decides where the
     # difference goes, and a book that does not add to 100% is not delivered.
@@ -2266,34 +2283,78 @@ def _assembleExport(scenarioId: str, port):
             'sleeves',
             'No sleeve in {} yet for {}: create one in the repository\'s Sleeves view before '
             'exporting.'.format(' or '.join(bare), variant))
-    # Under the custom level a row without a rate leaves its products
-    # unpriced, and an unpriced product cannot go on a priced sheet (D96).
-    if model.get('unratedGroups'):
-        raise ValidationError('feeCard', _unratedText(model['unratedGroups']))
-    if model.get('unpricedGroups'):
-        raise ValidationError(
-            'customFees',
-            'Set a custom rate for every fee group in the model - missing: {}.'.format(
-                ', '.join(model['unpricedGroups'])))
-    # A custom rate is held between the card's floor and ceiling for this
-    # mandate (D96), and the card now changes in the repository (D166): a
-    # rate entered before a change may sit outside the bounds it gives
-    # today, so it is checked again here as it was when it was entered.
-    if includeFees and fees.isCustom(feeLevel):
-        validateCustomFees(implementation['customFees'], mandate)
+    _refuseUnpriced(model, includeFees, feeLevel, customFees, mandate)
     # A position smaller than the listing it holds will accept is not a
     # position: the export refuses while one survives, so the UI's block
     # cannot be walked past by calling the endpoint directly (item 3). Every
     # product can be held in every currency (D207).
     if model['breaches']:
-        raise ValidationError('minimumInvestment',
-                              'Below mandate minimum: {}. Raise the mandate, change the '
-                              'sleeve, or drop the product before exporting.'.format(
-                                  ', '.join('{} in {} (${:,.0f} against a ${:,.0f} minimum)'.format(
-                                      b['name'], b['category'], b['notional'],
-                                      b['minimumInvestment']) for b in model['breaches'][:4])
-                                  + ('' if len(model['breaches']) <= 4
-                                     else ', and {} more'.format(len(model['breaches']) - 4))))
+        raise ValidationError('minimumInvestment', _breachText(
+            model['breaches'], 'Raise the mandate, change the sleeve, or drop the product'))
+
+
+def _assembleExport(scenarioId: str, port):
+    """Everything both export formats share (D122): read the stored state,
+    validate it exactly as the workbook export always has, resolve every
+    column through the port, and build the implementation model ONCE (D69) -
+    refusing on a missing variant or sleeve, an unpriced custom row and a
+    position below its product's minimum, so neither format can be a way
+    around the other's gate. Raises what the endpoints map: ScenarioNotFound,
+    ValidationError, AnalyticsError."""
+    state = scenarioStore.getScenario(scenarioId)
+    if (state.get('customPortfolio') or {}).get('active'):
+        return _assembleCustomExport(state, port)
+    if not state['base']:
+        raise ValidationError('base', 'No base portfolio to implement.')
+    variant = state.get('variant')
+    validateVariant(variant)
+    includeFees, feeSchedule, feeLevel = _pricingToDeliver(state)
+    basis = BasisInput.fromDict(state['basis'])
+    validateVariantCurrency(variant, basis.currency)
+    mandate = _mandateToDeliver(state)
+    entity = _entityToDeliver(mandate, variant)
+
+    keys = [state['base']] + list(state['comparisons'])
+    results = [port.resolve_portfolio(basis, PortfolioKey.fromStr(k))
+               for k in keys]
+
+    from cyrus_pmg.pmgService.scenario.rules import AUTO_SLEEVE_CATEGORIES
+    # The overlay rules in force for this type, read ONCE: the categories
+    # they attach automatically and the model below come from the same list,
+    # so a save landing mid-export cannot split them (D155).
+    overlayEntry = overlayRules.current(variant, entity)
+    automatic = list(AUTO_SLEEVE_CATEGORIES) + [
+        r['into'] for r in overlayEntry['rules'] if r['into'] not in AUTO_SLEEVE_CATEGORIES]
+    from cyrus_pmg.pmgService.scenario.workbook import buildImplementationRows
+    sleeves = state['sleeves'] or {}
+    # the proposal's own sleeves (D170): one is in force where no library
+    # sleeve is chosen
+    customs = state.get('customSleeves') or {}
+    _refuseUnchosenSleeves(results[0]['categories'], automatic, sleeves, customs, variant,
+                           _baseKeyFrom(state['base']), entity)
+
+    implementation = _implementationRecord(state, sleeves, customs, variant, overlayEntry,
+                                           includeFees, feeSchedule, feeLevel)
+    # the answers under its products' conditions (D264)
+    answers = constructionConditions.recordOf(state)
+    # The implemented model is built ONCE here and handed to both the
+    # writer and the register, so the sheet a client receives and the
+    # record kept of it are the same model rather than two builds (D69).
+    # An unpriced proposal is built unpriced whatever schedule the
+    # scenario happens to remember (D52) - the writer does the same.
+    model = buildImplementationRows(
+        results[0], sleeves, automatic, mandate.mandateSize, variant,
+        implementation['tacticalTilt'], feeSchedule if includeFees else None, feeLevel,
+        mandate.topAccountSize, implementation['volPremium'], basis.currency,
+        customFees=implementation['customFees'], overlayEntry=overlayEntry,
+        customSleeves=customs, entity=entity, hedging=basis.hedging, answers=answers)
+    # the level the book is priced at: a fee group the card leaves without
+    # the chosen source moves it to Management (D185), and the files and
+    # the register say what priced it
+    if model.get('feeLevel'):
+        feeLevel = implementation['feeLevel'] = model['feeLevel']
+    _refuseUndeliverableModel(model, variant, includeFees, feeLevel,
+                              implementation['customFees'], mandate)
     # a private markets product below its minimum at this portfolio (D200)
     at = privateMarkets.cellOf(state['base'])
     short = privateMarkets.shortfalls(model['groups'], at, mandate.mandateSize)
@@ -2324,11 +2385,13 @@ def _unratedText(groups) -> str:
             'Fees tab, or untick Include Fees, before exporting.'.format(', '.join(groups)))
 
 
-def _breachText(breaches) -> str:
-    return 'Below mandate minimum: {}. Raise the mandate or change the weights before exporting.'.format(
+def _breachText(breaches, remedy='Raise the mandate or change the weights') -> str:
+    """Why a book holding a position below its minimum is not delivered: the
+    first four such positions, then *remedy*."""
+    return 'Below mandate minimum: {}. {} before exporting.'.format(
         ', '.join('{} in {} (${:,.0f} against a ${:,.0f} minimum)'.format(
             b['name'], b['category'], b['notional'], b['minimumInvestment']) for b in breaches[:4])
-        + ('' if len(breaches) <= 4 else ', and {} more'.format(len(breaches) - 4)))
+        + ('' if len(breaches) <= 4 else ', and {} more'.format(len(breaches) - 4)), remedy)
 
 
 def _mandateToDeliver(state) -> MandateInput:
@@ -2352,6 +2415,46 @@ def _entityToDeliver(mandate, variant):
     return entities.checkChoice(mandate.entity)
 
 
+def _customPortfolioRecord(built, profileLabel, check, anchorResult, results, port, basis,
+                           variant) -> dict:
+    """What the files and the register say of a custom portfolio (D171): its
+    profile, its anchor, who built and approved it, its lines and limits, its
+    figures, and the comparisons beside it."""
+    approval = built.get('approval') or {}
+    approved = approval.get('state') == 'approved'
+    stats = customPortfolio.estimates(port, basis, variant)
+    weights = customPortfolio.weightsByLine(built)
+    return {
+        'profile': built['profile'], 'profileLabel': profileLabel,
+        'anchorKey': anchorResult['keyStr'] if anchorResult else None,
+        'anchorName': anchorResult['header'] if anchorResult else None,
+        'builtBy': built.get('builtBy') or '', 'builtAt': built.get('builtAt') or '',
+        'approvedBy': approval.get('decidedBy') if approved else None,
+        'approvedAt': approval.get('decidedAt') if approved else None,
+        'approvalNote': approval.get('note') if approved else None,
+        'lines': check['lines'],
+        'limits': {k: customPortfolio.LIMITS[k] for k in ('soft', 'hard', 'concentration',
+                                                           'illiquid')},
+        'figures': customPortfolio.figures(weights, stats, anchorResult),
+        'comparisons': [r['keyStr'] for r in results],
+        # what the files lay the allocation out by: every line in order, and
+        # each comparison's weights by line
+        'order': customPortfolio.lines(),
+        'compared': [customPortfolio.anchorLines(r) for r in results]}
+
+
+def _customHeldProducts(built, basis) -> list:
+    """The products a custom portfolio holds, each at the listing it holds in
+    this basis and under its category: what its notices are raised by."""
+    held = []
+    for p in built.get('products') or []:
+        found = products.get(p.get('productId'))
+        if found:
+            held.append(dict(products.asHeld(found, basis.currency, basis.hedging, p.get('category') or ''),
+                             category=p.get('category') or ''))
+    return held
+
+
 def _assembleCustomExport(state, port):
     """``_assembleExport`` for a custom portfolio (D171): the model is built
     from the products, through the same rounding, pricing and minimums, and
@@ -2361,12 +2464,7 @@ def _assembleCustomExport(state, port):
     own first - go into the files as comparisons, never as the proposal."""
     variant = state.get('variant')
     validateVariant(variant)
-    includeFees = _includeFees(state)
-    feeSchedule = state.get('feeSchedule')
-    feeLevel = state.get('feeLevel')
-    if includeFees:
-        validateFeeSchedule(feeSchedule)
-        validateFeeLevel(feeLevel)
+    includeFees, feeSchedule, feeLevel = _pricingToDeliver(state)
     basis = BasisInput.fromDict(state['basis'])
     validateVariantCurrency(variant, basis.currency)
     mandate = _mandateToDeliver(state)
@@ -2385,15 +2483,7 @@ def _assembleCustomExport(state, port):
     # the level the book is priced at (D185)
     if model.get('feeLevel'):
         feeLevel = model['feeLevel']
-    if model.get('unratedGroups'):
-        raise ValidationError('feeCard', _unratedText(model['unratedGroups']))
-    if model.get('unpricedGroups'):
-        raise ValidationError(
-            'customFees',
-            'Set a custom rate for every fee group in the model - missing: {}.'.format(
-                ', '.join(model['unpricedGroups'])))
-    if includeFees and fees.isCustom(feeLevel):
-        validateCustomFees(customFees, mandate)
+    _refuseUnpriced(model, includeFees, feeLevel, customFees, mandate)
     if model['breaches']:
         raise ValidationError('minimumInvestment', _breachText(model['breaches']))
     # each private markets product against its minimum at the profile's Full (D200)
@@ -2403,31 +2493,13 @@ def _assembleCustomExport(state, port):
         raise ValidationError('privateMarkets', privateMarkets.shortfallText(short, at, mandate.mandateSize)
                               .replace('or change the sleeve', 'or take the product out'))
     profileLabel = customPortfolio.profileLabel(built['profile'])
-    approval = built.get('approval') or {}
     if check['status'] == 'warn' and not customPortfolio.approved(built, variant):
         raise ValidationError('approval', '{} An admin approves it before it is delivered.'.format(
             customPortfolio.wideText(check, profileLabel)))
     keys = ([state['base']] if state['base'] else []) + list(state['comparisons'])
     results = [port.resolve_portfolio(basis, PortfolioKey.fromStr(k)) for k in keys]
-    stats = customPortfolio.estimates(port, basis, variant)
-    weights = customPortfolio.weightsByLine(built)
-    model['customPortfolio'] = {
-        'profile': built['profile'], 'profileLabel': profileLabel,
-        'anchorKey': anchorResult['keyStr'] if anchorResult else None,
-        'anchorName': anchorResult['header'] if anchorResult else None,
-        'builtBy': built.get('builtBy') or '', 'builtAt': built.get('builtAt') or '',
-        'approvedBy': approval.get('decidedBy') if approval.get('state') == 'approved' else None,
-        'approvedAt': approval.get('decidedAt') if approval.get('state') == 'approved' else None,
-        'approvalNote': approval.get('note') if approval.get('state') == 'approved' else None,
-        'lines': check['lines'],
-        'limits': {k: customPortfolio.LIMITS[k] for k in ('soft', 'hard', 'concentration',
-                                                           'illiquid')},
-        'figures': customPortfolio.figures(weights, stats, anchorResult),
-        'comparisons': [r['keyStr'] for r in results],
-        # what the files lay the allocation out by: every line in order, and
-        # each comparison's weights by line
-        'order': customPortfolio.lines(),
-        'compared': [customPortfolio.anchorLines(r) for r in results]}
+    model['customPortfolio'] = _customPortfolioRecord(built, profileLabel, check, anchorResult,
+                                                      results, port, basis, variant)
     implementation = {'sleeves': {}, 'customSleeves': {}, 'variant': variant,
                       'tacticalTilt': False, 'volPremium': False,
                       'includeFees': includeFees,
@@ -2443,13 +2515,7 @@ def _assembleCustomExport(state, port):
     implementation['benchmarkMnemonic'] = portfolioBenchmarks.mnemonicOf(model['benchmark']) \
         if model['benchmark'] else ''
     # every notice its products raise needs confirming (D199)
-    held = []
-    for p in built.get('products') or []:
-        found = products.get(p.get('productId'))
-        if found:
-            held.append(dict(products.asHeld(found, basis.currency, basis.hedging, p.get('category') or ''),
-                             category=p.get('category') or ''))
-    implementation['raisedNotices'] = notices.raisedByProducts(held)
+    implementation['raisedNotices'] = notices.raisedByProducts(_customHeldProducts(built, basis))
     _refuseUnconfirmedNotices(state, implementation['raisedNotices'])
     # and every condition its lines come under needs its answer (D264)
     implementation['constructionConditions'] = constructionConditions.raisedByModel(model, answers)

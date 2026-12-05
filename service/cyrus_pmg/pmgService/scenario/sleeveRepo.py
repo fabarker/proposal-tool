@@ -1060,6 +1060,103 @@ def _refuseCustodianElsewhere(rules, types) -> None:
                                            ' or '.join(entities.custodyTypes())))
 
 
+def _editionLabel(label, rules, types):
+    """The edition's label and its rules, cleaned, as ``(label, rules)``: a
+    labelled edition carries rules and a fallback carries none (D89). An
+    edition label is spelled like a name (D158): one space between words, and
+    one label per name whatever its capitals - "gbp" beside "GBP" is the same
+    edition twice; "G BP" is a different label."""
+    label = normaliseName(label)
+    if label.lower() in RESERVED_LABELS:
+        raise ValidationError('label', '"{}" is what the console calls the edition without rules; '
+                                       'give this edition another label.'.format(label))
+    if len(label) > NAME_MAX:
+        raise ValidationError('label', 'Keep the edition label to {} characters.'.format(NAME_MAX))
+    rules = sleeveRules.normalise(rules)
+    _refuseCustodianElsewhere(rules, types)
+    if rules and not label:
+        raise ValidationError('label', 'An edition with rules needs a label - the desk\'s short '
+                                       'name for it, such as "GBP" or "GBP ex-Alts".')
+    if label and not rules:
+        raise ValidationError('rules', 'The {} edition has no rules. Add at least one, or clear the '
+                                       'label to make it the fallback.'.format(label))
+    return label, rules
+
+
+def _refuseClashingNames(near, siblings, category, name, label, types) -> None:
+    """A name that differs from one the type already has here only in
+    capitals or spacing is that name (D157): refused, naming the spelling in
+    use, rather than becoming a second sleeve PWAs could not tell apart. And
+    labels are unique within a name, which has at most one fallback (D89)."""
+    for other in near:
+        if other['name'] != name and _nameKey(other['name']) == _nameKey(name):
+            raise ValidationError(
+                'name', 'A sleeve named {} already exists in {} under {}; names that differ only in '
+                'capitals or spacing are the same name. Use {} to add an edition to it, or choose '
+                'another name.'.format(other['name'], category,
+                                       typesLabel(_sharing(other, types)), other['name']))
+    for sib in siblings:
+        if _nameKey(sib['label']) == _nameKey(label):
+            if label:
+                raise ValidationError(
+                    'label', '{} already has a {} edition in {} under {}.'.format(
+                        name, sib['label'], category, typesLabel(_sharing(sib, types))))
+            # a second fallback is, from where the desk stands, the name
+            # clash it always was: the same words, on the same field
+            raise ValidationError(
+                'name', 'A sleeve named {} already exists in {} under {}. To offer it for '
+                'particular portfolios, add an edition to it instead.'.format(
+                    name, category, typesLabel(_sharing(sib, types))))
+
+
+def _refuseOverlappingEditions(conn, rules, siblings) -> None:
+    """Two labelled editions of one name may not claim the same portfolio -
+    the clash is named, portfolio by portfolio, because it is computed rather
+    than guessed (D89)."""
+    for sib in siblings:
+        sibRules = _ruleRows(conn, sib['id'])
+        if not sibRules:
+            continue
+        shared = sleeveRules.overlap(rules, sibRules)
+        if shared:
+            raise ValidationError(
+                'rules', 'Overlaps the {} edition on {} portfolio{}: {}{}. Narrow one of them; '
+                'exactly one edition may apply to a portfolio.'.format(
+                    sib['label'], len(shared), '' if len(shared) == 1 else 's',
+                    ', '.join(shared[:4]), '' if len(shared) <= 4 else ', …'))
+
+
+def _sleeveProducts(productRows) -> list:
+    """The edition's products as [(productId, weight, alternative)]: each
+    from the catalogue, once, at a weight above zero, adding up to 100%."""
+    cleaned, seen, total = [], set(), 0.0
+    for entry in productRows or []:
+        pid = str(entry.get('productId', '') if isinstance(entry, dict) else entry[0]).strip()
+        raw = entry.get('weight') if isinstance(entry, dict) else entry[1]
+        alternative = _alternativeOf(entry, pid)
+        if not pid:
+            raise ValidationError('products', 'Every row needs a product from the catalogue.')
+        if pid in seen:
+            raise ValidationError('products', 'A product can appear in a sleeve once.')
+        if not products.has(pid):
+            raise ValidationError('products', 'Product {!r} is not in the catalogue.'.format(pid))
+        try:
+            weight = float(raw)
+        except (TypeError, ValueError):
+            raise ValidationError('weights', 'Enter a weight for every product.')
+        if weight <= 0:
+            raise ValidationError('weights', 'Weights must be greater than zero.')
+        seen.add(pid)
+        cleaned.append((pid, weight, alternative))
+        total += weight
+    if not cleaned:
+        raise ValidationError('products', 'A sleeve needs at least one product.')
+    if abs(total - 1.0) > WEIGHT_TOLERANCE:
+        raise ValidationError(
+            'weights', 'Weights sum to {}%; a sleeve must sum to exactly 100%.'.format(_pctText(total * 100.0)))
+    return cleaned
+
+
 def _validate(conn, variant, category, name, note, productRows, sleeveId=None,
               label='', rules=None):
     """Everything an edition has to satisfy to be saved. Raises the first
@@ -1089,23 +1186,7 @@ def _validate(conn, variant, category, name, note, productRows, sleeveId=None,
     if len(name) > NAME_MAX:
         raise ValidationError('name', 'Keep the name to {} characters.'.format(NAME_MAX))
     note = (note or '').strip()
-    # an edition label is spelled like a name (D158): one space between words,
-    # and one label per name whatever its capitals - "gbp" beside "GBP" is the
-    # same edition twice; "G BP" is a different label
-    label = normaliseName(label)
-    if label.lower() in RESERVED_LABELS:
-        raise ValidationError('label', '"{}" is what the console calls the edition without rules; '
-                                       'give this edition another label.'.format(label))
-    if len(label) > NAME_MAX:
-        raise ValidationError('label', 'Keep the edition label to {} characters.'.format(NAME_MAX))
-    rules = sleeveRules.normalise(rules)
-    _refuseCustodianElsewhere(rules, types)
-    if rules and not label:
-        raise ValidationError('label', 'An edition with rules needs a label - the desk\'s short '
-                                       'name for it, such as "GBP" or "GBP ex-Alts".')
-    if label and not rules:
-        raise ValidationError('rules', 'The {} edition has no rules. Add at least one, or clear the '
-                                       'label to make it the fallback.'.format(label))
+    label, rules = _editionLabel(label, rules, types)
 
     # every live sleeve of the category offered under one of these types
     # too, and of those the editions of this name - the ones it meets
@@ -1113,74 +1194,16 @@ def _validate(conn, variant, category, name, note, productRows, sleeveId=None,
         "SELECT * FROM sleeves WHERE category = ? AND deletedAt = '' AND id != ?",
         (category, sleeveId if sleeveId is not None else -1)).fetchall() if _sharing(r, types)]
     siblings = [r for r in near if r['name'] == name]
-    # A name that differs from one the type already has here only in capitals
-    # or spacing is that name (D157): refused, naming the spelling in use,
-    # rather than becoming a second sleeve PWAs could not tell apart.
-    for other in near:
-        if other['name'] != name and _nameKey(other['name']) == _nameKey(name):
-            raise ValidationError(
-                'name', 'A sleeve named {} already exists in {} under {}; names that differ only in '
-                'capitals or spacing are the same name. Use {} to add an edition to it, or choose '
-                'another name.'.format(other['name'], category,
-                                       typesLabel(_sharing(other, types)), other['name']))
-    for sib in siblings:
-        if _nameKey(sib['label']) == _nameKey(label):
-            if label:
-                raise ValidationError(
-                    'label', '{} already has a {} edition in {} under {}.'.format(
-                        name, sib['label'], category, typesLabel(_sharing(sib, types))))
-            # a second fallback is, from where the desk stands, the name
-            # clash it always was: the same words, on the same field
-            raise ValidationError(
-                'name', 'A sleeve named {} already exists in {} under {}. To offer it for '
-                'particular portfolios, add an edition to it instead.'.format(
-                    name, category, typesLabel(_sharing(sib, types))))
+    _refuseClashingNames(near, siblings, category, name, label, types)
     if rules:
-        for sib in siblings:
-            sibRules = _ruleRows(conn, sib['id'])
-            if not sibRules:
-                continue
-            shared = sleeveRules.overlap(rules, sibRules)
-            if shared:
-                raise ValidationError(
-                    'rules', 'Overlaps the {} edition on {} portfolio{}: {}{}. Narrow one of them; '
-                    'exactly one edition may apply to a portfolio.'.format(
-                        sib['label'], len(shared), '' if len(shared) == 1 else 's',
-                        ', '.join(shared[:4]), '' if len(shared) <= 4 else ', …'))
-
+        _refuseOverlappingEditions(conn, rules, siblings)
     if category in fixedCategories():
         # one NAME per type - its editions are all that one sleeve
         if any(r['name'] != name for r in near):
             raise ValidationError(
                 'category', '{} holds one sleeve at most under each implementation type - '
                 'it is attached automatically by its overlay. Edit the one it has.'.format(category))
-
-    cleaned, seen, total = [], set(), 0.0
-    for entry in productRows or []:
-        pid = str(entry.get('productId', '') if isinstance(entry, dict) else entry[0]).strip()
-        raw = entry.get('weight') if isinstance(entry, dict) else entry[1]
-        alternative = _alternativeOf(entry, pid)
-        if not pid:
-            raise ValidationError('products', 'Every row needs a product from the catalogue.')
-        if pid in seen:
-            raise ValidationError('products', 'A product can appear in a sleeve once.')
-        if not products.has(pid):
-            raise ValidationError('products', 'Product {!r} is not in the catalogue.'.format(pid))
-        try:
-            weight = float(raw)
-        except (TypeError, ValueError):
-            raise ValidationError('weights', 'Enter a weight for every product.')
-        if weight <= 0:
-            raise ValidationError('weights', 'Weights must be greater than zero.')
-        seen.add(pid)
-        cleaned.append((pid, weight, alternative))
-        total += weight
-    if not cleaned:
-        raise ValidationError('products', 'A sleeve needs at least one product.')
-    if abs(total - 1.0) > WEIGHT_TOLERANCE:
-        raise ValidationError(
-            'weights', 'Weights sum to {}%; a sleeve must sum to exactly 100%.'.format(_pctText(total * 100.0)))
-    return name, note, cleaned, label, rules, stored
+    return name, note, _sleeveProducts(productRows), label, rules, stored
 
 
 def _alternativeOf(entry, pid) -> str:

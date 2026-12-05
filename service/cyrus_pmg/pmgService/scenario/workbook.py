@@ -208,6 +208,247 @@ def _holdAlternatives(groups, currency, mandateSize) -> list:
     return out
 
 
+def _shareSleeveLines(categories) -> list:
+    """Categories that share one sleeve share one LINE. Private Equity and
+    Other Private Assets are a single choice in the rail (D60) and a single
+    sleeve in the repository; showing them as two rows against the same
+    sleeve printed that sleeve twice and split a position that is bought
+    once. The combined weight is the sum of theirs, and the row takes the
+    group's own name. Driven off SLEEVE_GROUPS, so a second group needs no
+    code here."""
+    combined, order = {}, []
+    for category in categories:
+        key = sleeveCategory(category['name'])
+        if key not in combined:
+            combined[key] = {'name': key, 'weightPct': 0.0}
+            order.append(key)
+        combined[key]['weightPct'] += float(category['weightPct'])
+    return [combined[key] for key in order]
+
+
+def _sleeveFor(name, sleevesMap, autoCategories, customSleeves, variant, baseKey, entity):
+    """The sleeve a category's line is built from, as ``(sleeve, auto,
+    setsWeight)``: an automatic category's library sleeve, the one chosen,
+    or the proposal's custom sleeve where none is. *setsWeight* is true for a
+    custom sleeve weighted as a share of the portfolio, whose total is then
+    the category's weight."""
+    # grouped categories share one choice, stored under the group (D60)
+    pickedUnder = sleeveCategory(name)
+    if name in autoCategories:
+        # at the custodian / entity the account is held at (D193)
+        library = listSleeves(pickedUnder, variant, baseKey, entity)
+        return (library[0] if library else None), True, False
+    chosen = (sleevesMap or {}).get(pickedUnder)
+    if chosen:
+        return next((s for s in listSleeves(pickedUnder, variant, baseKey, entity)
+                     if s['name'] == chosen), None), False, False
+    # a custom sleeve (D170): products as the library serves them, each with
+    # its share of the sleeve; weighted as a share of the portfolio, its
+    # total is the category's weight
+    customDef = _custom.activeFor(pickedUnder, sleevesMap, customSleeves)
+    sleeve = _custom.hydrate(customDef) if customDef else None
+    return sleeve, False, bool(sleeve and sleeve['mode'] == 'portfolio')
+
+
+def _implementationGroups(categories, sleevesMap, autoCategories, customSleeves, variant,
+                          baseKey, entity, heldCurrency, hedging, targets):
+    """One group per category line, with its sleeve's products as line items
+    at their exact weights; returns ``(groups, lineItems)``, the line items in
+    the table's order. The sleeves are resolved for the portfolio being
+    implemented: a name may hold several editions and only the one for this
+    book is built (D89)."""
+    groups, lineItems = [], []
+    classOrder = _assetClassOrder.orders()
+    for category in categories:
+        name = category['name']
+        strategicWeight = float(category['weightPct'])
+        sleeve, auto, setsWeight = _sleeveFor(name, sleevesMap, autoCategories, customSleeves,
+                                              variant, baseKey, entity)
+        catWeight = sleeve['totalPct'] if setsWeight else strategicWeight
+        items = []
+        if sleeve:
+            for product in sleeve['products']:
+                # the listing it holds, by the line's category, the base
+                # currency and the hedging policy (D239)
+                item = _products.asHeld(product, heldCurrency, hedging, name, targets)
+                item['exactPct'] = catWeight * float(product['weight'])
+                items.append(item)
+            # by the category's asset class order, the sleeve's own order
+            # within an asset class (D240)
+            items = _assetClassOrder.sortLines(name, items, table=classOrder)
+            lineItems.extend(items)
+        group = {
+            'category': name,
+            'weightPct': catWeight,
+            'strategicWeightPct': strategicWeight,
+            'sleeve': sleeve['name'] if sleeve else None,
+            'auto': auto,
+            'items': items,
+        }
+        if sleeve and sleeve.get('custom'):
+            group['custom'] = dict(sleeve['definition'], totalPct=sleeve['totalPct'])
+        groups.append(group)
+    return groups, lineItems
+
+
+def _effectiveRate(feeSchedule, feeLevel, marginal, custom, customFees, mandateSize):
+    """The one rate a marginal schedule blends to across its ladder, or None
+    for a flat one. Under the custom level the ladder is not read at all: the
+    one rate a uniform schedule carries is the PWA's (D96), so that is the
+    "blend"."""
+    if marginal and custom:
+        return fees.customRate(customFees, feeSchedule)
+    if marginal:
+        return fees.effectiveRate(feeSchedule, mandateSize, feeLevel)
+    return None
+
+
+def _priceLines(groups, lineItems, currency, mandateSize, closes, priced, feeSchedule,
+                feeLevel, topAccountSize, customFees) -> list:
+    """Print, place and price every line item; returns them as they then
+    stand. Weights print to two places, by largest remainder across the
+    whole table where it *closes* (every line has its sleeve and the book
+    adds to 100%), and the notional and weighted fee derive from the printed
+    weight."""
+    if closes:
+        printed = roundWeightsLargestRemainder([i['exactPct'] for i in lineItems])
+    else:
+        printed = [round(i['exactPct'], 2) for i in lineItems]
+    for item, weight in zip(lineItems, printed):
+        item['printedPct'] = weight
+        item['notional'] = round(mandateSize * weight / 100.0 / 100.0) * 100.0
+    # A product the amount reaching it falls short of gives way to the
+    # one its sleeve names below its minimum (D192), before anything is
+    # priced or flagged: the line is then that product's.
+    lineItems = _holdAlternatives(groups, currency, mandateSize)
+    for item in lineItems:
+        weight = item['printedPct']
+        if priced:
+            item['managementFee'] = fees.productFee(
+                feeSchedule, feeLevel, item['feeGroup'],
+                topAccountSize=topAccountSize, mandateSize=mandateSize,
+                customFees=customFees)
+            if item['managementFee'] is None:        # a custom row not yet set
+                item['wtdFeeBp'] = None
+            else:
+                allIn = float(item['productCost']) + item['managementFee']
+                item['wtdFeeBp'] = allIn * weight    # percent x percent = bp
+        else:
+            item['managementFee'] = None
+            item['wtdFeeBp'] = None
+        # A position smaller than the product will accept is not a
+        # position (item 3). Flagged per line here; the export refuses
+        # while any survives, so the block cannot be walked past. A line
+        # the long-term book does not hold at all is not a position either
+        # - it is kept only for its initial figures (D136).
+        minimum = item.get('minimumInvestment')
+        item['belowMinimum'] = (bool(minimum) and weight > 0
+                                and item['notional'] < float(minimum))
+    return lineItems
+
+
+def _parkInitial(groups, lineItems, parked, mandateSize, closes) -> None:
+    """Give every group and line item its initial figures (D136): the
+    private line's weight as *parked* spreads it, by each sleeve's product
+    shares, rounded as its own column so it too closes on 100.00 where the
+    long-term one does, priced at the very rates the long-term line
+    carries."""
+    byName = {line['name']: line['weightPct'] for line in parked}
+    for group in groups:
+        group['initialWeightPct'] = byName.get(group['category'], 0.0)
+        for item in group['items']:
+            item['initialExactPct'] = group['initialWeightPct'] * float(item['weight'])
+    exact = [i['initialExactPct'] for i in lineItems]
+    printed = (roundWeightsLargestRemainder(exact) if closes
+               else [round(w, 2) for w in exact])
+    for item, weight in zip(lineItems, printed):
+        item['initialPct'] = weight
+        item['initialNotional'] = round(mandateSize * weight / 100.0 / 100.0) * 100.0
+        item['initialWtdFeeBp'] = (
+            None if item.get('managementFee') is None
+            else (float(item['productCost']) + item['managementFee']) * weight)
+        minimum = item.get('minimumInvestment')
+        item['initialBelowMinimum'] = (bool(minimum) and weight > 0
+                                       and item['initialNotional'] < float(minimum))
+
+
+def _dropEmptyRows(groups) -> list:
+    """Nothing that prints as zero earns a line (D68). Dropped AFTER the
+    rounding, so the largest-remainder pass still closes the column on
+    100.00 exactly - a row worth 0.00 contributes nothing to that sum and
+    taking it out cannot move it. A category keeps its row while it has
+    weight, sleeve or no sleeve: an unimplemented category with an
+    allocation is the thing the page is asking a PWA to fix."""
+    for group in groups:
+        group['items'] = [item for item in group['items']
+                          if item.get('printedPct', 0.0) != 0
+                          or item.get('initialPct', 0.0) != 0]
+    # a category the tilt emptied keeps its row while the initial allocation
+    # holds it (D136)
+    return [group for group in groups
+            if group['weightPct'] != 0 or group.get('initialWeightPct', 0.0) != 0]
+
+
+def _uplift(groups, name):
+    """What the initial allocation holds in category *name* over the
+    long-term book, as ``(weight, notional)``."""
+    group = next((g for g in groups if g['category'] == name), None)
+    if group is None:
+        return 0.0, 0.0
+    return (sum(i.get('initialPct', 0.0) for i in group['items'])
+            - sum(i.get('printedPct', 0.0) for i in group['items']),
+            sum(i.get('initialNotional', 0.0) for i in group['items'])
+            - sum(i.get('notional', 0.0) for i in group['items']))
+
+
+def _initialModel(groups, lineItems, funding, split, mandateSize, priced, unpricedGroups) -> dict:
+    """The initial allocation of a private-markets book (D136): its total,
+    what is committed and where it waits until called, the split that
+    parked it, and the lines it holds below their minimum."""
+    private = next((g for g in groups if g['category'] == rules.PRIVATE_FUNDED_FROM), None)
+    return {
+        'total': {
+            'weightPct': sum(i.get('initialPct', 0.0) for i in lineItems),
+            'notional': sum(i.get('initialNotional', 0.0) for i in lineItems),
+            'wtdFeeBp': (sum(i.get('initialWtdFeeBp') or 0.0 for i in lineItems)
+                         if priced and not unpricedGroups else None),
+        },
+        # what is committed and where it waits: the long-term private
+        # line, and the uplift each destination carries
+        # a private line with no sleeve yet commits its own weight, as its
+        # band shows it
+        'commitment': {
+            'weightPct': (sum(i['printedPct'] for i in private['items']) if private and private['items']
+                          else private['weightPct'] if private else 0.0),
+            'notional': (sum(i['notional'] for i in private['items']) if private and private['items']
+                         else round(mandateSize * private['weightPct'] / 100.0 / 100.0) * 100.0
+                         if private else 0.0),
+            'held': [{'category': name, 'share': share,
+                      'weightPct': _uplift(groups, name)[0],
+                      'notional': _uplift(groups, name)[1]}
+                     for name, share in funding],
+        },
+        # which split parked it: what the register records (D148)
+        'split': {'scope': split['scope'], 'revision': split['revision'],
+                  'destinations': split['destinations']},
+        'breaches': [{'category': g['category'], 'name': i.get('name'),
+                      'notional': i['initialNotional'],
+                      'minimumInvestment': float(i['minimumInvestment'])}
+                     for g in groups for i in g['items'] if i.get('initialBelowMinimum')],
+    }
+
+
+def _overlayRecord(overlayEntry, resolved) -> dict:
+    """Which overlay rules made the book, and what each did: what the
+    register records (D155); a rule the type has no sleeve for was not
+    applied (D191)."""
+    return {'scope': overlayEntry['scope'], 'revision': overlayEntry['revision'],
+            'rules': [dict(rule, status=step['status'], amount=step['amount'])
+                      for rule, step in zip(overlayEntry['rules'], resolved['steps'])]
+            + [dict(rule, status='nosleeve', amount=0.0)
+               for rule in overlayEntry.get('withheld') or []]}
+
+
 def buildImplementationRows(baseResult: dict, sleevesMap: dict,
                             autoCategories, mandateSize: float,
                             variant: str = None, tacticalTilt: bool = False,
@@ -252,8 +493,6 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
     autoCategories = set(autoCategories or [])
     # what each answer stands for, read once for the whole model
     targets = _conditions.targets(answers) if answers else None
-    groups = []
-    lineItems = []
     priced = feeSchedule is not None
     # A marginal schedule reads the MANDATE across the whole ladder and never
     # the top account size; a flat one reads the single tier the top account
@@ -276,79 +515,11 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
     resolved = rules.resolveOverlays(baseResult['categories'], overlayEntry['rules'],
                                      {'tacticalTilt': tacticalTilt, 'volPremium': volPremium},
                                      currency)
-    categories = resolved['categories']
-
-    # Categories that share one sleeve share one LINE. Private Equity and
-    # Other Private Assets are a single choice in the rail (D60) and a single
-    # sleeve in the repository; showing them as two rows against the same
-    # sleeve printed that sleeve twice and split a position that is bought
-    # once. The combined weight is the sum of theirs, and the row takes the
-    # group's own name. Driven off SLEEVE_GROUPS, so a second group needs no
-    # code here.
-    combined, order = {}, []
-    for category in categories:
-        key = sleeveCategory(category['name'])
-        if key not in combined:
-            combined[key] = {'name': key, 'weightPct': 0.0}
-            order.append(key)
-        combined[key]['weightPct'] += float(category['weightPct'])
-    categories = [combined[key] for key in order]
-
-    # the sleeves are resolved for the portfolio being implemented: a name
-    # may hold several editions and only the one for this book is built (D89)
+    categories = _shareSleeveLines(resolved['categories'])
     baseKey = PortfolioKey.fromStr(baseResult['keyStr']) if baseResult.get('keyStr') else None
-    classOrder = _assetClassOrder.orders()
-    for category in categories:
-        name = category['name']
-        catWeight = float(category['weightPct'])
-        strategicWeight = catWeight
-        # grouped categories share one choice, stored under the group (D60)
-        pickedUnder = sleeveCategory(name)
-        customDef = None
-        if name in autoCategories:
-            # at the custodian / entity the account is held at (D193)
-            library = listSleeves(pickedUnder, variant, baseKey, entity)
-            sleeve = library[0] if library else None
-            auto = True
-        else:
-            chosen = (sleevesMap or {}).get(pickedUnder)
-            sleeve = None
-            if chosen:
-                sleeve = next((s for s in listSleeves(pickedUnder, variant, baseKey, entity)
-                               if s['name'] == chosen), None)
-            else:
-                # a custom sleeve (D170): products as the library serves them,
-                # each with its share of the sleeve; weighted as a share of the
-                # portfolio, its total is the category's weight
-                customDef = _custom.activeFor(pickedUnder, sleevesMap, customSleeves)
-                sleeve = _custom.hydrate(customDef) if customDef else None
-                if sleeve and sleeve['mode'] == 'portfolio':
-                    catWeight = sleeve['totalPct']
-            auto = False
-        items = []
-        if sleeve:
-            for product in sleeve['products']:
-                # the listing it holds, by the line's category, the base
-                # currency and the hedging policy (D239)
-                item = _products.asHeld(product, currency or (baseKey.currency if baseKey else None),
-                                        hedging, name, targets)
-                item['exactPct'] = catWeight * float(product['weight'])
-                items.append(item)
-            # by the category's asset class order, the sleeve's own order
-            # within an asset class (D240)
-            items = _assetClassOrder.sortLines(name, items, table=classOrder)
-            lineItems.extend(items)
-        group = {
-            'category': name,
-            'weightPct': catWeight,
-            'strategicWeightPct': strategicWeight,
-            'sleeve': sleeve['name'] if sleeve else None,
-            'auto': auto,
-            'items': items,
-        }
-        if sleeve and sleeve.get('custom'):
-            group['custom'] = dict(sleeve['definition'], totalPct=sleeve['totalPct'])
-        groups.append(group)
+    groups, lineItems = _implementationGroups(
+        categories, sleevesMap, autoCategories, customSleeves, variant, baseKey, entity,
+        currency or (baseKey.currency if baseKey else None), hedging, targets)
 
     complete = all(group['sleeve'] for group in groups) and bool(groups)
     # A level is offered only where every row pricing the book has its
@@ -361,14 +532,8 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
         feeLevel, levelMovedBy = fees.levelInForce(feeSchedule, feeLevel, [
             i['feeGroup'] for i in lineItems] + [
             i['alternative']['feeGroup'] for i in lineItems if i.get('alternative')])
-    # Under the custom level the ladder is not read at all: the one rate a
-    # uniform schedule carries is the PWA's (D96), so that is the "blend".
-    if marginal and custom:
-        effectiveRate = fees.customRate(customFees, feeSchedule)
-    elif marginal:
-        effectiveRate = fees.effectiveRate(feeSchedule, mandateSize, feeLevel)
-    else:
-        effectiveRate = None
+    effectiveRate = _effectiveRate(feeSchedule, feeLevel, marginal, custom, customFees,
+                                   mandateSize)
     # A custom sleeve weighted against the portfolio sets its category's
     # weight and nothing makes room for it: the person decides where any
     # difference goes, and until the book adds to 100% again it is neither
@@ -378,73 +543,21 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
     departs = any(group.get('custom') and group['custom']['mode'] == 'portfolio'
                   and abs(group['weightPct'] - group['strategicWeightPct']) >= 0.005
                   for group in groups)
-
     if lineItems:
-        if complete and balanced:
-            printed = roundWeightsLargestRemainder([i['exactPct'] for i in lineItems])
-        else:
-            printed = [round(i['exactPct'], 2) for i in lineItems]
-        for item, weight in zip(lineItems, printed):
-            item['printedPct'] = weight
-            item['notional'] = round(mandateSize * weight / 100.0 / 100.0) * 100.0
-        # A product the amount reaching it falls short of gives way to the
-        # one its sleeve names below its minimum (D192), before anything is
-        # priced or flagged: the line is then that product's.
-        lineItems = _holdAlternatives(groups, currency, mandateSize)
-        for item in lineItems:
-            weight = item['printedPct']
-            if priced:
-                item['managementFee'] = fees.productFee(
-                    feeSchedule, feeLevel, item['feeGroup'],
-                    topAccountSize=topAccountSize, mandateSize=mandateSize,
-                    customFees=customFees)
-                if item['managementFee'] is None:        # a custom row not yet set
-                    item['wtdFeeBp'] = None
-                else:
-                    allIn = float(item['productCost']) + item['managementFee']
-                    item['wtdFeeBp'] = allIn * weight    # percent x percent = bp
-            else:
-                item['managementFee'] = None
-                item['wtdFeeBp'] = None
-            # A position smaller than the product will accept is not a
-            # position (item 3). Flagged per line here; the export refuses
-            # while any survives, so the block cannot be walked past. A line
-            # the long-term book does not hold at all is not a position either
-            # - it is kept only for its initial figures (D136).
-            minimum = item.get('minimumInvestment')
-            item['belowMinimum'] = (bool(minimum) and weight > 0
-                                    and item['notional'] < float(minimum))
+        lineItems = _priceLines(groups, lineItems, currency, mandateSize, complete and balanced,
+                                priced, feeSchedule, feeLevel, topAccountSize, customFees)
 
     # The initial allocation (D136): the private line's weight parked one
-    # third in IGFI and two thirds in Public Equity, spread by each sleeve's
-    # product shares, rounded as its own column so it too closes on 100.00,
-    # priced at the very rates the long-term line carries. None for a book
-    # that holds no private markets.
-    initialModel = None
-    # the split in force for this type, read once for the whole model, so
-    # the figures and the record of which split made them agree (D148)
+    # third in IGFI and two thirds in Public Equity. The split in force for
+    # this type is read once for the whole model, so the figures and the
+    # record of which split made them agree (D148). None for a book that
+    # holds no private markets.
     split = fundingSplit.current(variant)
     funding = [(d['category'], d['weightPct'] / 100.0) for d in split['destinations']]
     parked = rules.initialLines([{'name': group['category'], 'weightPct': group['weightPct']}
                                  for group in groups], funding)
     if parked is not None and lineItems:
-        byName = {line['name']: line['weightPct'] for line in parked}
-        for group in groups:
-            group['initialWeightPct'] = byName.get(group['category'], 0.0)
-            for item in group['items']:
-                item['initialExactPct'] = group['initialWeightPct'] * float(item['weight'])
-        exact = [i['initialExactPct'] for i in lineItems]
-        printed = (roundWeightsLargestRemainder(exact) if complete and balanced
-                   else [round(w, 2) for w in exact])
-        for item, weight in zip(lineItems, printed):
-            item['initialPct'] = weight
-            item['initialNotional'] = round(mandateSize * weight / 100.0 / 100.0) * 100.0
-            item['initialWtdFeeBp'] = (
-                None if item.get('managementFee') is None
-                else (float(item['productCost']) + item['managementFee']) * weight)
-            minimum = item.get('minimumInvestment')
-            item['initialBelowMinimum'] = (bool(minimum) and weight > 0
-                                           and item['initialNotional'] < float(minimum))
+        _parkInitial(groups, lineItems, parked, mandateSize, complete and balanced)
 
     # the rows the custom level has not priced, named so the export can say
     # which - one unpriced product makes the total unpriced, never smaller
@@ -460,63 +573,10 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
                      if priced and not unpricedGroups else None),
         'notional': sum(i.get('notional', 0.0) for i in lineItems),
     }
-
-    # Nothing that prints as zero earns a line (D68). Dropped AFTER the
-    # rounding, so the largest-remainder pass still closes the column on
-    # 100.00 exactly - a row worth 0.00 contributes nothing to that sum and
-    # taking it out cannot move it. A category keeps its row while it has
-    # weight, sleeve or no sleeve: an unimplemented category with an
-    # allocation is the thing the page is asking a PWA to fix.
-    for group in groups:
-        group['items'] = [item for item in group['items']
-                          if item.get('printedPct', 0.0) != 0
-                          or item.get('initialPct', 0.0) != 0]
-    # a category the tilt emptied keeps its row while the initial allocation
-    # holds it (D136)
-    groups = [group for group in groups
-              if group['weightPct'] != 0 or group.get('initialWeightPct', 0.0) != 0]
-
-    if parked is not None and lineItems:
-        def held(name, field, initialField):
-            group = next((g for g in groups if g['category'] == name), None)
-            if group is None:
-                return 0.0, 0.0
-            return (sum(i.get(initialField, 0.0) for i in group['items'])
-                    - sum(i.get(field, 0.0) for i in group['items']),
-                    sum(i.get('initialNotional', 0.0) for i in group['items'])
-                    - sum(i.get('notional', 0.0) for i in group['items']))
-        private = next((g for g in groups if g['category'] == rules.PRIVATE_FUNDED_FROM), None)
-        initialItems = [i for g in groups for i in g['items']]
-        initialModel = {
-            'total': {
-                'weightPct': sum(i.get('initialPct', 0.0) for i in lineItems),
-                'notional': sum(i.get('initialNotional', 0.0) for i in lineItems),
-                'wtdFeeBp': (sum(i.get('initialWtdFeeBp') or 0.0 for i in lineItems)
-                             if priced and not unpricedGroups else None),
-            },
-            # what is committed and where it waits: the long-term private
-            # line, and the uplift each destination carries
-            # a private line with no sleeve yet commits its own weight, as its
-            # band shows it
-            'commitment': {
-                'weightPct': (sum(i['printedPct'] for i in private['items']) if private and private['items']
-                              else private['weightPct'] if private else 0.0),
-                'notional': (sum(i['notional'] for i in private['items']) if private and private['items']
-                             else round(mandateSize * private['weightPct'] / 100.0 / 100.0) * 100.0
-                             if private else 0.0),
-                'held': [{'category': name, 'share': share,
-                          'weightPct': held(name, 'printedPct', 'initialPct')[0],
-                          'notional': held(name, 'printedPct', 'initialPct')[1]}
-                         for name, share in funding],
-            },
-            # which split parked it: what the register records (D148)
-            'split': {'scope': split['scope'], 'revision': split['revision'],
-                      'destinations': split['destinations']},
-            'breaches': [{'category': g['category'], 'name': i.get('name'),
-                          'notional': i['initialNotional'],
-                          'minimumInvestment': float(i['minimumInvestment'])}
-                         for g in groups for i in g['items'] if i.get('initialBelowMinimum')],
-        }
+    groups = _dropEmptyRows(groups)
+    initialModel = (_initialModel(groups, lineItems, funding, split, mandateSize, priced,
+                                  unpricedGroups)
+                    if parked is not None and lineItems else None)
 
     breaches = [{'category': group['category'], 'name': item.get('name'),
                  'productId': item.get('productId'), 'notional': item['notional'],
@@ -544,15 +604,7 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
             'unpricedGroups': unpricedGroups, 'unratedGroups': unratedGroups,
             # the initial allocation of a private-markets book, or None (D136)
             'initial': initialModel,
-            # which overlay rules made it, and what each did: what the
-            # register records (D155); a rule the type has no sleeve for
-            # was not applied (D191)
-            'overlays': {'scope': overlayEntry['scope'], 'revision': overlayEntry['revision'],
-                         'rules': [dict(rule, status=step['status'], amount=step['amount'])
-                                   for rule, step in zip(overlayEntry['rules'],
-                                                         resolved['steps'])]
-                         + [dict(rule, status='nosleeve', amount=0.0)
-                            for rule in overlayEntry.get('withheld') or []]}}
+            'overlays': _overlayRecord(overlayEntry, resolved)}
 
 
 SHEET_PASSWORD = 'PA55WORD'

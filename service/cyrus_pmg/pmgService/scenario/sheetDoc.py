@@ -331,6 +331,55 @@ ALLOCATION_FONT = {'name': SANS, 'size': 11}
 RISK_FREE_LINE = 'with 2.5% Risk Free Rate'
 
 
+def _styleAllocationRow(doc, columns, row, font, fill=WHITE, fmt=None, rule=None,
+                        vertical='center') -> None:
+    """One row of an allocation table *columns* figures wide: every row is
+    16pt, a label left in column A and figures right, set in four, beside
+    it."""
+    doc.row(row).height = 16
+    for index in range(1, columns + 2):
+        cell = doc.cell(row, index)
+        cell.font = font
+        cell.fill = fill
+        if rule is not None:
+            cell.border = rule
+        if index == 1:
+            cell.align = {'horizontal': 'left', 'vertical': vertical}
+        else:
+            cell.align = {'horizontal': 'right', 'vertical': vertical, 'indent': 4}
+            if fmt:
+                cell.fmt = fmt
+
+
+def _styleAllocationNames(doc, columns, font) -> None:
+    """The names, bold and centred over a thick rule; a long name takes the
+    row's second line rather than being cut off by its neighbour (D125)."""
+    _styleAllocationRow(doc, columns, 1, font, rule={'bottom': BLACK_THICK})
+    doc.row(1).height = 37
+    doc.cell(1, 1).align = {'vertical': 'center'}
+    for index in range(2, columns + 2):
+        doc.cell(1, index).align = {'horizontal': 'center', 'vertical': 'center',
+                                    'wrap': True}
+
+
+def _allocationTotal(doc, columns, row, font) -> None:
+    """TOTAL closes the table under a thick rule, the one row set to the
+    bottom."""
+    doc.cell(row, 1).value = 'TOTAL'
+    for index in range(2, columns + 2):
+        doc.cell(row, index).value = 1.0
+    _styleAllocationRow(doc, columns, row, font, fmt='0.0%', rule={'top': BLACK_THICK},
+                        vertical='bottom')
+    doc.cell(row, 1).align = {'vertical': 'bottom'}
+
+
+def _allocationFonts():
+    """The allocation tables' faces: (plain, header, heading, metric)."""
+    plain = dict(ALLOCATION_FONT, color=BLACK)
+    return (plain, dict(plain, bold=True), dict(ALLOCATION_FONT, bold=True, color=NAVY),
+            dict(ALLOCATION_FONT, color=WHITE))
+
+
 def buildPortfoliosDoc(results, engineParity: bool = False) -> SheetDoc:
     """The strategic allocation, one column per portfolio.
 
@@ -345,38 +394,11 @@ def buildPortfoliosDoc(results, engineParity: bool = False) -> SheetDoc:
         return _libraryPortfoliosDoc(results)
     doc = SheetDoc('portfolios')
     columns = len(results)
-    plain = dict(ALLOCATION_FONT, color=BLACK)
-    header = dict(plain, bold=True)
-    heading = dict(ALLOCATION_FONT, bold=True, color=NAVY)
-    metric = dict(ALLOCATION_FONT, color=WHITE)
+    plain, header, heading, metric = _allocationFonts()
 
-    def style(row, font, fill=WHITE, fmt=None, rule=None, vertical='center'):
-        """One row of the table: every row is 16pt, a label left in column A
-        and figures right, set in four, beside it."""
-        doc.row(row).height = 16
-        for index in range(1, columns + 2):
-            cell = doc.cell(row, index)
-            cell.font = font
-            cell.fill = fill
-            if rule is not None:
-                cell.border = rule
-            if index == 1:
-                cell.align = {'horizontal': 'left', 'vertical': vertical}
-            else:
-                cell.align = {'horizontal': 'right', 'vertical': vertical, 'indent': 4}
-                if fmt:
-                    cell.fmt = fmt
-
-    # the names, bold and centred over a thick rule; a long name takes the
-    # row's second line rather than being cut off by its neighbour (D125)
     for index, result in enumerate(results, start=2):
         doc.cell(1, index).value = result['name']
-    style(1, header, rule={'bottom': BLACK_THICK})
-    doc.row(1).height = 37
-    doc.cell(1, 1).align = {'vertical': 'center'}
-    for index in range(2, columns + 2):
-        doc.cell(1, index).align = {'horizontal': 'center', 'vertical': 'center',
-                                    'wrap': True}
+    _styleAllocationNames(doc, columns, header)
 
     # each asset class on the blue band, parted from the one above by a thin
     # rule; the first needs none, sitting on the header's thick one
@@ -389,23 +411,17 @@ def buildPortfoliosDoc(results, engineParity: bool = False) -> SheetDoc:
         for index, r in enumerate(results, start=2):
             w = _weight(r, categoryName)
             doc.cell(row, index).value = None if w is None else w / 100.0
-        style(row, heading, BAND, '0.0%',
-              rule={'top': BLACK_THIN} if position else None)
+        _styleAllocationRow(doc, columns, row, heading, BAND, '0.0%',
+                            rule={'top': BLACK_THIN} if position else None)
         for assetName in assets[categoryName]:
             row += 1
             doc.cell(row, 1).value = '  ' + assetName
             for index, r in enumerate(results, start=2):
                 w = _weight(r, categoryName, assetName)
                 doc.cell(row, index).value = None if w is None else w
-            style(row, plain, fmt='0.0')
-
-    # TOTAL closes the table under a thick rule, the one row set to the bottom
+            _styleAllocationRow(doc, columns, row, plain, fmt='0.0')
     row += 1
-    doc.cell(row, 1).value = 'TOTAL'
-    for index in range(2, columns + 2):
-        doc.cell(row, index).value = 1.0
-    style(row, heading, fmt='0.0%', rule={'top': BLACK_THICK}, vertical='bottom')
-    doc.cell(row, 1).align = {'vertical': 'bottom'}
+    _allocationTotal(doc, columns, row, heading)
 
     # the metrics as one navy block straight under TOTAL. The mean return's
     # label runs to a second line that names the risk-free rate its figures
@@ -421,7 +437,7 @@ def buildPortfoliosDoc(results, engineParity: bool = False) -> SheetDoc:
             scale = 100.0 if fmt == '0.0%' else 1.0
             for index, r in enumerate(results, start=2):
                 doc.cell(row, index).value = r['metrics'][field] / scale
-        style(row, metric, NAVY, fmt, rule=rule)
+        _styleAllocationRow(doc, columns, row, metric, NAVY, fmt, rule=rule)
         if label == RISK_FREE_LINE:
             doc.cell(row, 1).align['indent'] = 1
 
@@ -481,6 +497,44 @@ def customNotes(model) -> list:
     return notes
 
 
+def _customLineOrder(lines, others, custom) -> list:
+    """Every line either the custom portfolio or a comparison holds, in the
+    order the rules give the lines."""
+    order = [name for name, _, _ in lines]
+    for weights in others:
+        for name in weights:
+            if name not in order and weights[name]:
+                order.append(name)
+    rank = {name: i for i, name in enumerate(custom.get('order') or [])}
+    order.sort(key=lambda name: rank.get(name, len(rank)))
+    return order
+
+
+def _customMetrics(doc, columns, row, results, figures, font) -> int:
+    """The metrics block under TOTAL; returns its last row. The custom
+    column's figures are estimates and say so in their label; it has no
+    Sharpe ratio to give."""
+    estimate = figures.get('estimatedReturnPct')
+    volatility = figures.get('volatilityPct')
+    for label, field, mine, fmt, rule in (
+            ('Estimated Mean Return', None, None, '0.0%', None),
+            (RISK_FREE_LINE, 'estimatedReturnPct', estimate, '0.0%', None),
+            ('Sharpe Ratio', 'sharpe', None, '0.00', {'top': WHITE_THICK}),
+            ('Volatility (custom: indicative)', 'volatilityPct', volatility, '0.0%',
+             {'top': WHITE_THICK})):
+        row += 1
+        doc.cell(row, 1).value = label
+        if field:
+            scale = 100.0 if fmt == '0.0%' else 1.0
+            doc.cell(row, 2).value = None if mine is None else mine / scale
+            for index, r in enumerate(results, start=3):
+                doc.cell(row, index).value = r['metrics'][field] / scale
+        _styleAllocationRow(doc, columns, row, font, NAVY, fmt, rule=rule)
+        if label == RISK_FREE_LINE:
+            doc.cell(row, 1).align['indent'] = 1
+    return row
+
+
 def buildCustomAllocationDoc(model, results, notes: bool = False) -> SheetDoc:
     """A custom portfolio's allocation (D171), dressed as the strategic one
     is (D127): its own column first, by category, each category's asset
@@ -499,44 +553,15 @@ def buildCustomAllocationDoc(model, results, notes: bool = False) -> SheetDoc:
     figures = custom.get('figures') or {}
     lines = customLines(model)
     columns = 1 + len(results)
-    plain = dict(ALLOCATION_FONT, color=BLACK)
-    header = dict(plain, bold=True)
-    heading = dict(ALLOCATION_FONT, bold=True, color=NAVY)
-    metric = dict(ALLOCATION_FONT, color=WHITE)
-
-    def style(row, font, fill=WHITE, fmt=None, rule=None, vertical='center'):
-        doc.row(row).height = 16
-        for index in range(1, columns + 2):
-            cell = doc.cell(row, index)
-            cell.font = font
-            cell.fill = fill
-            if rule is not None:
-                cell.border = rule
-            if index == 1:
-                cell.align = {'horizontal': 'left', 'vertical': vertical}
-            else:
-                cell.align = {'horizontal': 'right', 'vertical': vertical, 'indent': 4}
-                if fmt:
-                    cell.fmt = fmt
-
+    plain, header, heading, metric = _allocationFonts()
     others = list(custom.get('compared') or [{} for _ in results])
-    order = [name for name, _, _ in lines]
-    for weights in others:
-        for name in weights:
-            if name not in order and weights[name]:
-                order.append(name)
-    rank = {name: i for i, name in enumerate(custom.get('order') or [])}
-    order.sort(key=lambda name: rank.get(name, len(rank)))
+    order = _customLineOrder(lines, others, custom)
     byLine = {name: (weight, classes) for name, weight, classes in lines}
 
     doc.cell(1, 2).value = '{} ({} risk profile)'.format(CUSTOM_COLUMN, custom['profileLabel'])
     for index, result in enumerate(results, start=3):
         doc.cell(1, index).value = result['name']
-    style(1, header, rule={'bottom': BLACK_THICK})
-    doc.row(1).height = 37
-    doc.cell(1, 1).align = {'vertical': 'center'}
-    for index in range(2, columns + 2):
-        doc.cell(1, index).align = {'horizontal': 'center', 'vertical': 'center', 'wrap': True}
+    _styleAllocationNames(doc, columns, header)
 
     row = 1
     for position, name in enumerate(order):
@@ -546,40 +571,16 @@ def buildCustomAllocationDoc(model, results, notes: bool = False) -> SheetDoc:
         doc.cell(row, 2).value = byLine.get(name, (0.0, []))[0] / 100.0
         for index, weights in enumerate(others, start=3):
             doc.cell(row, index).value = weights.get(name, 0.0) / 100.0
-        style(row, heading, BAND, '0.0%', rule={'top': BLACK_THIN} if position else None)
+        _styleAllocationRow(doc, columns, row, heading, BAND, '0.0%',
+                            rule={'top': BLACK_THIN} if position else None)
         for assetName, weight in byLine.get(name, (0.0, []))[1]:
             row += 1
             doc.cell(row, 1).value = '  ' + assetName
             doc.cell(row, 2).value = weight
-            style(row, plain, fmt='0.0')
-
+            _styleAllocationRow(doc, columns, row, plain, fmt='0.0')
     row += 1
-    doc.cell(row, 1).value = 'TOTAL'
-    for index in range(2, columns + 2):
-        doc.cell(row, index).value = 1.0
-    style(row, heading, fmt='0.0%', rule={'top': BLACK_THICK}, vertical='bottom')
-    doc.cell(row, 1).align = {'vertical': 'bottom'}
-
-    # the custom column's figures are estimates and say so in their label;
-    # it has no Sharpe ratio to give
-    estimate = figures.get('estimatedReturnPct')
-    volatility = figures.get('volatilityPct')
-    for label, field, mine, fmt, rule in (
-            ('Estimated Mean Return', None, None, '0.0%', None),
-            (RISK_FREE_LINE, 'estimatedReturnPct', estimate, '0.0%', None),
-            ('Sharpe Ratio', 'sharpe', None, '0.00', {'top': WHITE_THICK}),
-            ('Volatility (custom: indicative)', 'volatilityPct', volatility, '0.0%',
-             {'top': WHITE_THICK})):
-        row += 1
-        doc.cell(row, 1).value = label
-        if field:
-            scale = 100.0 if fmt == '0.0%' else 1.0
-            doc.cell(row, 2).value = None if mine is None else mine / scale
-            for index, r in enumerate(results, start=3):
-                doc.cell(row, index).value = r['metrics'][field] / scale
-        style(row, metric, NAVY, fmt, rule=rule)
-        if label == RISK_FREE_LINE:
-            doc.cell(row, 1).align['indent'] = 1
+    _allocationTotal(doc, columns, row, heading)
+    row = _customMetrics(doc, columns, row, results, figures, metric)
 
     # the label column fits the table's labels; the notes, set after it is
     # measured, run on across the columns beside them
@@ -689,33 +690,37 @@ def _libraryPortfoliosDoc(results) -> SheetDoc:
 # risk_dashboard
 # --------------------------------------------------------------------- #
 
-def buildRiskDoc(results, engineParity: bool = False) -> SheetDoc:
-    """Risk, one PAIR of columns per portfolio - nominal and real.
+class _RiskSheet:
+    """Writes the risk sheet row by row: one PAIR of columns per portfolio,
+    nominal and real, merged on the summary rows. *row* is the last row
+    written; *bands* the navy ones the portfolio rules stay off."""
 
-    The pair is merged on the summary rows and split from the stress block
-    down. VaR and CVaR are printed POSITIVE: the payload stores them negated
-    because the screen reads them as losses, and the sheet does not."""
-    doc = SheetDoc('risk_dashboard')
-    # The library set this sheet in Aptos Narrow; a delivered proposal sets it
-    # in the house body face, GS Sans, rather than the condensed one (D128).
-    face = 'Aptos Narrow' if engineParity else SANS
-    narrow = {'name': face, 'size': 12}
-    # The category and metric labels take the strategic sheet's heading ink
-    # (D80), in this sheet's own face. The LABEL only.
-    headingFont = narrow if engineParity else {'name': face, 'size': 12,
-                                               'bold': True, 'color': HEADING_INK}
-    onNavy = {'name': face, 'size': 12, 'color': WHITE}
-    section = {'name': face, 'size': 12, 'bold': True,
-               'color': SUBHEAD_NAVY}
-    centre = {'horizontal': 'center'}
-    columns = len(results)
-    span = columns * 2
+    def __init__(self, results, engineParity):
+        self.doc = SheetDoc('risk_dashboard')
+        self.results = results
+        self.engineParity = engineParity
+        self.columns = len(results)
+        self.span = self.columns * 2
+        self.row = 1
+        self.bands = set()
+        # The library set this sheet in Aptos Narrow; a delivered proposal
+        # sets it in the house body face, GS Sans, rather than the condensed
+        # one (D128).
+        face = 'Aptos Narrow' if engineParity else SANS
+        self.narrow = {'name': face, 'size': 12}
+        # The category and metric labels take the strategic sheet's heading
+        # ink (D80), in this sheet's own face. The LABEL only.
+        self.headingFont = self.narrow if engineParity else {'name': face, 'size': 12,
+                                                             'bold': True, 'color': HEADING_INK}
+        self.onNavy = {'name': face, 'size': 12, 'color': WHITE}
+        self.section = {'name': face, 'size': 12, 'bold': True, 'color': SUBHEAD_NAVY}
+        self.centre = {'horizontal': 'center'}
 
-    def paint(row, font, fill=WHITE, fmt=None, height=16, labelAlign=None,
-              border=None, vertical=None, indent=0):
-        doc.row(row).height = height
-        for index in range(1, span + 2):
-            cell = doc.cell(row, index)
+    def paint(self, row, font, fill=WHITE, fmt=None, height=16, labelAlign=None,
+              border=None, vertical=None, indent=0) -> None:
+        self.doc.row(row).height = height
+        for index in range(1, self.span + 2):
+            cell = self.doc.cell(row, index)
             cell.font = font
             cell.fill = fill
             if border is not None:
@@ -725,137 +730,178 @@ def buildRiskDoc(results, engineParity: bool = False) -> SheetDoc:
                               'indent': indent}
             else:
                 cell.align = ({'horizontal': 'center', 'vertical': vertical}
-                              if vertical else centre)
+                              if vertical else self.centre)
                 if fmt:
                     cell.fmt = fmt
 
-    def merge(row):
-        for column in range(columns):
+    def merge(self, row) -> None:
+        for column in range(self.columns):
             first = 2 + column * 2
-            doc.merges.append((row, first, row, first + 1))
+            self.doc.merges.append((row, first, row, first + 1))
 
-    row = 1
-    for index, result in enumerate(results):
-        doc.cell(row, 2 + index * 2).value = result['name']
-    # Every row of this table is 16 high on request (D78). engineParity
-    # restores the library's three taller ones for the golden comparison.
-    paint(1, onNavy, HEADER_NAVY, height=35 if engineParity else 16,
-          vertical='center')
-    merge(1)
+    def header(self) -> None:
+        for index, result in enumerate(self.results):
+            self.doc.cell(1, 2 + index * 2).value = result['name']
+        # Every row of this table is 16 high on request (D78). engineParity
+        # restores the library's three taller ones for the golden comparison.
+        self.paint(1, self.onNavy, HEADER_NAVY, height=35 if self.engineParity else 16,
+                   vertical='center')
+        self.merge(1)
 
-    order, _ = _categoryOrder(results, engineParity)
-    for categoryName in order:
-        row += 1
-        doc.cell(row, 1).value = categoryName
-        for index, result in enumerate(results):
-            weight = _weight(result, categoryName)
-            doc.cell(row, 2 + index * 2).value = (None if weight is None
-                                                  else weight / 100.0)
-        paint(row, narrow, fmt='0.0%',
-              height=20 if engineParity and row == 2 else 16)
-        doc.cell(row, 1).font = headingFont
-        merge(row)
+    def allocation(self) -> None:
+        order, _ = _categoryOrder(self.results, self.engineParity)
+        for categoryName in order:
+            self.row += 1
+            row = self.row
+            self.doc.cell(row, 1).value = categoryName
+            for index, result in enumerate(self.results):
+                weight = _weight(result, categoryName)
+                self.doc.cell(row, 2 + index * 2).value = (None if weight is None
+                                                           else weight / 100.0)
+            self.paint(row, self.narrow, fmt='0.0%',
+                       height=20 if self.engineParity and row == 2 else 16)
+            self.doc.cell(row, 1).font = self.headingFont
+            self.merge(row)
 
-    # The library's four unlabelled rows print "0.0%" against a blank label;
-    # they go in production (D68) and engineParity restores them.
-    metrics = [('Estimated Mean Return', 'estimatedReturnPct', '0.0%'),
-               ('Sharpe Ratio', 'sharpe', '0.00'),
-               ('Volatility', 'volatilityPct', '0.0%')]
-    if engineParity:
-        metrics = ([(None, None, None)] * 2 + metrics[:2]
-                   + [(None, None, None)] * 2 + metrics[2:])
-    for label, field, fmt in metrics:
-        row += 1
-        if label is None:
-            for index in range(columns):
-                doc.cell(row, 2 + index * 2).value = 0
-            paint(row, narrow, fmt='0.0%')
-        else:
-            scale = 100.0 if fmt == '0.0%' else 1.0
-            doc.cell(row, 1).value = label
-            for index, result in enumerate(results):
-                doc.cell(row, 2 + index * 2).value = result['metrics'][field] / scale
-            paint(row, narrow, fmt=fmt,
-                  border={'top': DOTTED} if field == 'estimatedReturnPct' else None)
-            doc.cell(row, 1).font = headingFont
-        merge(row)
+    def metrics(self) -> None:
+        # The library's four unlabelled rows print "0.0%" against a blank
+        # label; they go in production (D68) and engineParity restores them.
+        metrics = [('Estimated Mean Return', 'estimatedReturnPct', '0.0%'),
+                   ('Sharpe Ratio', 'sharpe', '0.00'),
+                   ('Volatility', 'volatilityPct', '0.0%')]
+        if self.engineParity:
+            metrics = ([(None, None, None)] * 2 + metrics[:2]
+                       + [(None, None, None)] * 2 + metrics[2:])
+        for label, field, fmt in metrics:
+            self.row += 1
+            row = self.row
+            if label is None:
+                for index in range(self.columns):
+                    self.doc.cell(row, 2 + index * 2).value = 0
+                self.paint(row, self.narrow, fmt='0.0%')
+            else:
+                scale = 100.0 if fmt == '0.0%' else 1.0
+                self.doc.cell(row, 1).value = label
+                for index, result in enumerate(self.results):
+                    self.doc.cell(row, 2 + index * 2).value = result['metrics'][field] / scale
+                self.paint(row, self.narrow, fmt=fmt,
+                           border={'top': DOTTED} if field == 'estimatedReturnPct' else None)
+                self.doc.cell(row, 1).font = self.headingFont
+            self.merge(row)
 
-    bands = set()
+    def band(self, title) -> None:
+        self.row += 1
+        self.bands.add(self.row)
+        self.doc.sections.add(self.row)
+        self.doc.cell(self.row, 1).value = title
+        self.paint(self.row, self.onNavy, HEADER_NAVY, vertical='center')
 
-    def band(title):
-        nonlocal row
-        row += 1
-        bands.add(row)
-        doc.sections.add(row)
-        doc.cell(row, 1).value = title
-        paint(row, onNavy, HEADER_NAVY, vertical='center')
-
-    def subhead(title, heads=False):
-        nonlocal row
-        row += 1
-        doc.sections.add(row)
-        doc.cell(row, 1).value = title
+    def subhead(self, title, heads=False) -> None:
+        self.row += 1
+        row = self.row
+        self.doc.sections.add(row)
+        self.doc.cell(row, 1).value = title
         if heads:
-            for index in range(columns):
-                doc.cell(row, 2 + index * 2).value = 'Nominal'
-                doc.cell(row, 3 + index * 2).value = 'Real'
-        paint(row, section, border={'top': DOTTED})
+            for index in range(self.columns):
+                self.doc.cell(row, 2 + index * 2).value = 'Nominal'
+                self.doc.cell(row, 3 + index * 2).value = 'Real'
+        self.paint(row, self.section, border={'top': DOTTED})
         # the Nominal / Real heads are underlined in a delivered proposal (D129)
-        headFont = narrow if engineParity or not heads else dict(narrow, underline='single')
-        for index in range(2, span + 2):
-            doc.cell(row, index).font = headFont
+        headFont = (self.narrow if self.engineParity or not heads
+                    else dict(self.narrow, underline='single'))
+        for index in range(2, self.span + 2):
+            self.doc.cell(row, index).font = headFont
 
-    def rows(entries, read, indent='  '):
-        nonlocal row
+    def pairs(self, entries, read, indent='  ') -> None:
+        """A row per entry, each portfolio's nominal and real figure as
+        *read* gives them."""
         for entry in entries:
-            row += 1
-            doc.cell(row, 1).value = indent + entry
-            for index, result in enumerate(results):
+            self.row += 1
+            row = self.row
+            self.doc.cell(row, 1).value = indent + entry
+            for index, result in enumerate(self.results):
                 nominal, real = read(result, entry)
-                doc.cell(row, 2 + index * 2).value = nominal
-                doc.cell(row, 3 + index * 2).value = real
+                self.doc.cell(row, 2 + index * 2).value = nominal
+                self.doc.cell(row, 3 + index * 2).value = real
             # the report gives the first stress row a taller band and the
             # rest a plain one; nothing else on the sheet varies
-            paint(row, narrow, fmt='0.0%', labelAlign='left', indent=1,
-                  height=20 if engineParity and row == 18 else 16)
+            self.paint(row, self.narrow, fmt='0.0%', labelAlign='left', indent=1,
+                       height=20 if self.engineParity and row == 18 else 16)
 
-    band('Factor Based Risk Analytics')
-    subhead('Predicted Performance Over Stress Periods', heads=True)
-    stressStart = row + 1
-    periods = [s['period'] for s in (results[0]['stress'] if results else [])]
+    def divideByPortfolio(self) -> None:
+        """A rule between one portfolio's pair and the next, down the whole
+        table but never across a navy row - the header and the band - and
+        never between a portfolio's own Nominal and Real (D130). Drawn as the
+        dotted grey that parts the blocks across, so the table's rules read
+        as one set (D137; D130's was a thin light silver). Stated on both
+        cells either side, and on a merged pair's first cell too, because
+        Excel and PowerPoint both read a merged cell's edges from there."""
+        merged = {(r, c) for r, c, _, _ in self.doc.merges}
+        for r in sorted(self.doc.rows):
+            if r == 1 or r in self.bands:
+                continue
+            for index in range(self.columns - 1):
+                last, following = 3 + index * 2, 4 + index * 2
+                for column, edge in ((last, 'right'), (following, 'left')):
+                    cell = self.doc.cell(r, column)
+                    cell.border = dict(cell.border or {}, **{edge: DIVIDER})
+                if (r, last - 1) in merged:
+                    cell = self.doc.cell(r, last - 1)
+                    cell.border = dict(cell.border or {}, right=DIVIDER)
 
-    def readStress(result, period):
-        for entry in result['stress']:
-            if entry['period'] == period:
-                return entry['nominalPct'] / 100.0, entry['realPct'] / 100.0
+
+def _readStress(result, period):
+    for entry in result['stress']:
+        if entry['period'] == period:
+            return entry['nominalPct'] / 100.0, entry['realPct'] / 100.0
+    return None, None
+
+
+def _premiaReader(group):
+    """Reads one premia block's figures, stored negated for the screen and
+    printed positive here."""
+    def read(result, horizon):
+        for entry in result['premia']:
+            if entry['group'] == group and entry['horizon'] == horizon:
+                sign = -1.0 if entry.get('kind') == 'loss' else 1.0
+                return (sign * entry['nominalPct'] / 100.0,
+                        sign * entry['realPct'] / 100.0)
         return None, None
-    rows(periods, readStress)
-    stressEnd = row
+    return read
 
+
+def buildRiskDoc(results, engineParity: bool = False) -> SheetDoc:
+    """Risk, one PAIR of columns per portfolio - nominal and real.
+
+    The pair is merged on the summary rows and split from the stress block
+    down. VaR and CVaR are printed POSITIVE: the payload stores them negated
+    because the screen reads them as losses, and the sheet does not."""
+    sheet = _RiskSheet(results, engineParity)
+    doc, span = sheet.doc, sheet.span
+    sheet.header()
+    sheet.allocation()
+    sheet.metrics()
+
+    sheet.band('Factor Based Risk Analytics')
+    sheet.subhead('Predicted Performance Over Stress Periods', heads=True)
+    stressStart = sheet.row + 1
+    sheet.pairs([s['period'] for s in (results[0]['stress'] if results else [])], _readStress)
+    stressEnd = sheet.row
     horizons = ['Over 1 Month', 'Over 1 Year', 'Over 3 Years']
     for group in ('Value at Risk with 99% Confidence',
                   'Conditional Value at Risk with 99% Confidence',
                   'Probability of Loss'):
-        subhead(group)
-
-        def readPremia(result, horizon, group=group):
-            for entry in result['premia']:
-                if entry['group'] == group and entry['horizon'] == horizon:
-                    # stored negated for the screen; printed positive here
-                    sign = -1.0 if entry.get('kind') == 'loss' else 1.0
-                    return (sign * entry['nominalPct'] / 100.0,
-                            sign * entry['realPct'] / 100.0)
-            return None, None
-        rows(horizons, readPremia)
+        sheet.subhead(group)
+        sheet.pairs(horizons, _premiaReader(group))
 
     # The library closed the sheet with a navy band naming the premia blocks
     # above it. It goes (D78): the table ends on its last figure, ruled off
     # in solid black. engineParity keeps the band for the golden comparison.
     if engineParity:
-        band('Portfolio Risk Premia')
+        sheet.band('Portfolio Risk Premia')
     else:
         for index in range(1, span + 2):
-            doc.cell(row, index).border = {'bottom': BLACK_THIN}
+            doc.cell(sheet.row, index).border = {'bottom': BLACK_THIN}
 
     # red below zero, green above - the report's own rule over the stress
     # block. Declared once here; the Excel renderer projects it as the same
@@ -863,28 +909,8 @@ def buildRiskDoc(results, engineParity: bool = False) -> SheetDoc:
     # (strict inequalities: exact zero keeps the base ink).
     doc.signRules.append((2, stressStart, span + 1, stressEnd,
                           STRESS_NEG, STRESS_POS))
-
     if not engineParity:
-        # a rule between one portfolio's pair and the next, down the whole
-        # table but never across a navy row - the header and the band - and
-        # never between a portfolio's own Nominal and Real (D130). Drawn as
-        # the dotted grey that parts the blocks across, so the table's rules
-        # read as one set (D137; D130's was a thin light silver). Stated on
-        # both cells either side, and on a merged pair's first cell too,
-        # because Excel and PowerPoint both read a merged cell's edges from
-        # there.
-        merged = {(r, c) for r, c, _, _ in doc.merges}
-        for r in sorted(doc.rows):
-            if r == 1 or r in bands:
-                continue
-            for index in range(columns - 1):
-                last, following = 3 + index * 2, 4 + index * 2
-                for column, edge in ((last, 'right'), (following, 'left')):
-                    cell = doc.cell(r, column)
-                    cell.border = dict(cell.border or {}, **{edge: DIVIDER})
-                if (r, last - 1) in merged:
-                    cell = doc.cell(r, last - 1)
-                    cell.border = dict(cell.border or {}, right=DIVIDER)
+        sheet.divideByPortfolio()
 
     doc.widths['A'] = 40 if engineParity else excelLabelWidth(doc, RISK_LABEL_WIDTH)
     for index in range(2, span + 2):
@@ -924,21 +950,8 @@ ASSUMPTION_WIDTHS = [('A', 40), ('B', 7), ('C', 7), ('D', 7), ('E', 12),
                      ('F', 14.5), ('G', 26), ('H', 16.5), ('I', 11), ('J', 11)]
 
 
-def buildAssumptionsDoc(assets, results=None, engineParity: bool = False) -> SheetDoc:
-    """The long-term estimates behind the analytics, one row per asset (D67).
-
-    Filtered to the rows the strategic sheets show (D68): an assumption
-    printed against an asset no portfolio in the lineup holds explains
-    nothing. Given no assets, the sheet still appears and says why it is
-    empty."""
-    doc = SheetDoc('assumptions')
-    body = {'name': 'Grotesque', 'size': 11}
-    plain = {'name': 'Calibri', 'size': 11}
-    heading = {'name': 'Grotesque', 'size': 11, 'bold': True, 'color': NAVY}
-    thinBottom = {'bottom': THIN}
-    centred = {'horizontal': 'center', 'vertical': 'center'}
-
-    # ---- the two header rows ------------------------------------------
+def _writeAssumptionHeads(doc, body, plain, thinBottom, centred) -> None:
+    """The two header rows: the groups' names, then the columns'."""
     doc.cell(1, 1)                                   # materialised, value None
     doc.cell(1, 2).value = 'Long-Term Estimates'
     doc.cell(1, 9).value = 'Modelling Dates'
@@ -972,29 +985,94 @@ def buildAssumptionsDoc(assets, results=None, engineParity: bool = False) -> She
                       if wrap else (centred if index > 1 else {'vertical': 'center'}))
     doc.row(2).height = 49
 
-    # ---- the body -----------------------------------------------------
-    # the same rows the strategic sheets kept, in the same order. The bake
-    # hands its estimates over in whatever order it recorded them, which is
-    # not the order the strategic sheets print - and it can interleave
-    # categories, so a naive "insert a header the first time you see a new
-    # category" walk would file the second occurrence of a category under
-    # whichever category's header was written most recently (D68). Re-group
-    # by category up front, follow the canonical order, and every asset
-    # lands under its OWN category header and every category prints in the
-    # same order as ``portfolios`` / ``risk_dashboard`` / ``Implementation``.
+
+def _assetsAsTheStrategicSheetsShowThem(assets, results) -> list:
+    """The same rows the strategic sheets kept, in the same order. The bake
+    hands its estimates over in whatever order it recorded them, which is not
+    the order the strategic sheets print - and it can interleave categories,
+    so a naive "insert a header the first time you see a new category" walk
+    would file the second occurrence of a category under whichever
+    category's header was written most recently (D68). Re-group by category
+    up front, follow the canonical order, and every asset lands under its OWN
+    category header and every category prints in the same order as
+    ``portfolios`` / ``risk_dashboard`` / ``Implementation``."""
+    order, keptAssets = _categoryOrder(results)
+    byCategory = {}
+    for entry in (assets or []):
+        byCategory.setdefault(entry.get('category'), {})[
+            entry.get('reportingName')] = entry
+    kept = []
+    for category in order:
+        bucket = byCategory.get(category, {})
+        for name in keptAssets[category]:
+            entry = bucket.get(name)
+            if entry is not None:
+                kept.append(entry)
+    return kept
+
+
+def _writeAssumptionCategory(doc, row, category, first, heading) -> None:
+    """A category's header row. A category header is bold navy, except the
+    upper end of the range, which keeps its green from the second header down
+    - the range ends stay red and green all the way."""
+    doc.sections.add(row)
+    doc.cell(row, 1).value = category
+    for index in range(1, 11):
+        cell = doc.cell(row, index)
+        cell.fill = WHITE
+        if not first:
+            cell.border = {'top': HAIR}
+        if index == 1:
+            cell.font = heading
+            continue
+        _, _, fmt, align, colour = ASSUMPTION_COLUMNS[index - 2]
+        keepsGreen = colour == PREMIA_HIGH and not first
+        cell.font = {'name': 'Grotesque', 'size': 11, 'bold': True,
+                     'color': PREMIA_HIGH if keepsGreen else NAVY}
+        if first:
+            # the first header row sits directly under the column heads and
+            # takes their plain treatment - bar the Sharpe column, which
+            # keeps its format throughout
+            cell.fmt = fmt if fmt == '0.00' else 'General'
+            cell.align = {'horizontal': 'center'}
+        else:
+            cell.fmt = fmt
+            cell.align = {'horizontal': align}
+    doc.row(row).height = 17
+
+
+def _writeAssumptionRow(doc, row, entry, body) -> None:
+    """One asset's estimates."""
+    doc.cell(row, 1).value = '    ' + str(entry.get('reportingName', ''))
+    doc.cell(row, 1).font = body
+    doc.cell(row, 1).fill = WHITE
+    for offset, (_, key, fmt, align, colour) in enumerate(ASSUMPTION_COLUMNS):
+        cell = doc.cell(row, 2 + offset)
+        value = entry.get(key)
+        cell.value = _asDate(value) if fmt == 'mmm-yy' else value
+        cell.font = ({'name': 'Grotesque', 'size': 11, 'color': colour}
+                     if colour else body)
+        cell.fill = WHITE
+        cell.fmt = fmt
+        cell.align = {'horizontal': align}
+    doc.row(row).height = 17
+
+
+def buildAssumptionsDoc(assets, results=None, engineParity: bool = False) -> SheetDoc:
+    """The long-term estimates behind the analytics, one row per asset (D67).
+
+    Filtered to the rows the strategic sheets show (D68): an assumption
+    printed against an asset no portfolio in the lineup holds explains
+    nothing. Given no assets, the sheet still appears and says why it is
+    empty."""
+    doc = SheetDoc('assumptions')
+    body = {'name': 'Grotesque', 'size': 11}
+    plain = {'name': 'Calibri', 'size': 11}
+    heading = {'name': 'Grotesque', 'size': 11, 'bold': True, 'color': NAVY}
+    _writeAssumptionHeads(doc, body, plain, {'bottom': THIN},
+                          {'horizontal': 'center', 'vertical': 'center'})
     if results and not engineParity:
-        order, keptAssets = _categoryOrder(results)
-        byCategory = {}
-        for entry in (assets or []):
-            byCategory.setdefault(entry.get('category'), {})[
-                entry.get('reportingName')] = entry
-        assets = []
-        for category in order:
-            bucket = byCategory.get(category, {})
-            for name in keptAssets[category]:
-                entry = bucket.get(name)
-                if entry is not None:
-                    assets.append(entry)
+        assets = _assetsAsTheStrategicSheetsShowThem(assets, results)
 
     row = 3
     if not assets:
@@ -1004,54 +1082,14 @@ def buildAssumptionsDoc(assets, results=None, engineParity: bool = False) -> She
         doc.cell(row, 1).font = heading
         doc.row(row).height = 17
     else:
-        firstCategory = True
         seen = set()
         for entry in assets:
             category = entry.get('category') or ''
             if category and category not in seen:
+                _writeAssumptionCategory(doc, row, category, not seen, heading)
                 seen.add(category)
-                doc.sections.add(row)
-                doc.cell(row, 1).value = category
-                for index in range(1, 11):
-                    cell = doc.cell(row, index)
-                    cell.fill = WHITE
-                    if not firstCategory:
-                        cell.border = {'top': HAIR}
-                    if index == 1:
-                        cell.font = heading
-                        continue
-                    _, _, fmt, align, colour = ASSUMPTION_COLUMNS[index - 2]
-                    # a category header is bold navy, except the upper end of
-                    # the range which keeps its green from the second header
-                    # down - the range ends stay red and green all the way
-                    keepsGreen = colour == PREMIA_HIGH and not firstCategory
-                    cell.font = {'name': 'Grotesque', 'size': 11, 'bold': True,
-                                 'color': PREMIA_HIGH if keepsGreen else NAVY}
-                    if firstCategory:
-                        # the first header row sits directly under the column
-                        # heads and takes their plain treatment - bar the
-                        # Sharpe column, which keeps its format throughout
-                        cell.fmt = fmt if fmt == '0.00' else 'General'
-                        cell.align = {'horizontal': 'center'}
-                    else:
-                        cell.fmt = fmt
-                        cell.align = {'horizontal': align}
-                doc.row(row).height = 17
-                firstCategory = False
                 row += 1
-            doc.cell(row, 1).value = '    ' + str(entry.get('reportingName', ''))
-            doc.cell(row, 1).font = body
-            doc.cell(row, 1).fill = WHITE
-            for offset, (_, key, fmt, align, colour) in enumerate(ASSUMPTION_COLUMNS):
-                cell = doc.cell(row, 2 + offset)
-                value = entry.get(key)
-                cell.value = _asDate(value) if fmt == 'mmm-yy' else value
-                cell.font = ({'name': 'Grotesque', 'size': 11, 'color': colour}
-                             if colour else body)
-                cell.fill = WHITE
-                cell.fmt = fmt
-                cell.align = {'horizontal': align}
-            doc.row(row).height = 17
+            _writeAssumptionRow(doc, row, entry, body)
             row += 1
 
     if row > 3:
@@ -1344,6 +1382,135 @@ def toOnePlace(pct) -> float:
     return float(_fixed(round(float(pct), 6), 1))
 
 
+def _feeStructureGroups(weights, costs, priced) -> list:
+    """Three groups (D271): each pair of figures named above it - Allocation,
+    Cost/Fees, Weighted Average Cost¹ (D268) - its columns named beneath, and
+    a gap parting one group from the next; a column standing alone is named
+    itself. Returns ``[(heading, [column names])]``."""
+    groups = [('Allocation', ['Initial', 'Target']) if len(weights) > 1
+              else (None, [weights[0][0]])]
+    if priced:
+        groups.append(('Cost/Fees', ['Product Cost', 'Mgmt Fee']))
+    if len(costs) > 1:
+        groups.append(('Weighted Average Cost¹', ['Initial', 'Target']))
+    elif costs:
+        groups.append((None, ['Weighted Average Cost¹']))
+    return groups
+
+
+class _FeeStructureSheet:
+    """Writes Portfolio Fee Structure: *columns* wide, its groups starting at
+    *starts* and parted from one another at *gaps*."""
+
+    def __init__(self, groups):
+        self.doc = SheetDoc('fee_structure')
+        self.groups = groups
+        self.heads = [''] * 2 + [name for _, names in groups for name in names]
+        self.columns = len(self.heads)
+        self.starts, at = [], 3
+        for _, names in groups:
+            self.starts.append(at)
+            at += len(names)
+        self.gaps = self.starts[1:]
+
+    def dress(self, row, font, border=None, parted=False) -> None:
+        for index in range(1, self.columns + 1):
+            cell = self.doc.cell(row, index)
+            cell.font = font
+            edges = dict(border) if border else {}
+            if parted and index in self.gaps:
+                edges['left'] = FEE_GAP
+            if parted and index + 1 in self.gaps:
+                edges['right'] = FEE_GAP
+            cell.border = edges or None
+            cell.align = {'horizontal': 'left' if index <= 2 else 'center',
+                          'vertical': 'center', 'wrap': True}
+
+    def groupHeadings(self, row, font) -> None:
+        self.dress(row, font, parted=True)
+        for start, (heading, names) in zip(self.starts, self.groups):
+            if not heading:
+                continue
+            self.doc.cell(row, start).value = heading
+            for index in range(start, start + len(names)):
+                self.doc.cell(row, index).border = dict(self.doc.cell(row, index).border or {},
+                                                        bottom=FEE_GROUP_RULE)
+            self.doc.merges.append((row, start, row, start + len(names) - 1))
+
+    def columnNames(self, row, font) -> None:
+        # a thick black rule between the column names and the first category (D283)
+        self.dress(row, font, {'bottom': FEE_GROUP_RULE}, parted=True)
+        for index, text in enumerate(self.heads, start=1):
+            self.doc.cell(row, index).value = text or None
+
+    def band(self, row, group, font, weights, first) -> None:
+        """A category's band, under a light rule; the first under the column
+        names' own hairline."""
+        doc = self.doc
+        doc.sections.add(row)
+        self.dress(row, font, {'top': FEE_GROUP_RULE if first else FEE_BAND_TOP}, parted=True)
+        for index in range(1, self.columns + 1):
+            doc.cell(row, index).fill = FEE_BAND
+        doc.cell(row, 1).value = group['category']
+        doc.merges.append((row, 1, row, 2))
+        for offset, (_, field) in enumerate(weights):
+            # the category's own weight rounded, not its rounded lines added
+            total = sum(i.get(field) or 0.0 for i in group['items'])
+            if total:
+                cell = doc.cell(row, 3 + offset)
+                cell.value, cell.fmt = toOnePlace(total) / 100.0, '0.0%'
+
+    def product(self, row, item, font, weights, costs, shown, priced) -> None:
+        doc = self.doc
+        self.dress(row, font, {'bottom': DECK_HAIR})
+        doc.cell(row, 1).value = '  ' + str(item.get('assetClass') or '')
+        doc.cell(row, 2).value = item['name']
+        for offset, (_, field) in enumerate(weights):
+            if item.get(field):
+                cell = doc.cell(row, 3 + offset)
+                cell.value, cell.fmt = shown[field][id(item)] / 100.0, '0.0%'
+        if not priced:
+            return
+        at = 3 + len(weights)
+        for offset, value in enumerate((float(item['productCost']), item.get('managementFee'))):
+            if value is not None:
+                cell = doc.cell(row, at + offset)
+                cell.value, cell.fmt = value / 100.0, '0.00%'
+        firstCost = self.columns - len(costs) + 1
+        for offset, (_, field) in enumerate(costs):
+            weightField = weights[offset][1] if len(weights) > 1 else 'printedPct'
+            if item.get(field) is not None and item.get(weightField):
+                cell = doc.cell(row, firstCost + offset)
+                cell.value, cell.fmt = item[field] / 100.0 / 100.0, '0.00%'
+
+    def closeBands(self, firstBand, lastRow) -> None:
+        """Each rule stated from both sides of its edge: the row above a band
+        meets its light rule, the last above the total its black one."""
+        doc = self.doc
+        for band in sorted(doc.sections):
+            if band > firstBand:
+                for index in range(1, self.columns + 1):
+                    doc.cell(band - 1, index).border = dict(doc.cell(band - 1, index).border or {},
+                                                            bottom=FEE_BAND_TOP)
+        for index in range(1, self.columns + 1):
+            doc.cell(lastRow, index).border = dict(doc.cell(lastRow, index).border or {},
+                                                   bottom=FEE_GROUP_RULE)
+
+    def total(self, row, font, weightCount, totals, costCount) -> None:
+        doc = self.doc
+        self.dress(row, font, {'top': FEE_GROUP_RULE})
+        doc.cell(row, 1).value = 'Total Portfolio'
+        doc.merges.append((row, 1, row, 2))
+        for offset in range(weightCount):
+            cell = doc.cell(row, 3 + offset)
+            cell.value, cell.fmt = 1.0, '0.0%'
+        firstCost = self.columns - costCount + 1
+        for offset, value in enumerate(totals[:costCount]):
+            if value is not None:
+                cell = doc.cell(row, firstCost + offset)
+                cell.value, cell.fmt = value / 100.0 / 100.0, '0.00%'
+
+
 def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
     """Portfolio Fee Structure (D176): every product under its category, with
     the catalogue's asset class, its weights - initial and target for a
@@ -1358,70 +1525,21 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
     priced = includeFees and (model.get('total') or {}).get('wtdFeeBp') is not None
     if not priced and not initial:
         return None
-    doc = SheetDoc('fee_structure')
     weights = [('Initial Allocation', 'initialPct'), ('Target Allocation', 'printedPct')] \
         if initial else [('Allocation', 'printedPct')]
     costs = ([('Initial Allocation', 'initialWtdFeeBp'), ('Target Allocation', 'wtdFeeBp')]
              if initial else [(None, 'wtdFeeBp')]) if priced else []
-    # Three groups (D271): each pair of figures named above
-    # it - Allocation, Cost/Fees, Weighted Average Cost¹ (D268) - its columns
-    # named beneath, and a gap parting one group from the next; a column
-    # standing alone is named itself
-    groups = []                                   # (heading, [column names])
-    groups.append(('Allocation', ['Initial', 'Target']) if len(weights) > 1
-                  else (None, [weights[0][0]]))
-    if priced:
-        groups.append(('Cost/Fees', ['Product Cost', 'Mgmt Fee']))
-    if len(costs) > 1:
-        groups.append(('Weighted Average Cost¹', ['Initial', 'Target']))
-    elif costs:
-        groups.append((None, ['Weighted Average Cost¹']))
-    heads = [''] * 2 + [name for _, names in groups for name in names]
-    columns = len(heads)
+    sheet = _FeeStructureSheet(_feeStructureGroups(weights, costs, priced))
     # every word black and one size, the deck setting it at 8pt (D277)
     plain = dict(DECK_FONT, color=FEE_BAND_INK)
     bold = dict(plain, bold=True)
-    named = bold
-    banded = bold
-    head = bold
-    under = bold
-    firstCost = columns - len(costs) + 1
-    starts, at = [], 3
-    for _, names in groups:
-        starts.append(at)
-        at += len(names)
-    gaps = starts[1:]
-
-    def dress(row, font, border=None, parted=False):
-        for index in range(1, columns + 1):
-            cell = doc.cell(row, index)
-            cell.font = font
-            edges = dict(border) if border else {}
-            if parted and index in gaps:
-                edges['left'] = FEE_GAP
-            if parted and index + 1 in gaps:
-                edges['right'] = FEE_GAP
-            cell.border = edges or None
-            cell.align = {'horizontal': 'left' if index <= 2 else 'center',
-                          'vertical': 'center', 'wrap': True}
 
     row = 0
-    if any(heading for heading, _ in groups):
+    if any(heading for heading, _ in sheet.groups):
         row += 1
-        dress(row, head, parted=True)
-        for start, (heading, names) in zip(starts, groups):
-            if not heading:
-                continue
-            doc.cell(row, start).value = heading
-            for index in range(start, start + len(names)):
-                doc.cell(row, index).border = dict(doc.cell(row, index).border or {},
-                                                   bottom=FEE_GROUP_RULE)
-            doc.merges.append((row, start, row, start + len(names) - 1))
+        sheet.groupHeadings(row, bold)
     row += 1
-    # a thick black rule between the column names and the first category (D283)
-    dress(row, under, {'bottom': FEE_GROUP_RULE}, parted=True)
-    for index, text in enumerate(heads, start=1):
-        doc.cell(row, index).value = text or None
+    sheet.columnNames(row, bold)
 
     firstBand = row + 1
     items = [item for group in model['groups'] for item in group['items']]
@@ -1431,62 +1549,15 @@ def buildFeeStructureDoc(model: dict, includeFees: bool = True) -> SheetDoc:
         if not group['items']:
             continue
         row += 1
-        doc.sections.add(row)
-        # under a light rule; the first under the column names' own hairline
-        dress(row, banded, {'top': FEE_GROUP_RULE if row == firstBand else FEE_BAND_TOP}, parted=True)
-        for index in range(1, columns + 1):
-            doc.cell(row, index).fill = FEE_BAND
-        doc.cell(row, 1).value = group['category']
-        doc.merges.append((row, 1, row, 2))
-        for offset, (_, field) in enumerate(weights):
-            # the category's own weight rounded, not its rounded lines added
-            total = sum(i.get(field) or 0.0 for i in group['items'])
-            if total:
-                cell = doc.cell(row, 3 + offset)
-                cell.value, cell.fmt = toOnePlace(total) / 100.0, '0.0%'
+        sheet.band(row, group, bold, weights, row == firstBand)
         for item in group['items']:
             row += 1
-            dress(row, plain, {'bottom': DECK_HAIR})
-            doc.cell(row, 1).value = '  ' + str(item.get('assetClass') or '')
-            doc.cell(row, 2).value = item['name']
-            for offset, (_, field) in enumerate(weights):
-                if item.get(field):
-                    cell = doc.cell(row, 3 + offset)
-                    cell.value, cell.fmt = shown[field][id(item)] / 100.0, '0.0%'
-            if priced:
-                at = 3 + len(weights)
-                for offset, value in enumerate((float(item['productCost']), item.get('managementFee'))):
-                    if value is not None:
-                        cell = doc.cell(row, at + offset)
-                        cell.value, cell.fmt = value / 100.0, '0.00%'
-                for offset, (_, field) in enumerate(costs):
-                    weightField = weights[offset][1] if len(weights) > 1 else 'printedPct'
-                    if item.get(field) is not None and item.get(weightField):
-                        cell = doc.cell(row, firstCost + offset)
-                        cell.value, cell.fmt = item[field] / 100.0 / 100.0, '0.00%'
-    # each rule stated from both sides of its edge: the row above a band
-    # meets its light rule, the last above the total its black one
-    for band in sorted(doc.sections):
-        if band > firstBand:
-            for index in range(1, columns + 1):
-                doc.cell(band - 1, index).border = dict(doc.cell(band - 1, index).border or {},
-                                                        bottom=FEE_BAND_TOP)
-    for index in range(1, columns + 1):
-        doc.cell(row, index).border = dict(doc.cell(row, index).border or {}, bottom=FEE_GROUP_RULE)
-    row += 1
-    dress(row, named, {'top': FEE_GROUP_RULE})
-    doc.cell(row, 1).value = 'Total Portfolio'
-    doc.merges.append((row, 1, row, 2))
-    for offset in range(len(weights)):
-        cell = doc.cell(row, 3 + offset)
-        cell.value, cell.fmt = 1.0, '0.0%'
+            sheet.product(row, item, plain, weights, costs, shown, priced)
+    sheet.closeBands(firstBand, row)
     totals = ([(initial or {}).get('total', {}).get('wtdFeeBp'), model['total'].get('wtdFeeBp')]
               if initial else [model['total'].get('wtdFeeBp')])
-    for offset, value in enumerate(totals[:len(costs)]):
-        if value is not None:
-            cell = doc.cell(row, firstCost + offset)
-            cell.value, cell.fmt = value / 100.0 / 100.0, '0.00%'
-    return doc
+    sheet.total(row + 1, bold, len(weights), totals, len(costs))
+    return sheet.doc
 
 
 def _millionsWords(amount) -> str:
@@ -1549,6 +1620,222 @@ def buildFeeLadderDoc(model: dict, feeSchedule: str, feeLevel: str) -> SheetDoc:
 # Implementation
 # --------------------------------------------------------------------- #
 
+def _feeCardLine() -> str:
+    """Which card priced the model (D55): its version and when it was last
+    edited (D166), so the register and the sheet name the same card."""
+    card = fees.deliveryInfo()
+    edited = ''
+    if card.get('lastEditedAt'):
+        try:
+            edited = datetime.datetime.strptime(card['lastEditedAt'][:10], '%Y-%m-%d') \
+                .strftime('%d %b %Y').lstrip('0')
+        except ValueError:
+            edited = card['lastEditedAt'][:10]
+    return ' · '.join(x for x in (
+        card.get('version') or 'unversioned',
+        'last edited ' + edited if edited else '',
+        'placeholder' if card.get('placeholder') else '') if x)
+
+
+def _implementationPreamble(model, variant, feeSchedule, feeLevel, proposalId,
+                            customFeesBy, customFeesAt) -> list:
+    """The label-value lines above the implementation table."""
+    preamble = []
+    # The UID first, at A1: the one place in the file a reader finds it
+    # without knowing where to look (D75).
+    if proposalId:
+        preamble.append(['Proposal UID', proposalId])
+    if variant:
+        preamble.append(['Implementation Type', variant])
+    if model.get('customPortfolio'):
+        # a portfolio built product by product names its kind (D171)
+        preamble.append(['Portfolio', 'Custom, {} risk profile'.format(
+            model['customPortfolio']['profileLabel'])])
+    if model.get('benchmark'):
+        # the portfolio's benchmark: its risk level, currency and hedging
+        # policy's, or the one chosen for a custom portfolio (D211)
+        preamble.append(['Benchmark', model['benchmark']])
+    if not model['priced']:
+        return preamble
+    preamble.append(['Fee Schedule', feeSchedule])
+    preamble.append(['Fee Level', feeLevel or model.get('feeLevel') or fees.DEFAULT_LEVEL])
+    # Under the custom level the rates are the PWA's, one per row (D96).
+    # Under a marginal schedule the blended rate is what a reader needs
+    # (D83). A flat one names its tier.
+    if model.get('custom'):
+        for feeRow, rate in model.get('customRates') or []:
+            preamble.append(['Custom Rate' + (' · ' + feeRow if feeRow else ''),
+                             '{:.2f}%'.format(rate) if rate is not None else 'not set'])
+        if customFeesBy or customFeesAt:
+            when = (datetime.datetime.fromtimestamp(customFeesAt).strftime('%Y-%m-%d')
+                    if customFeesAt else '')
+            preamble.append(['Custom Rates Entered By',
+                             ' · '.join(x for x in (customFeesBy, when) if x)])
+    elif model.get('marginal'):
+        preamble.append(['Effective Rate', '{:.4f}%'.format(model['effectiveRate'])])
+    elif model.get('tier'):
+        preamble.append(['Account Size Tier',
+                         '{} ({})'.format(model['tier']['id'], model['tier']['label'])])
+    preamble.append(['Fee Card', _feeCardLine()])
+    return preamble
+
+
+def _writePreamble(doc, preamble, labelFont, valueFont) -> int:
+    """Each label-value line from the top of the sheet, the value in the
+    label's face, not whatever the reader's default is; returns the last row
+    written (0 for none)."""
+    row = 0
+    for label, value in preamble:
+        row += 1
+        doc.cell(row, 1).value = label
+        doc.cell(row, 1).font = labelFont
+        doc.cell(row, 2).value = value
+        doc.cell(row, 2).font = valueFont
+    return row
+
+
+class _ImplementationFigures:
+    """How the implementation sheet writes a figure: the weights to
+    *weightPlaces*, and the weighted fee and cost only where the sheet has
+    their columns."""
+    COST = 'Wtd cost (bp)'
+
+    def __init__(self, doc, at, includeFees, weightPlaces):
+        self.doc, self.at = doc, at
+        self.includeFees, self.weightPlaces = includeFees, weightPlaces
+
+    def weight(self, cell, pct) -> None:
+        if self.weightPlaces == 1:
+            cell.value = toOnePlace(pct) / 100.0
+            cell.fmt = '0.0%'
+            return
+        cell.value = pct / 100.0
+        cell.fmt = '0.00%'
+
+    @staticmethod
+    def fee(cell, pct) -> None:
+        if pct is None:                     # unpriced: the cell stays empty
+            return
+        cell.value = pct / 100.0
+        cell.fmt = '0.00%'
+
+    @staticmethod
+    def bp(cell, bp) -> None:
+        if bp is None:
+            return
+        cell.value = bp
+        cell.fmt = '0.0'
+
+    def wtdFee(self, rowIndex, value) -> None:
+        """The weighted-fee cell, when the sheet has one."""
+        if self.includeFees:
+            self.bp(self.doc.cell(rowIndex, self.at['Wtd fee (bp)']), value)
+
+    def cost(self, rowIndex, value) -> None:
+        """Unpriced, the workbook weights the product cost alone (D152)."""
+        if self.COST in self.at:
+            self.bp(self.doc.cell(rowIndex, self.at[self.COST]), value)
+
+    def notional(self, rowIndex, value):
+        cell = self.doc.cell(rowIndex, self.at['Notional'])
+        cell.value = value
+        cell.fmt = '$#,##0'
+        return cell
+
+
+def _itemCost(item) -> float:
+    return item['printedPct'] * float(item['productCost'])
+
+
+def _writeImplementationHeader(doc, row, columns, headFont) -> None:
+    for index, name in enumerate(columns, start=1):
+        cell = doc.cell(row, index)
+        cell.value = name
+        cell.font = headFont
+        cell.fill = HEADER_NAVY
+        # every head left-aligned, as every column is (D143; D137 aligned
+        # the figures' heads right, over right-aligned figures)
+        cell.align = {'horizontal': 'left', 'vertical': 'center'}
+    doc.row(row).height = 20
+
+
+def _writeCategoryBand(doc, row, group, columnCount, figures, font, priced) -> None:
+    """The category alone: the Products cell of a band row is left empty on
+    request (D78) - the band names the category the products beneath it
+    belong to."""
+    doc.sections.add(row)
+    doc.cell(row, 1).value = group['category']
+    for column in range(1, columnCount + 1):
+        cell = doc.cell(row, column)
+        cell.fill = BAND
+        cell.font = font
+    figures.weight(doc.cell(row, figures.at['Allocation (%)']),
+                   sum(i['printedPct'] for i in group['items'])
+                   if group['items'] else group['weightPct'])
+    if group['items']:
+        figures.wtdFee(row, sum(i['wtdFeeBp'] for i in group['items'])
+                       if priced else None)
+        figures.cost(row, sum(_itemCost(i) for i in group['items']))
+        figures.notional(row, sum(i['notional'] for i in group['items']))
+
+
+def _writeProductLine(doc, row, item, columnCount, figures, font) -> None:
+    at = figures.at
+    # by column name, so the order of the columns is theirs alone to decide
+    # (D134); a figure is written below with its format
+    words = {'Categories & Asset Classes': '  ' + item['assetClass'],
+             'Products': item['name'], 'ISIN': item.get('isin') or None,
+             'Style': item['style'],
+             'Vehicle': item['vehicle'],
+             # the share class and the listing it holds (D208, D218);
+             # no class letter, hedging or UK reporting (D242)
+             'Income': item.get('income') or None,
+             'Issue Currency': item.get('issueCurrency') or None,
+             'Source': item['source'], 'Liquidity': item['liquidity']}
+    for name, value in words.items():
+        if name in at:
+            doc.cell(row, at[name]).value = value
+    for column in range(1, columnCount + 1):
+        cell = doc.cell(row, column)
+        cell.font = font
+        # The table stands on white rather than on the sheet's default
+        # nothing, so the grid does not show through it and the block reads
+        # as one object (D78).
+        cell.fill = WHITE
+    figures.weight(doc.cell(row, at['Allocation (%)']), item['printedPct'])
+    if 'Product Cost' in at:
+        figures.fee(doc.cell(row, at['Product Cost']), float(item['productCost']))
+    if figures.includeFees:
+        figures.fee(doc.cell(row, at['Mgmt fee']), item['managementFee'])
+    figures.wtdFee(row, item['wtdFeeBp'])
+    figures.cost(row, _itemCost(item))
+    notional = figures.notional(row, item['notional'])
+    if item.get('belowMinimum'):
+        # the sheet says so too: a workbook read away from the page must not
+        # look clean when the page refused to export it (D78)
+        notional.font = {'name': 'Calibri', 'size': 11, 'bold': True,
+                         'color': BREACH_INK}
+        notional.fill = BREACH_FILL
+
+
+def _writeImplementationTotal(doc, row, model, columnCount, figures, font) -> None:
+    doc.cell(row, 1).value = 'Total'
+    for column in range(1, columnCount + 1):
+        cell = doc.cell(row, column)
+        cell.font = font
+        cell.fill = WHITE
+        # ruled above and below: the total closes the table, solid black and
+        # thin, so the close is a rule rather than another separator (D78)
+        cell.border = {'top': BLACK_THIN, 'bottom': BLACK_THIN}
+    figures.weight(doc.cell(row, figures.at['Allocation (%)']), model['total']['weightPct'])
+    # the blend every row carries, restated where a reader looks for a total
+    if figures.includeFees and model.get('marginal') and model.get('effectiveRate') is not None:
+        figures.fee(doc.cell(row, figures.at['Mgmt fee']), model['effectiveRate'])
+    figures.wtdFee(row, model['total']['wtdFeeBp'])
+    figures.cost(row, sum(_itemCost(i) for g in model['groups'] for i in g['items']))
+    figures.notional(row, model['total']['notional'])
+
+
 def buildImplementationDoc(model: dict, columns, widths,
                            variant=None, feeSchedule=None, feeLevel=None,
                            includeFees: bool = True, proposalId=None,
@@ -1571,195 +1858,25 @@ def buildImplementationDoc(model: dict, columns, widths,
     bodyFont = {'name': SANS, 'size': 12}
     boldFont = {'name': SANS, 'size': 12, 'bold': True}
 
-    row = 0
-    preamble = []
-    # The UID first, at A1: the one place in the file a reader finds it
-    # without knowing where to look (D75).
-    if proposalId:
-        preamble.append(['Proposal UID', proposalId])
-    if variant:
-        preamble.append(['Implementation Type', variant])
-    if model.get('customPortfolio'):
-        # a portfolio built product by product names its kind (D171)
-        preamble.append(['Portfolio', 'Custom, {} risk profile'.format(
-            model['customPortfolio']['profileLabel'])])
-    if model.get('benchmark'):
-        # the portfolio's benchmark: its risk level, currency and hedging
-        # policy's, or the one chosen for a custom portfolio (D211)
-        preamble.append(['Benchmark', model['benchmark']])
-    if model['priced']:
-        preamble.append(['Fee Schedule', feeSchedule])
-        preamble.append(['Fee Level', feeLevel or model.get('feeLevel') or fees.DEFAULT_LEVEL])
-        # Under the custom level the rates are the PWA's, one per row (D96).
-        # Under a marginal schedule the blended rate is what a reader needs
-        # (D83). A flat one names its tier.
-        if model.get('custom'):
-            for feeRow, rate in model.get('customRates') or []:
-                preamble.append(['Custom Rate' + (' · ' + feeRow if feeRow else ''),
-                                 '{:.2f}%'.format(rate) if rate is not None else 'not set'])
-            if customFeesBy or customFeesAt:
-                when = (datetime.datetime.fromtimestamp(customFeesAt).strftime('%Y-%m-%d')
-                        if customFeesAt else '')
-                preamble.append(['Custom Rates Entered By',
-                                 ' · '.join(x for x in (customFeesBy, when) if x)])
-        elif model.get('marginal'):
-            preamble.append(['Effective Rate', '{:.4f}%'.format(model['effectiveRate'])])
-        elif model.get('tier'):
-            preamble.append(['Account Size Tier',
-                             '{} ({})'.format(model['tier']['id'], model['tier']['label'])])
-        # which card priced it (D55): its version and when it was last edited
-        # (D166), so the register and the sheet name the same card
-        card = fees.deliveryInfo()
-        edited = ''
-        if card.get('lastEditedAt'):
-            try:
-                edited = datetime.datetime.strptime(card['lastEditedAt'][:10], '%Y-%m-%d') \
-                    .strftime('%d %b %Y').lstrip('0')
-            except ValueError:
-                edited = card['lastEditedAt'][:10]
-        preamble.append(['Fee Card', ' · '.join(x for x in (
-            card.get('version') or 'unversioned',
-            'last edited ' + edited if edited else '',
-            'placeholder' if card.get('placeholder') else '') if x)])
-    for line in preamble:
-        row += 1
-        doc.cell(row, 1).value = line[0]
-        doc.cell(row, 1).font = boldFont
-        doc.cell(row, 2).value = line[1]
-        # the value in the label's face, not whatever the reader's default is
-        doc.cell(row, 2).font = bodyFont
+    preamble = _implementationPreamble(model, variant, feeSchedule, feeLevel, proposalId,
+                                       customFeesBy, customFeesAt)
+    row = _writePreamble(doc, preamble, boldFont, bodyFont)
     if preamble:
         row += 1                                     # the blank line beneath
     headerRow = row + 1
-
-    row = headerRow
-    for index, name in enumerate(columns, start=1):
-        cell = doc.cell(row, index)
-        cell.value = name
-        cell.font = headFont
-        cell.fill = HEADER_NAVY
-        # every head left-aligned, as every column is (D143; D137 aligned
-        # the figures' heads right, over right-aligned figures)
-        cell.align = {'horizontal': 'left', 'vertical': 'center'}
-    doc.row(row).height = 20
+    _writeImplementationHeader(doc, headerRow, columns, headFont)
     doc.freeze = 'A' + str(headerRow + 1)
 
-    def weightCell(cell, pct):
-        if weightPlaces == 1:
-            cell.value = toOnePlace(pct) / 100.0
-            cell.fmt = '0.0%'
-            return
-        cell.value = pct / 100.0
-        cell.fmt = '0.00%'
-
-    def feeCell(cell, pct):
-        if pct is None:                     # unpriced: the cell stays empty
-            return
-        cell.value = pct / 100.0
-        cell.fmt = '0.00%'
-
-    def bpCell(cell, bp):
-        if bp is None:
-            return
-        cell.value = bp
-        cell.fmt = '0.0'
-
-    def bpAt(rowIndex, value):
-        """The weighted-fee cell, when the sheet has one."""
-        if includeFees:
-            bpCell(doc.cell(rowIndex, at['Wtd fee (bp)']), value)
-
-    COST = 'Wtd cost (bp)'
-
-    def costAt(rowIndex, value):
-        """Unpriced, the workbook weights the product cost alone (D152)."""
-        if COST in at:
-            bpCell(doc.cell(rowIndex, at[COST]), value)
-
-    def itemCost(item):
-        return item['printedPct'] * float(item['productCost'])
-
+    figures = _ImplementationFigures(doc, at, includeFees, weightPlaces)
+    row = headerRow
     for group in model['groups']:
-        # The category alone: the Products cell of a band row is left empty
-        # on request (D78) - the band names the category the products beneath
-        # it belong to.
         row += 1
-        doc.sections.add(row)
-        doc.cell(row, 1).value = group['category']
-        for column in range(1, len(columns) + 1):
-            cell = doc.cell(row, column)
-            cell.fill = BAND
-            cell.font = boldFont
-        weightCell(doc.cell(row, at['Allocation (%)']),
-                   sum(i['printedPct'] for i in group['items'])
-                   if group['items'] else group['weightPct'])
-        if group['items']:
-            bpAt(row, sum(i['wtdFeeBp'] for i in group['items'])
-                 if model['priced'] else None)
-            costAt(row, sum(itemCost(i) for i in group['items']))
-            notional = doc.cell(row, at['Notional'])
-            notional.value = sum(i['notional'] for i in group['items'])
-            notional.fmt = '$#,##0'
+        _writeCategoryBand(doc, row, group, len(columns), figures, boldFont, model['priced'])
         for item in group['items']:
             row += 1
-            # by column name, so the order of the columns is theirs alone
-            # to decide (D134); a figure is written below with its format
-            words = {'Categories & Asset Classes': '  ' + item['assetClass'],
-                     'Products': item['name'], 'ISIN': item.get('isin') or None,
-                     'Style': item['style'],
-                     'Vehicle': item['vehicle'],
-                     # the share class and the listing it holds (D208, D218);
-                     # no class letter, hedging or UK reporting (D242)
-                     'Income': item.get('income') or None,
-                     'Issue Currency': item.get('issueCurrency') or None,
-                     'Source': item['source'], 'Liquidity': item['liquidity']}
-            for name, value in words.items():
-                if name in at:
-                    doc.cell(row, at[name]).value = value
-            for column in range(1, len(columns) + 1):
-                cell = doc.cell(row, column)
-                cell.font = bodyFont
-                # The table stands on white rather than on the sheet's
-                # default nothing, so the grid does not show through it and
-                # the block reads as one object (D78).
-                cell.fill = WHITE
-            weightCell(doc.cell(row, at['Allocation (%)']), item['printedPct'])
-            if 'Product Cost' in at:
-                feeCell(doc.cell(row, at['Product Cost']), float(item['productCost']))
-            if includeFees:
-                feeCell(doc.cell(row, at['Mgmt fee']), item['managementFee'])
-            bpAt(row, item['wtdFeeBp'])
-            costAt(row, itemCost(item))
-            notional = doc.cell(row, at['Notional'])
-            notional.value = item['notional']
-            notional.fmt = '$#,##0'
-            if item.get('belowMinimum'):
-                # the sheet says so too: a workbook read away from the page
-                # must not look clean when the page refused to export it (D78)
-                notional.font = {'name': 'Calibri', 'size': 11, 'bold': True,
-                                 'color': BREACH_INK}
-                notional.fill = BREACH_FILL
-
-    row += 1
-    doc.cell(row, 1).value = 'Total'
-    for column in range(1, len(columns) + 1):
-        cell = doc.cell(row, column)
-        cell.font = boldFont
-        cell.fill = WHITE
-        # ruled above and below: the total closes the table, solid black and
-        # thin, so the close is a rule rather than another separator (D78)
-        cell.border = {'top': BLACK_THIN, 'bottom': BLACK_THIN}
-    weightCell(doc.cell(row, at['Allocation (%)']), model['total']['weightPct'])
-    # the blend every row carries, restated where a reader looks for a total
-    if includeFees and model.get('marginal') and model.get('effectiveRate') is not None:
-        feeCell(doc.cell(row, at['Mgmt fee']), model['effectiveRate'])
-    bpAt(row, model['total']['wtdFeeBp'])
-    costAt(row, sum(itemCost(i) for g in model['groups'] for i in g['items']))
-    notional = doc.cell(row, at['Notional'])
-    notional.value = model['total']['notional']
-    notional.fmt = '$#,##0'
-    totalRow = row
-
+            _writeProductLine(doc, row, item, len(columns), figures, bodyFont)
+    totalRow = row + 1
+    _writeImplementationTotal(doc, totalRow, model, len(columns), figures, boldFont)
 
     # one justification throughout, on request: every column left-aligned,
     # its figures included (D143)
@@ -1805,6 +1922,158 @@ def initialMeasures(includeFees: bool = True, deck: bool = False):
     return kept if deck else kept + [COST_MEASURE]
 
 
+def _writeMeasureNames(doc, row, measures, span) -> None:
+    """Each measure's name over its pair, ruled off beneath, in the header's
+    size (D142; it was 10)."""
+    doc.row(row).height = 18
+    for k, (label, _) in enumerate(measures):
+        first = 3 + span * k
+        for column in range(first, first + span):
+            cell = doc.cell(row, column)
+            cell.font = {'name': SANS, 'size': 12, 'bold': True, 'color': NAVY}
+            cell.align = {'horizontal': 'center', 'vertical': 'center'}
+            cell.border = {'bottom': ('thin', NAVY)}
+        doc.cell(row, first).value = label
+        doc.merges.append((row, first, row, first + span - 1))
+
+
+def _writeInitialHeader(doc, row, measures, deck, headFont, initialHead) -> None:
+    heads = ['Categories & Asset Classes', 'Products'] + (
+        ['Long-term', 'Initial'] + (['Change'] if deck else [])) * len(measures)
+    for column, name in enumerate(heads, start=1):
+        cell = doc.cell(row, column)
+        cell.value = name
+        cell.font = headFont
+        cell.fill = initialHead if name == 'Initial' else HEADER_NAVY
+        cell.align = {'horizontal': 'left' if column <= 2 else 'right', 'vertical': 'center'}
+    doc.row(row).height = 20
+
+
+def _summedOrNone(items, field):
+    values = [i.get(field) for i in items]
+    return None if not items or any(v is None for v in values) else sum(values)
+
+
+def _weightedCost(items, field) -> float:
+    """The product cost weighted by *field*'s allocation, in bp."""
+    return sum(i.get(field, 0.0) * float(i['productCost']) for i in items)
+
+
+class _InitialFigures:
+    """How the initial allocation sheet writes one row's figures: per
+    measure, the long-term figure, the initial one and, on the slide, the
+    change between them."""
+    FORMATS = {'pct': '0.00%', 'notional': '$#,##0', 'fee': '0.0', 'cost': '0.0'}
+    UP_INK, DOWN_INK = '1F5FBF', 'B45309'
+
+    def __init__(self, doc, measures, span, deck, bandFill, tint, fonts):
+        self.doc, self.measures, self.span, self.deck = doc, measures, span, deck
+        self.bandFill, self.tint = bandFill, tint
+        self.bodyFont, self.boldFont, self.initialBold, self.breachFont = fonts
+
+    def delta(self, cell, key, now, target, band) -> None:
+        """Initial less long-term, signed, in the measure's unit: points,
+        dollars or bp; a dash where they agree."""
+        cell.fill = BAND if band else WHITE
+        cell.align = {'horizontal': 'right'}
+        small = 0.5 if key == 'notional' else 1e-6
+        if now is None or target is None or abs(now - target) <= small:
+            cell.value = '–'
+            cell.font = {'name': SANS, 'size': 12, 'color': '5B6B7C'}
+            return
+        d = now - target
+        sign = '+' if d > 0 else '−'
+        magnitude = ('${:,.0f}'.format(abs(d)) if key == 'notional'
+                     else '{:.2f}'.format(abs(d)) if key == 'pct' else '{:.1f}'.format(abs(d)))
+        cell.value = sign + magnitude
+        cell.font = {'name': SANS, 'size': 12, 'bold': True,
+                     'color': self.UP_INK if d > 0 else self.DOWN_INK}
+
+    def write(self, rowIndex, longTerm, first, band=False, total=False,
+              breaches=(False, False)) -> None:
+        """One row's pairs: the initial figure first, on the teal - bold
+        where it differs from the long-term one - and the long-term one on
+        the row's own ground (D142); a notional below its product's minimum
+        flagged in either. *breaches* is (long-term, initial)."""
+        for k, (_, key) in enumerate(self.measures):
+            column = 3 + self.span * k
+            if self.deck:
+                self.delta(self.doc.cell(rowIndex, column + 2), key, first[key], longTerm[key], band)
+            # long-term first, then initial (D154; D142 put initial first)
+            for offset, value, flagged in ((0, longTerm[key], breaches[0]),
+                                           (1, first[key], breaches[1])):
+                cell = self.doc.cell(rowIndex, column + offset)
+                if value is not None:
+                    cell.value = value / 100.0 if key == 'pct' else value
+                    cell.fmt = self.FORMATS[key]
+                cell.align = {'horizontal': 'right'}
+                if offset == 0:
+                    cell.fill = BAND if band else WHITE
+                    cell.font = self.boldFont if band or total else self.bodyFont
+                else:
+                    cell.fill = self.bandFill if band else self.tint
+                    moved = (value is not None and longTerm[key] is not None
+                             and abs(value - longTerm[key]) > 1e-9)
+                    cell.font = self.initialBold if band or total or moved else self.bodyFont
+                if key == 'notional' and flagged:
+                    cell.fill = BREACH_FILL
+                    cell.font = self.breachFont
+
+
+def _writeInitialGroup(doc, row, group, figures) -> int:
+    """A category's band and its products' rows from *row*; returns the
+    last row written."""
+    doc.sections.add(row)
+    doc.cell(row, 1).value = group['category']
+    for column in (1, 2):
+        doc.cell(row, column).font = figures.boldFont
+        doc.cell(row, column).fill = BAND
+    items = group['items']
+    figures.write(row, {'pct': _summedOrNone(items, 'printedPct') if items else group['weightPct'],
+                        'notional': sum(i['notional'] for i in items),
+                        'fee': _summedOrNone(items, 'wtdFeeBp'),
+                        'cost': _weightedCost(items, 'printedPct')},
+                  {'pct': _summedOrNone(items, 'initialPct') if items
+                   else group.get('initialWeightPct', 0.0),
+                   'notional': sum(i.get('initialNotional', 0.0) for i in items),
+                   'fee': _summedOrNone(items, 'initialWtdFeeBp'),
+                   'cost': _weightedCost(items, 'initialPct')}, band=True)
+    for item in items:
+        row += 1
+        doc.cell(row, 1).value = '  ' + item['assetClass']
+        doc.cell(row, 2).value = item['name']
+        for column in (1, 2):
+            doc.cell(row, column).font = figures.bodyFont
+            doc.cell(row, column).fill = WHITE
+        figures.write(row, {'pct': item['printedPct'], 'notional': item['notional'],
+                            'fee': item.get('wtdFeeBp'),
+                            'cost': _weightedCost([item], 'printedPct')},
+                      {'pct': item['initialPct'], 'notional': item['initialNotional'],
+                       'fee': item.get('initialWtdFeeBp'),
+                       'cost': _weightedCost([item], 'initialPct')},
+                      breaches=(bool(item.get('belowMinimum')),
+                                bool(item.get('initialBelowMinimum'))))
+    return row
+
+
+def _ruleMeasures(doc, headerRow, totalRow, measureCount, span) -> None:
+    """A light silver rule between one measure's pair and the next, from the
+    measures' names down through the header to the total (D147; it once
+    stopped at the header) - stated on both cells either side, and on a merged
+    name's first cell too, because Excel and PowerPoint both read a merged
+    cell's edges from there."""
+    for rowIndex in range(headerRow - 1, totalRow + 1):
+        for k in range(measureCount - 1):
+            last = 2 + span * (k + 1)
+            following = last + 1
+            columns = [(last, 'right'), (following, 'left')]
+            if rowIndex == headerRow - 1:
+                columns.append((last - span + 1, 'right'))           # the merged name's origin
+            for column, edge in columns:
+                cell = doc.cell(rowIndex, column)
+                cell.border = dict(cell.border or {}, **{edge: MEASURE_RULE})
+
+
 def buildInitialAllocationDoc(model: dict, includeFees: bool = True, proposalId=None,
                               deck: bool = False):
     """A private-markets book's initial allocation against its long-term
@@ -1832,7 +2101,6 @@ def buildInitialAllocationDoc(model: dict, includeFees: bool = True, proposalId=
     initialBold = ({'name': SANS, 'size': 12, 'bold': True} if deck
                    else {'name': SANS, 'size': 12, 'bold': True, 'color': INITIAL_HEAD})
     breachFont = {'name': SANS, 'size': 11, 'bold': True, 'color': BREACH_INK}
-    formats = {'pct': '0.00%', 'notional': '$#,##0', 'fee': '0.0', 'cost': '0.0'}
     # the slide gives each measure a third column, the change from long-term
     # to initial, in place of the green (D152, style 3 of
     # proposals/initial-allocation-slide-styles.html)
@@ -1848,136 +2116,28 @@ def buildInitialAllocationDoc(model: dict, includeFees: bool = True, proposalId=
     preamble.append(['Held Until Called', ' · '.join(
         '{:.2f}% {} (${:,.0f})'.format(h['weightPct'], h['category'], h['notional'])
         for h in committed['held'])])
-    row = 0
-    for label, value in preamble:
-        row += 1
-        doc.cell(row, 1).value = label
-        doc.cell(row, 1).font = boldFont
-        doc.cell(row, 2).value = value
-        doc.cell(row, 2).font = bodyFont
+    row = _writePreamble(doc, preamble, boldFont, bodyFont)
     row += 2                                         # a blank line, then the measures
-
-    # each measure's name over its pair, ruled off beneath, in the header's
-    # size (D142; it was 10)
-    doc.row(row).height = 18
-    for k, (label, _) in enumerate(measures):
-        first = 3 + span * k
-        for column in range(first, first + span):
-            cell = doc.cell(row, column)
-            cell.font = {'name': SANS, 'size': 12, 'bold': True, 'color': NAVY}
-            cell.align = {'horizontal': 'center', 'vertical': 'center'}
-            cell.border = {'bottom': ('thin', NAVY)}
-        doc.cell(row, first).value = label
-        doc.merges.append((row, first, row, first + span - 1))
+    _writeMeasureNames(doc, row, measures, span)
     headerRow = row + 1
-    row = headerRow
-    heads = ['Categories & Asset Classes', 'Products'] + (
-        ['Long-term', 'Initial'] + (['Change'] if deck else [])) * len(measures)
-    for column, name in enumerate(heads, start=1):
-        cell = doc.cell(row, column)
-        cell.value = name
-        cell.font = headFont
-        cell.fill = head if name == 'Initial' else HEADER_NAVY
-        cell.align = {'horizontal': 'left' if column <= 2 else 'right', 'vertical': 'center'}
-    doc.row(row).height = 20
+    _writeInitialHeader(doc, headerRow, measures, deck, headFont, head)
     doc.freeze = 'A' + str(headerRow + 1)
 
-    band_ = band
-    upInk, downInk = '1F5FBF', 'B45309'
-
-    def delta(cell, key, now, target, band):
-        """Initial less long-term, signed, in the measure's unit: points,
-        dollars or bp; a dash where they agree."""
-        cell.fill = BAND if band else WHITE
-        cell.align = {'horizontal': 'right'}
-        small = 0.5 if key == 'notional' else 1e-6
-        if now is None or target is None or abs(now - target) <= small:
-            cell.value = '–'
-            cell.font = {'name': SANS, 'size': 12, 'color': '5B6B7C'}
-            return
-        d = now - target
-        sign = '+' if d > 0 else '−'
-        magnitude = ('${:,.0f}'.format(abs(d)) if key == 'notional'
-                     else '{:.2f}'.format(abs(d)) if key == 'pct' else '{:.1f}'.format(abs(d)))
-        cell.value = sign + magnitude
-        cell.font = {'name': SANS, 'size': 12, 'bold': True,
-                     'color': upInk if d > 0 else downInk}
-
-    def figures(rowIndex, longTerm, first, band=False, total=False, breaches=(False, False)):
-        """One row's pairs: the initial figure first, on the teal - bold
-        where it differs from the long-term one - and the long-term one on
-        the row's own ground (D142); a notional below its product's minimum
-        flagged in either. *breaches* is (long-term, initial)."""
-        for k, (_, key) in enumerate(measures):
-            column = 3 + span * k
-            if deck:
-                delta(doc.cell(rowIndex, column + 2), key, first[key], longTerm[key], band)
-            # long-term first, then initial (D154; D142 put initial first)
-            for offset, value, flagged in ((0, longTerm[key], breaches[0]),
-                                           (1, first[key], breaches[1])):
-                cell = doc.cell(rowIndex, column + offset)
-                if value is not None:
-                    cell.value = value / 100.0 if key == 'pct' else value
-                    cell.fmt = formats[key]
-                cell.align = {'horizontal': 'right'}
-                if offset == 0:
-                    cell.fill = BAND if band else WHITE
-                    cell.font = boldFont if band or total else bodyFont
-                else:
-                    cell.fill = band_ if band else tint
-                    moved = (value is not None and longTerm[key] is not None
-                             and abs(value - longTerm[key]) > 1e-9)
-                    cell.font = initialBold if band or total or moved else bodyFont
-                if key == 'notional' and flagged:
-                    cell.fill = BREACH_FILL
-                    cell.font = breachFont
-
-    def summed(items, field):
-        values = [i.get(field) for i in items]
-        return None if not items or any(v is None for v in values) else sum(values)
-
-    def costs(items, field):
-        """The product cost weighted by *field*'s allocation, in bp."""
-        return sum(i.get(field, 0.0) * float(i['productCost']) for i in items)
-
-    allItems = [i for g in model['groups'] for i in g['items']]
-
+    figures = _InitialFigures(doc, measures, span, deck, band, tint,
+                              (bodyFont, boldFont, initialBold, breachFont))
+    row = headerRow
     for group in model['groups']:
-        row += 1
-        doc.sections.add(row)
-        doc.cell(row, 1).value = group['category']
-        for column in (1, 2):
-            doc.cell(row, column).font = boldFont
-            doc.cell(row, column).fill = BAND
-        items = group['items']
-        figures(row, {'pct': summed(items, 'printedPct') if items else group['weightPct'],
-                      'notional': sum(i['notional'] for i in items),
-                      'fee': summed(items, 'wtdFeeBp'), 'cost': costs(items, 'printedPct')},
-                {'pct': summed(items, 'initialPct') if items
-                 else group.get('initialWeightPct', 0.0),
-                 'notional': sum(i.get('initialNotional', 0.0) for i in items),
-                 'fee': summed(items, 'initialWtdFeeBp'),
-                 'cost': costs(items, 'initialPct')}, band=True)
-        for item in items:
-            row += 1
-            doc.cell(row, 1).value = '  ' + item['assetClass']
-            doc.cell(row, 2).value = item['name']
-            for column in (1, 2):
-                doc.cell(row, column).font = bodyFont
-                doc.cell(row, column).fill = WHITE
-            figures(row, {'pct': item['printedPct'], 'notional': item['notional'],
-                          'fee': item.get('wtdFeeBp'), 'cost': costs([item], 'printedPct')},
-                    {'pct': item['initialPct'], 'notional': item['initialNotional'],
-                     'fee': item.get('initialWtdFeeBp'), 'cost': costs([item], 'initialPct')},
-                    breaches=(bool(item.get('belowMinimum')),
-                              bool(item.get('initialBelowMinimum'))))
+        row = _writeInitialGroup(doc, row + 1, group, figures)
     row += 1
+    allItems = [i for g in model['groups'] for i in g['items']]
     doc.cell(row, 1).value = 'Total'
-    figures(row, {'pct': model['total']['weightPct'], 'notional': model['total']['notional'],
-                  'fee': model['total'].get('wtdFeeBp'), 'cost': costs(allItems, 'printedPct')},
-            {'pct': initial['total']['weightPct'], 'notional': initial['total']['notional'],
-             'fee': initial['total'].get('wtdFeeBp'), 'cost': costs(allItems, 'initialPct')},
-            total=True)
+    figures.write(row, {'pct': model['total']['weightPct'], 'notional': model['total']['notional'],
+                        'fee': model['total'].get('wtdFeeBp'),
+                        'cost': _weightedCost(allItems, 'printedPct')},
+                  {'pct': initial['total']['weightPct'], 'notional': initial['total']['notional'],
+                   'fee': initial['total'].get('wtdFeeBp'),
+                   'cost': _weightedCost(allItems, 'initialPct')},
+                  total=True)
     for column in range(1, count + 1):
         cell = doc.cell(row, column)
         cell.border = {'top': BLACK_THIN, 'bottom': BLACK_THIN}
@@ -1985,22 +2145,7 @@ def buildInitialAllocationDoc(model: dict, includeFees: bool = True, proposalId=
             cell.font = boldFont
             cell.fill = WHITE
     totalRow = row
-
-    # a light silver rule between one measure's pair and the next, from the
-    # measures' names down through the header to the total (D147; D142 kept
-    # it off the header) - stated on both cells either side, and on a merged
-    # name's first cell too, because Excel and PowerPoint both read a merged
-    # cell's edges from there
-    for rowIndex in range(headerRow - 1, totalRow + 1):
-        for k in range(len(measures) - 1):
-            last = 2 + span * (k + 1)
-            following = last + 1
-            columns = [(last, 'right'), (following, 'left')]
-            if rowIndex == headerRow - 1:
-                columns.append((last - span + 1, 'right'))           # the merged name's origin
-            for column, edge in columns:
-                cell = doc.cell(rowIndex, column)
-                cell.border = dict(cell.border or {}, **{edge: MEASURE_RULE})
+    _ruleMeasures(doc, headerRow, totalRow, len(measures), span)
 
     doc = houseFaces(doc)
     floors = [INITIAL_WIDTHS['names'], INITIAL_WIDTHS['products']] + [
