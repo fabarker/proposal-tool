@@ -151,7 +151,8 @@ Add a line to the speaker notes of your own slide:
 | `tool: when casp` | when the proposal is priced by CASP: Fee Summary, Advisory Fee Schedule and the notes |
 | `tool: when product pricing` | when the proposal is priced product by product, not by CASP |
 | `tool: when strategic` | when the proposal keeps the strategic allocation (not a custom portfolio, nor custom sleeves that move a weight) |
-| `tool: when private markets` | when the proposal holds private markets |
+| `tool: when private markets` | when the proposed portfolio has weight in Private Equity & Other Private Assets. Where the allocation leaves them out (ex-Alts) or their weight is 0 - a custom sleeve or a custom portfolio's included - the slide is taken out. Mark each slide of a set: every slide carrying the line goes or stays together |
+| `tool: when base currency USD` | when the proposal's base currency is USD (or GBP, EUR, and so on: any base currency the tool offers). A line may name several - `tool: when base currency USD, GBP` - and the slide is kept for any of them. One slide per currency, each marked with its own, leaves the proposal the one in its base currency (D294) |
 | `tool: template only` | never: for notes to yourself, as on this placeholder's style slide |
 
 A slide may carry several `tool:` lines, one to a line, and fields or an area

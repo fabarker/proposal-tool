@@ -32,8 +32,9 @@ tool's slides go where the template marks them, and nowhere else:
   named - an empty rectangle - is the place the tool draws that doughnut
   itself, in the brand's colours (D280);
 * a CONDITION, a notes line ``tool: when fees`` (``casp``, ``strategic``,
-  ``private markets``), keeps its slide only for a proposal it applies to,
-  and ``tool: template only`` keeps it out of every deck.
+  ``private markets``, ``base currency USD``), keeps its slide only for a
+  proposal it applies to, and ``tool: template only`` keeps it out of every
+  deck.
 
 A slide without a mark comes out as it went in. A marker whose slide does
 not apply is taken out, and so is a slide whose area has nothing to draw. A
@@ -80,6 +81,9 @@ AREAS = ('comparing-allocations', 'risk-return', 'fee-ladder', 'assumptions', 'i
 CHARTS = ('benchmark-mix',)
 #: what a slide's presence may turn on
 CONDITIONS = ('fees', 'casp', 'product pricing', 'strategic', 'private markets')
+#: a condition naming base currencies - "base currency USD", or several
+#: "base currency USD, GBP" - holds where the proposal's is one of them (D294)
+BASE_CURRENCY = 'base currency'
 TEMPLATE_ONLY = 'template only'
 #: the figures a field may ask for
 FIELDS = ('weightedCost', 'advisoryFee', 'productCost', 'totalCost', 'initialCost',
@@ -245,12 +249,18 @@ class TemplateSlide:
                 self.templateOnly = True
             elif mark.startswith('when '):
                 condition = mark[len('when '):]
-                if condition in CONDITIONS:
+                if condition.startswith(BASE_CURRENCY):
+                    codes, problem = _baseCurrencyCondition(condition)
+                    if problem:
+                        problems.append('Slide {}: "tool: {}" {}'.format(number, mark, problem))
+                    else:
+                        self.conditions.append('{} {}'.format(BASE_CURRENCY, ', '.join(codes)))
+                elif condition in CONDITIONS:
                     self.conditions.append(condition)
                 else:
                     problems.append('Slide {}: "tool: {}" asks for a condition the tool does '
-                                    'not know; it knows when {}.'.format(
-                                        number, mark, ', when '.join(CONDITIONS)))
+                                    'not know; it knows when {}, and when {} USD.'.format(
+                                        number, mark, ', when '.join(CONDITIONS), BASE_CURRENCY))
             elif mark in SLIDES:
                 if self.marker and self.marker != mark:
                     problems.append('Slide {}: one marker to a slide, and it has two '
@@ -291,9 +301,42 @@ class TemplateSlide:
 
     def keepFor(self, context: dict) -> bool:
         """Whether the slide is delivered for a proposal described by
-        *context* (condition -> bool): never a template-only slide, and a
-        conditioned one only where every condition holds."""
-        return not self.templateOnly and all(context.get(c) for c in self.conditions)
+        *context* (condition -> bool, and ``baseCurrency``): never a
+        template-only slide, and a conditioned one only where every condition
+        holds."""
+        return not self.templateOnly and all(_holds(c, context) for c in self.conditions)
+
+
+def _holds(condition, context) -> bool:
+    """Whether one of a slide's conditions holds for *context*."""
+    if condition.startswith(BASE_CURRENCY + ' '):
+        return context.get('baseCurrency') in condition[len(BASE_CURRENCY) + 1:].split(', ')
+    return bool(context.get(condition))
+
+
+def _baseCurrencies():
+    """The base currencies the tool offers, or None where they cannot be read
+    (the check then takes any three letters)."""
+    try:
+        from . import rules
+        return list(rules._derived()['CURRENCIES'])
+    except Exception:                                   # noqa: BLE001 - the check still runs
+        return None
+
+
+def _baseCurrencyCondition(condition):
+    """The codes a base currency condition names, upper-cased and in the
+    order given, and what is wrong with it, as ``(codes, problem)``."""
+    given = condition[len(BASE_CURRENCY):].replace(',', ' ').upper().split()
+    if not given:
+        return [], 'names no base currency: write it as "tool: when base currency USD".'
+    known = _baseCurrencies()
+    wrong = [c for c in given if (c not in known if known is not None
+                                  else not re.fullmatch(r'[A-Z]{3}', c))]
+    if wrong:
+        return [], 'names {} - not a base currency the tool offers{}.'.format(
+            ', '.join(wrong), ': it offers ' + ', '.join(known) if known else '')
+    return list(dict.fromkeys(given)), None
 
 
 # ---- the template --------------------------------------------------------------

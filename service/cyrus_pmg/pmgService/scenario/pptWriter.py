@@ -2099,12 +2099,14 @@ def fieldValues(model: dict, mandate, proposalId: str = None, priced: bool = Tru
     return values
 
 
-def deckContext(model: dict, feeSchedule: str = None) -> dict:
+def deckContext(model: dict, feeSchedule: str = None, baseCurrency: str = None) -> dict:
     """What a template's conditions are tested against (D174): priced at
     all; priced by CASP, the marginal ladder; strategic, a proposal that
-    keeps the strategic allocation; and holding private markets."""
+    keeps the strategic allocation; holding private markets; and the base
+    currency (D294)."""
     priced = feeSchedule is not None
-    return {'fees': priced,
+    return {'baseCurrency': baseCurrency,
+            'fees': priced,
             'casp': priced and fees.isMarginal(feeSchedule),
             # priced product by product, not by the CASP ladder (D244)
             'product pricing': priced and not fees.isMarginal(feeSchedule),
@@ -2177,7 +2179,7 @@ def _writeOnTemplate(path, basis, mandate, results, model, assets, includeFees, 
             _renderPlan(slide, plan)
         return True
 
-    template.place(built, order, deckContext(model, feeSchedule),
+    template.place(built, order, deckContext(model, feeSchedule, basis.currency),
                    fieldValues(model, mandate, proposalId, includeFees, otherCharges,
                                basis=basis, results=results), drawArea)
     presentation = template.presentation

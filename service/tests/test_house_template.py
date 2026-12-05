@@ -335,6 +335,86 @@ def test_a_slide_whose_condition_fails_is_taken_out(tmp_path, monkeypatch):
     assert 'Never' not in priced + unpriced
 
 
+def test_private_markets_slides_go_from_a_proposal_that_holds_none(tmp_path, monkeypatch):
+    """A set of slides marked `tool: when private markets` is for a proposal
+    whose Private Equity & Other Private Assets line has weight. One whose
+    allocation leaves it out - ex-Alts - is delivered without any of them,
+    and the slides around them close up."""
+    import test_initial_allocation as ia
+
+    def edit(prs):
+        _ownSlide(prs, 'Private markets: the commitment', 'tool: when private markets')
+        _ownSlide(prs, 'Private markets: how capital is called',
+                  'Keep this short.\ntool: when private markets')
+        _ownSlide(prs, 'Closing thoughts')
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, _template(tmp_path, edit))
+    held = _titles(Presentation(io.BytesIO(_deck())))
+    assert held[-3:] == ['Private markets: the commitment', 'Private markets: how capital is called',
+                         'Closing thoughts']
+
+    basis, plain = ia._book('USD', 'USD|Moderate|ex-Alts|0')
+    private = sum(c['weightPct'] for c in plain['categories']
+                  if rules.sleeveCategory(c['name']) == rules.PRIVATE_FUNDED_FROM)
+    assert private == 0
+    deck = writeDeck(basis, MANDATE, [plain], ia._sleeves(plain), rules.AUTO_SLEEVE_CATEGORIES,
+                     ia.VARIANT, False, 'CASP', 'PMG Target', True, False,
+                     assets=assetEstimates.forSlice('USD', 'Hedged'), proposalId=UID,
+                     otherCharges=CHARGES)
+    none = _titles(Presentation(io.BytesIO(deck)))
+    assert not [t for t in none if t and t.startswith('Private markets')]
+    assert none[-1] == 'Closing thoughts'
+
+
+def test_a_slide_for_a_base_currency_goes_to_proposals_in_it_alone(tmp_path, monkeypatch):
+    """D294: `tool: when base currency USD` keeps a slide for a proposal whose
+    base currency is USD, and takes it out of every other; a line may name
+    several, in any case, with or without commas."""
+    import test_initial_allocation as ia
+
+    def edit(prs):
+        _ownSlide(prs, 'Our USD platform', 'tool: when base currency USD')
+        _ownSlide(prs, 'Our GBP platform', 'tool: when base currency GBP')
+        _ownSlide(prs, 'Our EUR platform', 'Say it in euros.\ntool: when base currency eur')
+        _ownSlide(prs, 'Dollar or sterling', 'tool: when base currency USD, GBP')
+        _ownSlide(prs, 'Closing thoughts')
+    path = _template(tmp_path, edit)
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, path)
+    found = houseTemplate.report(path)
+    assert found['problems'] == []
+    conditions = [c for slide in found['slides'] for c in slide['conditions']
+                  if c.startswith('base currency')]
+    assert conditions == ['base currency USD', 'base currency GBP', 'base currency EUR',
+                          'base currency USD, GBP']
+
+    usd = _titles(Presentation(io.BytesIO(_deck())))
+    assert usd[-3:] == ['Our USD platform', 'Dollar or sterling', 'Closing thoughts']
+    assert 'Our GBP platform' not in usd and 'Our EUR platform' not in usd
+
+    basis, book = ia._book('EUR', 'EUR|Higher Risk|Full|0')
+    deck = writeDeck(basis, MANDATE, [book], ia._sleeves(book), rules.AUTO_SLEEVE_CATEGORIES,
+                     ia.VARIANT, False, 'CASP', 'PMG Target', True, False,
+                     assets=assetEstimates.forSlice('EUR', 'Hedged'), proposalId=UID,
+                     otherCharges=CHARGES)
+    eur = Presentation(io.BytesIO(deck))
+    titles = _titles(eur)
+    assert titles[-2:] == ['Our EUR platform', 'Closing thoughts']
+    assert not [t for t in titles if t in ('Our USD platform', 'Our GBP platform',
+                                           'Dollar or sterling')]
+    # the tool's line comes off the notes, the slide's own stays
+    kept = next(s for s, t in zip(eur.slides, titles) if t == 'Our EUR platform')
+    assert _notes(kept).strip() == 'Say it in euros.'
+
+
+def test_a_base_currency_the_tool_does_not_offer_is_named_by_the_check(tmp_path):
+    def edit(prs):
+        _ownSlide(prs, 'Typo', 'tool: when base currency USDD')
+        _ownSlide(prs, 'Nothing named', 'tool: when base currency')
+    found = houseTemplate.report(_template(tmp_path, edit))
+    assert any('USDD - not a base currency the tool offers: it offers' in p and 'USD' in p
+               for p in found['problems'])
+    assert any('names no base currency' in p for p in found['problems'])
+
+
 def test_the_marks_order_is_the_decks_order(tmp_path, monkeypatch):
     # the assumptions' marker moved up to sit before the allocation's
     path = _template(tmp_path, lambda prs: _moveSlide(prs, 12, 2))
