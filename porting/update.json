@@ -1,28 +1,11 @@
 {
-  "from": "d4dd9bb",
-  "to": "74f3046",
+  "from": "74f3046",
+  "to": "e629687",
   "write": [
-    "package/feeCard.py",
-    "package/overlayRules.py",
-    "package/pptWriter.py",
-    "package/products.py",
-    "package/proposalRegister.py",
-    "package/rules.py",
-    "package/sheetDoc.py",
-    "package/sleeveRepo.py",
-    "package/workbook.py",
-    "page/proposalTool.html",
-    "page/static/js/api.js",
-    "page/static/js/boot.js",
-    "page/static/js/core.js",
-    "page/static/js/customPortfolio.js",
-    "page/static/js/implementation.js",
-    "page/static/js/picker.js",
-    "page/static/js/repository.js"
+    "package/houseTemplate.py",
+    "package/pptWriter.py"
   ],
-  "delete": [
-    "page/static/js/proposalTool.js"
-  ],
-  "routerBlock": true,
-  "bytes": 131133
+  "delete": [],
+  "routerBlock": false,
+  "bytes": 50768
 }
