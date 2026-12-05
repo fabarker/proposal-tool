@@ -12,7 +12,7 @@ Everything the Proposal Tool has put on Poros, as 23 commits in a deliberate ord
 
 The project with the uncommitted work is on your other machine, which I cannot reach. So I did not read its changes directly. I rebuilt them from this repository's own record of the port:
 
-- **The package and the page** are exact. I laid out the files as Poros holds them after the last update you ran (the same check that proves every update): 61 files in the package folder and 8 in the page folder.
+- **The package and the page** are exact. I laid out the files as Poros holds them after the last update you ran (the same check that proves every update): 61 files in the package folder and 14 in the page folder, counting the page's script as the seven files it became in the update that split it.
 - **The edits to Poros's own files** come from the porting guide and the notes of each port: the router, the entitlement module, the page route, the header link, the settings and the requirements.
 - **The order** is tested. I rebuilt the package commit by commit and imported every module at each step; all 16 package commits import cleanly on top of the ones before.
 
@@ -55,7 +55,7 @@ No commit message mentions where the code came from, and none carries a sign-off
 | [C20](#c20) | Add Proposal Tool settings to the dashboard defaults | 1 | Only if changed |
 | [C21](#c21) | Add the Proposal Tool's reference data | 4 | Your decision |
 | | **The page, and the link to it** | | |
-| [C22](#c22) | Add the Proposal Tool page | 8 | New files, whole |
+| [C22](#c22) | Add the Proposal Tool page | 14 | New files, whole |
 | [C23](#c23) | Serve the Proposal Tool page and link it from the dashboard | 2 | Part of an existing file |
 
 ---
@@ -703,7 +703,7 @@ built from. The service reads both and writes neither.
 
 ### C22 · Add the Proposal Tool page
 
-*New files, whole · 8 files*
+*New files, whole · 14 files*
 
 **Purpose.** The whole front end as one page folder, following the project's one-folder-per-page convention.
 
@@ -713,7 +713,13 @@ built from. The service reads both and writes neither.
 
 - `src/cyrus_pmg/dashboard/proposalTool/proposalTool.html`
 - `src/cyrus_pmg/dashboard/proposalTool/static/css/proposalTool.css`
-- `src/cyrus_pmg/dashboard/proposalTool/static/js/proposalTool.js`
+- `src/cyrus_pmg/dashboard/proposalTool/static/js/api.js`
+- `src/cyrus_pmg/dashboard/proposalTool/static/js/boot.js`
+- `src/cyrus_pmg/dashboard/proposalTool/static/js/core.js`
+- `src/cyrus_pmg/dashboard/proposalTool/static/js/customPortfolio.js`
+- `src/cyrus_pmg/dashboard/proposalTool/static/js/implementation.js`
+- `src/cyrus_pmg/dashboard/proposalTool/static/js/picker.js`
+- `src/cyrus_pmg/dashboard/proposalTool/static/js/repository.js`
 - `src/cyrus_pmg/dashboard/proposalTool/static/fonts/goldman-sans-regular.woff2`
 - `src/cyrus_pmg/dashboard/proposalTool/static/fonts/gs-sans-condensed-variable.woff2`
 - `src/cyrus_pmg/dashboard/proposalTool/static/fonts/gs-sans-variable.woff2`
@@ -725,8 +731,8 @@ built from. The service reads both and writes neither.
 ```text
 Add the Proposal Tool page
 
-The page, its stylesheet and script, and the web fonts it uses. It calls
-the /scenario endpoints through the dashboard's API proxy.
+The page, its stylesheet and scripts, and the web fonts it uses. It
+calls the /scenario endpoints through the dashboard's API proxy.
 ```
 
 <a id="c23"></a>
@@ -794,7 +800,7 @@ Nothing in the project changes in this stage.
 I could not read that machine, so this stage is where the plan meets the real changes. Do not skip it.
 
 - **B1.** In the Commit window, click the eye icon, **Group By › Directory**, and expand **Changes** and **Unversioned Files**.
-- **B2.** Check the two new folders. PyCharm prints the number of files beside each folder: `pmgService\scenario` should show **61 files** (including 5 under `fonts`), and `dashboard\proposalTool` should show **8 files**.
+- **B2.** Check the two new folders. PyCharm prints the number of files beside each folder: `pmgService\scenario` should show **61 files** (including 5 under `fonts`), and `dashboard\proposalTool` should show **14 files**.
 - **B3.** Check the changed files the project already had. Expect `pmgEntitlement.py`, `dashboardRouter.py` and `dashboardFrontend.py`, and perhaps `index.html`, `dashboard.env.defaults` and a requirements file. Double-click each one to open its diff, and compare what you see with **Which parts** in its commit (C01, C18, C19, C20, C23).
 - **B4.** Deal with everything else using the table [What stays out](#what-stays-out). For a file that must never be committed, right-click it and choose **Add to .git/info/exclude** (in some versions it sits under the **Git** submenu). That hides it on this machine only and changes nothing in the shared project.
 - **B5.** If a folder shows fewer files than the plan says, Git is probably ignoring some. In the Project window (<kbd>Alt</kbd>+<kbd>1</kbd>) ignored files are shown in a dull olive colour. Stop here and tell me which ones; they need adding by hand or they will be left out of every commit.
@@ -888,7 +894,7 @@ This is a complete, self-contained briefing for an agent such as Claude Opus in 
 - Do stage A step 2 yourself first, the folder copy in Explorer. It costs a minute and is the one safeguard that does not depend on the agent.
 - The briefing never says where the code came from, so nothing about that is sent to the chat service.
 
-The same text, on its own, is in `poros-commit-plan.txt` beside this file. Everything inside the block below is the briefing (765 lines); the copy button at the block's top right takes all of it.
+The same text, on its own, is in `poros-commit-plan.txt` beside this file. Everything inside the block below is the briefing (771 lines); the copy button at the block's top right takes all of it.
 
 ```text
 BRIEF: commit the Proposal Tool work in this repository as a planned series of commits, then push
@@ -959,7 +965,7 @@ Record: the branch name (call it WORK), the current HEAD hash (call it BASE), th
 
 Then reconcile what is really there against section 9, and show me the result as three lists:
 
-  A. Every planned file, marked present or missing. Counts to expect: 61 files under src/cyrus_pmg/pmgService/scenario/ (52 Python modules, 4 data files, 5 fonts under fonts/), 8 files under src/cyrus_pmg/dashboard/proposalTool/, and the changed existing files named in C18, C19 and C23.
+  A. Every planned file, marked present or missing. Counts to expect: 61 files under src/cyrus_pmg/pmgService/scenario/ (52 Python modules, 4 data files, 5 fonts under fonts/), 14 files under src/cyrus_pmg/dashboard/proposalTool/, and the changed existing files named in C18, C19 and C23.
   B. Every changed or untracked file that is NOT in the plan.
   C. Every planned file that git IGNORES (it appears only in the --ignored listing, or git check-ignore -v <path> names a rule). An ignored file would silently fall out of the backup and out of the commits.
 
@@ -1003,7 +1009,7 @@ Otherwise show me the three lists and ask me to confirm before Phase 1.
      git rev-parse HEAD                   (call this SNAP)
      git show --stat --format="%h %s" HEAD
      git ls-tree -r --name-only HEAD -- src/cyrus_pmg/pmgService/scenario      (61 lines)
-     git ls-tree -r --name-only HEAD -- src/cyrus_pmg/dashboard/proposalTool   (8 lines)
+     git ls-tree -r --name-only HEAD -- src/cyrus_pmg/dashboard/proposalTool   (14 lines)
    If a count is short, a file was ignored or missed: stop.
 
 6. Return to the working branch:
@@ -1556,12 +1562,18 @@ built from. The service reads both and writes neither.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
-C22  [whole new files]  8 files
+C22  [whole new files]  14 files
 
 Files:
   src/cyrus_pmg/dashboard/proposalTool/proposalTool.html
   src/cyrus_pmg/dashboard/proposalTool/static/css/proposalTool.css
-  src/cyrus_pmg/dashboard/proposalTool/static/js/proposalTool.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/api.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/boot.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/core.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/customPortfolio.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/implementation.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/picker.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/repository.js
   src/cyrus_pmg/dashboard/proposalTool/static/fonts/goldman-sans-regular.woff2
   src/cyrus_pmg/dashboard/proposalTool/static/fonts/gs-sans-condensed-variable.woff2
   src/cyrus_pmg/dashboard/proposalTool/static/fonts/gs-sans-variable.woff2
@@ -1572,8 +1584,8 @@ Commit message (use exactly, between the markers):
 <<<MESSAGE
 Add the Proposal Tool page
 
-The page, its stylesheet and script, and the web fonts it uses. It calls
-the /scenario endpoints through the dashboard's API proxy.
+The page, its stylesheet and scripts, and the web fonts it uses. It
+calls the /scenario endpoints through the dashboard's API proxy.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
@@ -1650,7 +1662,7 @@ Tell me you cannot run git here, then lead me through these steps one at a time.
 
   1. Stop the three run configurations. Copy the whole project folder in Windows Explorer to a new folder beside it.
   2. Commit window (Alt+0), gear icon, Commit Checks: untick Reformat code, Rearrange code, Optimize imports, Cleanup, Analyze code and Check TODO.
-  3. Compare the Changes and Unversioned Files lists with section 9. Expect 61 files in the scenario folder and 8 in the proposalTool folder. For databases and other leftovers: right-click, Add to .git/info/exclude.
+  3. Compare the Changes and Unversioned Files lists with section 9. Expect 61 files in the scenario folder and 14 in the proposalTool folder. For databases and other leftovers: right-click, Add to .git/info/exclude.
   4. Main menu, Git, New Branch: backup/proposal-tool-snapshot, with Checkout branch ticked. In the Commit window tick everything, including Unversioned Files; message "SNAPSHOT of uncommitted work - local backup only, never push"; press Commit (never Commit and Push). Confirm the commit in the Git window (Alt+9), Log tab.
   5. Branch widget: check out the working branch again. Git, Fetch. Then Git, Update Project (Ctrl+T), Merge.
   6. Git, Merge: choose backup/proposal-tool-snapshot, Modify options, tick --squash, Merge. If a Conflicts window opens: choose Merge for each file; the LEFT pane is the remote's code and the RIGHT pane is my work; keep both sides; never press Accept Yours or Accept Theirs for an existing file.

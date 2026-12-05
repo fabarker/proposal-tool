@@ -259,9 +259,9 @@ browser ──► Flask :8001 (host: dashboardFrontend.py)
 
 | File | Size | Notes |
 |---|---:|---|
-| `proposalTool.html` | 13,078 B | Loads `/static/js/accessGate.js` then `/static/js/globals.js` (absolute, the host's files), then `static/js/proposalTool.js` at the end of `<body>`. Stylesheet by relative `href`. |
+| `proposalTool.html` | 13,078 B | Loads `/static/js/accessGate.js` then `/static/js/globals.js` (absolute, the host's files), then the page's seven scripts under `static/js/` at the end of `<body>`, in order (D292). Stylesheet by relative `href`. |
 | `static/css/proposalTool.css` | 167,896 B | 83 tokens on `:root`; `@font-face` `src:url("../fonts/…")` (Verified). |
-| `static/js/proposalTool.js` | 510,977 B | One file, `'use strict'`; four IIFEs concatenated in load-bearing order (core → picker → implementation → repository) plus a boot block. |
+| `static/js/*.js` | 7 files | One per part of the page, each the file in `generator/js/` as it stands, loaded in load-bearing order: `api.js` (the helper every call goes through), `core.js` (defines `App`), `picker.js`, `implementation.js`, `customPortfolio.js`, `repository.js` (each one block attaching to `App`), `boot.js`. Until D292 these were joined into one `proposalTool.js`. |
 | `static/fonts/*.woff2` | 5 files, ~235 KB | goldman-sans-regular, gs-sans-variable, gs-sans-condensed-variable, roboto-regular, roboto-medium. |
 
 The folder is **generated**: `python3 generator/build_styles.py`, run from `proposal-tool/`, writes it
@@ -604,7 +604,7 @@ a register starts empty); `.DS_Store` files; `service/weo_2026_1.csv`; the mirro
 |---|---|---|
 | `proposalTool/proposalTool.html` | `src/cyrus_pmg/dashboard/proposalTool/proposalTool.html` | COPY |
 | `proposalTool/static/css/proposalTool.css` | `…/proposalTool/static/css/proposalTool.css` | COPY |
-| `proposalTool/static/js/proposalTool.js` | `…/proposalTool/static/js/proposalTool.js` | COPY |
+| `proposalTool/static/js/*.js` (7) | `…/proposalTool/static/js/` | COPY |
 | `proposalTool/static/fonts/*.woff2` (5) | `…/proposalTool/static/fonts/` | COPY |
 | `service/cyrus_pmg/pmgService/scenario/*.py` (31) | `src/cyrus_pmg/pmgService/scenario/` | COPY |
 | `service/cyrus_pmg/pmgService/scenario/fonts/*.ttf` (5) | `src/cyrus_pmg/pmgService/scenario/fonts/` | COPY |
@@ -901,7 +901,7 @@ substitution. It is not part of this port.
 
 ```bash
 curl -s  http://localhost:8001/proposalTool/proposalTool.html | head -3
-curl -s  http://localhost:8001/proposalTool/static/js/proposalTool.js | head -1      # 'use strict';
+curl -s  http://localhost:8001/proposalTool/static/js/api.js | head -1             # 'use strict';
 curl -sI http://localhost:8001/proposalTool/static/fonts/gs-sans-variable.woff2 | head -1
 curl -s  http://localhost:8002/health        # the host's PMG_SVC_PORT
 ```
@@ -1390,7 +1390,7 @@ nav for users.
 
 **Serving and gate**
 
-1. `GET /proposalTool/proposalTool.html`, `…/static/js/proposalTool.js`, `…/static/css/proposalTool.css`
+1. `GET /proposalTool/proposalTool.html`, each of `…/static/js/*.js`, `…/static/css/proposalTool.css`
    and one font return 200 to an allowlisted user; unauthenticated returns the host's login redirect.
 2. `GET /api/whoami` returns the identity; the page shows no sign-in overlay for an allowlisted user.
 3. A user not on the access list gets the host's access-denied card; `/api/…` gets 403 `{error}`.

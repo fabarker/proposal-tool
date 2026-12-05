@@ -199,7 +199,7 @@ def test_the_card_is_styled_in_both_copies_of_the_page():
             assert rule in css, rule
         for gone in ('.cf-grid', '.rc-id-blank', '.rate-grid tr.off'):
             assert gone not in css, gone
-    for parts in (('proposalTool', 'static', 'js', 'proposalTool.js'),
-                  ('service', 'cyrus_pmg', 'dashboard', 'proposalTool', 'static', 'js', 'proposalTool.js')):
+    for parts in (('proposalTool', 'static', 'js', 'implementation.js'),
+                  ('service', 'cyrus_pmg', 'dashboard', 'proposalTool', 'static', 'js', 'implementation.js')):
         page = _source(*parts)
         assert 'function feeSolve(' in page and 'id="cfslide"' in page

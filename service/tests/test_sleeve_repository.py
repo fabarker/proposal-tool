@@ -925,7 +925,7 @@ def test_the_proxy_says_which_outage_it_is():
     assert "'The scenario service is not reachable. '" in source and '502' in source
     assert "'The scenario service timed out.'" in source and '504' in source
     # and apiFetch has to report both to the page, or nothing goes read only
-    js = os.path.join(HERE, '..', '..', 'proposalTool', 'static', 'js', 'proposalTool.js')
+    js = os.path.join(HERE, '..', '..', 'proposalTool', 'static', 'js', 'api.js')
     with open(js, encoding='utf-8') as fh:
         built = fh.read()
     assert 'App.noteService(resp.status !== 502 && resp.status !== 504' in built

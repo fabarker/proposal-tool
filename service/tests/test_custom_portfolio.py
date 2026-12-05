@@ -456,7 +456,10 @@ def test_the_page_offers_custom_where_the_person_may_build():
     assert "(opt('customPortfolio.mayBuild', []) || []).indexOf(state.variant) !== -1" in core
     assert "body: JSON.stringify({ customPortfolio: Object.assign({ active: !!next.active, profile: next.profile," in core
     assert '<div id="cpDialog" hidden></div>' in shell
-    assert "_asset('implementation.js') + '\\n' + _asset('customPortfolio.js')" in impl
+    # its own script, loaded straight after the implementation layer it attaches to (D292)
+    assert "CP_JS = _asset('customPortfolio.js')" in impl
+    assert ('scripts += [("implementation.js", IMPL_JS),\n'
+            '                    ("customPortfolio.js", CP_JS),') in shell
     assert 'var CP_BALANCE = {};'.format(customPortfolio.BALANCE_TOLERANCE) in js
 
 

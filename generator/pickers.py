@@ -584,17 +584,14 @@ import os
 def _asset(name):
     """Read a JS payload from generator/js/. The JS moved out of Python
     strings when the page went data-driven - editing JavaScript as JavaScript
-    beats editing it inside a string literal. build_styles.py concatenates the
-    payloads in the load-bearing order (core -> picker -> implementation)."""
+    beats editing it inside a string literal. build_styles.py ships each file
+    as it stands, loaded in the load-bearing order (core -> picker ->
+    implementation)."""
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, 'js', name), encoding='utf-8') as fh:
         return fh.read()
 
 CORE_JS = _asset('core.js')
-
-# Option helpers now live inside core.js (they read the server schema);
-# OPT_JS remains for build_styles' concatenation order.
-OPT_JS = ""
 
 
 PICKERS = {}

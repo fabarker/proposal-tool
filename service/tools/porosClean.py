@@ -289,7 +289,6 @@ REWRITES = [
      'because four options plus two tick boxes beat a\n   compound select. Adding'),
     ('(the thirteen columns of spec 9.3 plus the fee group)', '(its thirteen columns plus the fee group)'),
     ('Since D155 the rules are data', 'The rules are data'),
-    ('App.resolveOverlays() in core.js,', 'App.resolveOverlays(),'),
     ('the rule spec 6.6 sets for the category', 'the rule set for the category'),
     ('Same defect spec 8.4 exists to prevent, so the same',
      "Same defect the implementation table's rounding prevents, so the same"),
@@ -351,11 +350,9 @@ REWRITES = [
      'the data.'),
     ('which is what spec 2.1 said, and used to', 'which is what the rules say, and used to'),
     ('were hard-coded until D155. They are now', 'were once hard-coded. They are now'),
-    ('resolveOverlays() in core.js, between the markers', 'resolveOverlays() in proposalTool.js, between the markers'),
     ('drift (tests/test_overlay_rules).\n', 'drift.\n'),
     ('as the code applied them before D155, in their order', 'as the code once applied them, in their order'),
     ('; D136\n# wrote it here as', '; it was once\n# written here as'),
-    ('lives in implementation.js as\n    initialLines()', 'lives in proposalTool.js as\n    initialLines()'),
     ('describe() from first render. Recorded as deviation D4.', 'describe() from first render.'),
     ('ScenarioPort — the adapter the receiving project implements.',
      'ScenarioPort — the adapter every data source implements.'),
@@ -465,7 +462,7 @@ TRACES = re.compile(
     r'|\bhost\b|receiving project|prototype|\bv2\b|proposalToolv\d|golden|\btests?/|\btest_\w+'
     r'|README|engine\.py|\bPORTING\b|DEVIATIONS|epsilon|transplant|proposal-tool|/Users/'
     r'|\bport(?:ed|ing)\b|proposals/|\w+\.html#|spec\.html|\bservice/|\btools/'
-    r'|\b(?:core|implementation|picker|repository)\.js\b|\bbuild_\w+\.py|\bverbatim\b', re.I)
+    r'|\bbuild_\w+\.py|\bverbatim\b', re.I)
 #: the same, in the code itself, which this file never changes: a string
 #: there that carries one is reworded in the source
 CODE_TRACES = re.compile(r'\bD\d{1,3}\b|\bQ\d{1,3}\b|epsilon|proposal-tool|/Users/|transplant'

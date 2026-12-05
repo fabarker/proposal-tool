@@ -281,6 +281,15 @@
 <!-- The question a product's condition asks (D264): over a builder too, as a notice is. -->
 <div id="questionDialog" hidden></div>
 
-<script src="static/js/proposalTool.js"></script>
+<!-- The page's scripts, in the order they must load: api.js holds the helper
+     every call to the service goes through, core.js defines App, and each file
+     after it attaches its part of the page to App. boot.js starts the page. -->
+<script src="static/js/api.js"></script>
+<script src="static/js/core.js"></script>
+<script src="static/js/picker.js"></script>
+<script src="static/js/implementation.js"></script>
+<script src="static/js/customPortfolio.js"></script>
+<script src="static/js/repository.js"></script>
+<script src="static/js/boot.js"></script>
 </body>
 </html>

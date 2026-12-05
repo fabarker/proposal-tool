@@ -435,8 +435,8 @@ tr.band th{background:var(--band-bg);color:var(--band-ink);font-size:11.5px;lett
 """
 
 from themes import THEMES, DEFAULTS
-from pickers import SHARED_CSS, CORE_JS, OPT_JS, PICKERS
-from implementation import IMPL_CSS, IMPL_JS
+from pickers import SHARED_CSS, CORE_JS, PICKERS
+from implementation import IMPL_CSS, IMPL_JS, CP_JS
 from repository import REPO_CSS, REPO_JS
 
 # ── state chrome: loading, empty, error and responsive additions ─────────────
@@ -1139,131 +1139,32 @@ PAGE_SHELL = """<!doctype html>
 <!-- The question a product's condition asks (D264): over a builder too, as a notice is. -->
 <div id="questionDialog" hidden></div>
 
-<script src="static/js/{slug}.js"></script>
+<!-- The page's scripts, in the order they must load: api.js holds the helper
+     every call to the service goes through, core.js defines App, and each file
+     after it attaches its part of the page to App. boot.js starts the page. -->
+{scripts}
 </body>
 </html>
 """
 
-HOST_PRELUDE = """\
-'use strict';
-// ---------------------------------------------------------------------------
-// Host integration seam.
-//
-// The Flask frontend reverse-proxies /api/* to the FastAPI backend, rewriting
-// /api/<x> to /api/v1/<x>. On the dashboard globals.js has already set API_BASE;
-// this resolves it however globals.js chose to declare it, and falls back so the
-// page still works opened standalone.
-//
-// THE BARE NAME AND THE WINDOW PROPERTY ARE NOT THE SAME THING (D87). This
-// used to read `if (typeof API_BASE === 'undefined') window.API_BASE = ...`,
-// which every call site then read back as `window.API_BASE`. That holds only
-// while globals.js assigns `window.API_BASE = ...`. A globals.js that writes
-// `const API_BASE = ...` instead creates a
-// SCRIPT-SCOPED binding and no window property: the bare name exists, so the
-// guard skipped, `window.API_BASE` stayed undefined, and every call built
-// "undefined/scenario/..." relative to the page's own path - answered by the
-// static file server with a 404, so the tool reported the service as down
-// while the service was fine.
-// ---------------------------------------------------------------------------
-function resolveApiBase(fromWindow, fromScope, origin) {
-    if (typeof fromWindow === 'string' && fromWindow) return fromWindow;
-    if (typeof fromScope === 'string' && fromScope) return fromScope;
-    return origin + '/api';
-}
-window.API_BASE = resolveApiBase(
-    window.API_BASE,
-    /* a script-scoped const/let from globals.js */
-    (typeof API_BASE === 'string' ? API_BASE : null),
-    window.location.origin);
+SLUG = "proposalTool"              # the folder, the html and the css share this name
 
-/** Render an API error into the page's #alertArea. Host convention. */
-function showAlert(kind, message) {
-    var area = document.getElementById('alertArea');
-    if (!area) return;
-    var div = document.createElement('div');
-    div.className = 'alert alert-' + kind;
-    div.textContent = message;
-    area.replaceChildren(div);
-}
 
-function clearAlert() {
-    var area = document.getElementById('alertArea');
-    if (area) area.replaceChildren();
-}
-
-/**
- * Single entry point for every backend call.
- *
- * Follows the dashboard's error contract: a non-2xx body carries `error`, and a 401
- * carries `loginUrl` which we follow so GSSSO can re-authenticate the browser.
- * Nothing in the prototype calls this yet - the data is generated client-side -
- * but this is the seam the adapter plugs into.
- */
-async function apiFetch(path, opts) {
-    // read off window rather than the bare global: identical in a browser,
-    // and it does not depend on window === globalThis
-    var resp;
-    try {
-        resp = await fetch(window.API_BASE + path,
-                           Object.assign({credentials: 'same-origin'}, opts || {}));
-    } catch (transport) {
-        // the frontend itself is unreachable - no response at all (D64)
-        if (window.App && App.noteService) App.noteService(false, 0);
-        var dead = new Error('The Proposal Tool could not reach its service.');
-        dead.status = 0;
-        throw dead;
-    }
-    // One place learns whether the service is answering: the proxy turns an
-    // unreachable backend into 502 and a slow one into 504 (D64).
-    if (window.App && App.noteService) App.noteService(resp.status !== 502 && resp.status !== 504, resp.status);
-    if (!resp.ok) {
-        var msg = 'Request failed (' + resp.status + ')';
-        var body = null;
-        try {
-            body = await resp.json();
-            if (body && body.loginUrl) { window.location = body.loginUrl; return; }
-            // Two error shapes reach here. This block's own failures put the
-            // message in `error` and add `field` (spec 3.5). The dashboard wraps its
-            // own in PmgAppException, which puts the HTTP status PHRASE in
-            // `error` and the message in `detail` - so reading `error` alone
-            // would show a caller 'Forbidden' instead of the reason. Prefer the
-            // specific one; ignore FastAPI's list-shaped `detail`.
-            var detail = (body && typeof body.detail === 'string') ? body.detail : null;
-            if (detail || (body && body.error)) msg = detail || body.error;
-        } catch (e) { /* non-JSON error body */ }
-        var err = new Error(msg);
-        err.status = resp.status;   // callers map 422 field errors and 404s
-        err.body = body;
-        throw err;
-    }
-    return resp.json();
-}
-"""
-
-BOOT_JS = """
-// Bootstrap. The script tag sits at the end of <body>, so the DOM is parsed by
-// the time this runs; the readyState guard covers a deferred load anyway.
-// App.boot() paints the landing at once, fetches the schema, and rehydrates
-// from a ?scenario= id when one is present (spec 11.1, 11.8).
-(function () {
-    function boot() { App.boot(); }
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', boot);
-    } else {
-        boot();
-    }
-})();
-"""
-
-SLUG = "proposalTool"              # folder, html, css and js all share this name
+def _js(name):
+    """One of the page's scripts, as it stands in generator/js/."""
+    with open(os.path.join(ROOT, "js", name), encoding="utf-8") as fh:
+        return fh.read()
 
 
 def build_assets(th):
-    """Return (html, css, js) for the page, as three separate payloads.
+    """Return (html, css, scripts) for the page. *scripts* is a list of
+    (file name, text), one per file in generator/js/, copied as they stand.
 
-    The host has no bundler and no module system, so the JS is one concatenated
-    file whose internal order is load-bearing: the core defines App, then the
-    picker and implementation layers attach to it.
+    The host has no bundler and no module system, so the page loads each
+    script with its own tag, in this order, which is load-bearing: api.js
+    first, then core.js, which defines App, then the files that attach to App,
+    and boot.js last. Each file is one block that shares nothing with the
+    others but App and api.js's helpers.
     """
     picker = PICKERS.get(th.get("picker", "table"), {})
     css = "\n".join([
@@ -1273,24 +1174,29 @@ def build_assets(th):
         REPO_CSS if th.get("implementation") else "",
         th["extra"],
     ])
-    js = "\n".join([
-        HOST_PRELUDE, CORE_JS, OPT_JS,
-        picker.get("js", ""),
-        IMPL_JS if th.get("implementation") else "",
-        REPO_JS if th.get("implementation") else "",
-        BOOT_JS,
-    ])
+    scripts = [("api.js", _js("api.js")), ("core.js", CORE_JS)]
+    if picker.get("js"):
+        scripts.append(("picker.js", picker["js"]))
+    if th.get("implementation"):
+        scripts += [("implementation.js", IMPL_JS),
+                    ("customPortfolio.js", CP_JS),
+                    ("repository.js", REPO_JS)]
+    scripts.append(("boot.js", _js("boot.js")))
     html = PAGE_SHELL.format(
         title=th["name"], blurb=th["blurb"], slug=SLUG,
+        scripts="\n".join('<script src="static/js/{}"></script>'.format(name)
+                           for name, _ in scripts),
         chrome=th.get("chrome", ""), postamble=th.get("postamble", ""),
         pickerhtml=picker.get("html", ""),
         actions=picker.get("actions", ""),
     )
-    return html, css, js
+    return html, css, scripts
 
 
-def _write_page(root, html, css, js):
-    """Write one complete page folder (html, css, js, fonts) under *root*."""
+def _write_page(root, html, css, scripts):
+    """Write one complete page folder (html, css, scripts, fonts) under *root*.
+    A script no longer in the list is removed, so the folder holds exactly the
+    files the page loads."""
     for sub in ("static/css", "static/js", "static/fonts"):
         os.makedirs(os.path.join(root, sub), exist_ok=True)
 
@@ -1298,8 +1204,14 @@ def _write_page(root, html, css, js):
         fh.write(html)
     with open(os.path.join(root, "static", "css", SLUG + ".css"), "w", encoding="utf-8") as fh:
         fh.write(css)
-    with open(os.path.join(root, "static", "js", SLUG + ".js"), "w", encoding="utf-8") as fh:
-        fh.write(js)
+    names = set()
+    for name, text in scripts:
+        names.add(name)
+        with open(os.path.join(root, "static", "js", name), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    for name in os.listdir(os.path.join(root, "static", "js")):
+        if name.endswith(".js") and name not in names:
+            os.remove(os.path.join(root, "static", "js", name))
 
     # fonts travel with the page: the CSS references them as ../fonts/*
     src = os.path.join(ROOT, "fonts")
@@ -1312,12 +1224,12 @@ def _write_page(root, html, css, js):
 
 def main():
     th = THEMES[0]
-    html, css, js = build_assets(th)
+    html, css, scripts = build_assets(th)
 
     # the generator sits in generator/; the page folder is its sibling, so that
     # PORTING.md's "copy the folder" is literal
     root = os.path.join(os.path.dirname(ROOT), SLUG)
-    _write_page(root, html, css, js)
+    _write_page(root, html, css, scripts)
 
     # the service mirror serves the same folder from its dashboard directory,
     # exactly where the host will; writing it too makes every build a rehearsal
@@ -1325,10 +1237,10 @@ def main():
     mirror = os.path.join(os.path.dirname(ROOT), "service", "cyrus_pmg",
                           "dashboard", SLUG)
     if os.path.isdir(os.path.dirname(mirror)):
-        _write_page(mirror, html, css, js)
+        _write_page(mirror, html, css, scripts)
 
-    print("Wrote {}/ (+ service mirror) - html {:,}  css {:,}  js {:,} bytes".format(
-        SLUG, len(html), len(css), len(js)))
+    print("Wrote {}/ (+ service mirror) - html {:,}  css {:,}  js {:,} bytes in {} files".format(
+        SLUG, len(html), len(css), sum(len(text) for _, text in scripts), len(scripts)))
 
 
 if __name__ == "__main__":

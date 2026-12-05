@@ -1641,7 +1641,7 @@ def test_the_page_resolves_the_api_base_however_the_host_declares_it():
     if not node:
         pytest.skip('node not available')
     built = os.path.join(os.path.dirname(__file__), '..', '..',
-                         'proposalTool', 'static', 'js', 'proposalTool.js')
+                         'proposalTool', 'static', 'js', 'api.js')
     with open(built, encoding='utf-8') as fh:
         source = fh.read()
     fn = source[source.index('function resolveApiBase('):]

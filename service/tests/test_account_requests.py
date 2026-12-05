@@ -127,7 +127,7 @@ def test_the_form_downloads_the_proposal_as_it_was_delivered():
     assert dashboardRouter.downloadProposal('pr_nope', caller=_caller('bob')).status_code == 422
     assert dashboardRouter.downloadProposal('pr_000000000000', caller=_caller('bob')).status_code == 404
     page = open(dashboardRouter.__file__.replace('pmgService/dashboardRouter.py',
-                                                 'dashboard/proposalTool/static/js/proposalTool.js')).read()
+                                                 'dashboard/proposalTool/static/js/core.js')).read()
     assert "id=\"acdownload\"" in page and "'/download') + '\" download>Download proposal</a>" in page
 
 

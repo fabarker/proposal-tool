@@ -66,7 +66,7 @@ Record: the branch name (call it WORK), the current HEAD hash (call it BASE), th
 
 Then reconcile what is really there against section 9, and show me the result as three lists:
 
-  A. Every planned file, marked present or missing. Counts to expect: 61 files under src/cyrus_pmg/pmgService/scenario/ (52 Python modules, 4 data files, 5 fonts under fonts/), 8 files under src/cyrus_pmg/dashboard/proposalTool/, and the changed existing files named in C18, C19 and C23.
+  A. Every planned file, marked present or missing. Counts to expect: 61 files under src/cyrus_pmg/pmgService/scenario/ (52 Python modules, 4 data files, 5 fonts under fonts/), 14 files under src/cyrus_pmg/dashboard/proposalTool/, and the changed existing files named in C18, C19 and C23.
   B. Every changed or untracked file that is NOT in the plan.
   C. Every planned file that git IGNORES (it appears only in the --ignored listing, or git check-ignore -v <path> names a rule). An ignored file would silently fall out of the backup and out of the commits.
 
@@ -110,7 +110,7 @@ Otherwise show me the three lists and ask me to confirm before Phase 1.
      git rev-parse HEAD                   (call this SNAP)
      git show --stat --format="%h %s" HEAD
      git ls-tree -r --name-only HEAD -- src/cyrus_pmg/pmgService/scenario      (61 lines)
-     git ls-tree -r --name-only HEAD -- src/cyrus_pmg/dashboard/proposalTool   (8 lines)
+     git ls-tree -r --name-only HEAD -- src/cyrus_pmg/dashboard/proposalTool   (14 lines)
    If a count is short, a file was ignored or missed: stop.
 
 6. Return to the working branch:
@@ -663,12 +663,18 @@ built from. The service reads both and writes neither.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
-C22  [whole new files]  8 files
+C22  [whole new files]  14 files
 
 Files:
   src/cyrus_pmg/dashboard/proposalTool/proposalTool.html
   src/cyrus_pmg/dashboard/proposalTool/static/css/proposalTool.css
-  src/cyrus_pmg/dashboard/proposalTool/static/js/proposalTool.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/api.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/boot.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/core.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/customPortfolio.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/implementation.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/picker.js
+  src/cyrus_pmg/dashboard/proposalTool/static/js/repository.js
   src/cyrus_pmg/dashboard/proposalTool/static/fonts/goldman-sans-regular.woff2
   src/cyrus_pmg/dashboard/proposalTool/static/fonts/gs-sans-condensed-variable.woff2
   src/cyrus_pmg/dashboard/proposalTool/static/fonts/gs-sans-variable.woff2
@@ -679,8 +685,8 @@ Commit message (use exactly, between the markers):
 <<<MESSAGE
 Add the Proposal Tool page
 
-The page, its stylesheet and script, and the web fonts it uses. It calls
-the /scenario endpoints through the dashboard's API proxy.
+The page, its stylesheet and scripts, and the web fonts it uses. It
+calls the /scenario endpoints through the dashboard's API proxy.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
@@ -757,7 +763,7 @@ Tell me you cannot run git here, then lead me through these steps one at a time.
 
   1. Stop the three run configurations. Copy the whole project folder in Windows Explorer to a new folder beside it.
   2. Commit window (Alt+0), gear icon, Commit Checks: untick Reformat code, Rearrange code, Optimize imports, Cleanup, Analyze code and Check TODO.
-  3. Compare the Changes and Unversioned Files lists with section 9. Expect 61 files in the scenario folder and 8 in the proposalTool folder. For databases and other leftovers: right-click, Add to .git/info/exclude.
+  3. Compare the Changes and Unversioned Files lists with section 9. Expect 61 files in the scenario folder and 14 in the proposalTool folder. For databases and other leftovers: right-click, Add to .git/info/exclude.
   4. Main menu, Git, New Branch: backup/proposal-tool-snapshot, with Checkout branch ticked. In the Commit window tick everything, including Unversioned Files; message "SNAPSHOT of uncommitted work - local backup only, never push"; press Commit (never Commit and Push). Confirm the commit in the Git window (Alt+9), Log tab.
   5. Branch widget: check out the working branch again. Git, Fetch. Then Git, Update Project (Ctrl+T), Merge.
   6. Git, Merge: choose backup/proposal-tool-snapshot, Modify options, tick --squash, Merge. If a Conflicts window opens: choose Merge for each file; the LEFT pane is the remote's code and the RIGHT pane is my work; keep both sides; never press Accept Yours or Accept Theirs for an existing file.

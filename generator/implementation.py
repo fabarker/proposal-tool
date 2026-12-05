@@ -972,5 +972,6 @@ def _asset(name):
     with open(os.path.join(here, 'js', name), encoding='utf-8') as fh:
         return fh.read()
 
+IMPL_JS = _asset('implementation.js')
 # the custom portfolio (D171) attaches to the implementation layer, after it
-IMPL_JS = _asset('implementation.js') + '\n' + _asset('customPortfolio.js')
+CP_JS = _asset('customPortfolio.js')

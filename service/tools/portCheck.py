@@ -172,9 +172,13 @@ def checkRouter(src):
 
 
 def _pageText(pageDir):
+    """The page and every script it ships, as one text to search."""
+    paths = [os.path.join(pageDir, 'proposalTool.html')]
+    scripts = os.path.join(pageDir, 'static', 'js')
+    if os.path.isdir(scripts):
+        paths += [os.path.join(scripts, n) for n in sorted(os.listdir(scripts)) if n.endswith('.js')]
     text = ''
-    for rel in ('proposalTool.html', 'static/js/proposalTool.js'):
-        path = os.path.join(pageDir, *rel.split('/'))
+    for path in paths:
         if os.path.isfile(path):
             with open(path, encoding='utf-8', errors='replace') as fh:
                 text += fh.read()
