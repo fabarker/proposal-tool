@@ -551,6 +551,14 @@ def survey(src):
                 problems.append('{} was edited here - the update would delete it'.format(key))
         elif here and now != BASE[key]:
             warnings.append('{} was edited here; this update leaves it as it is'.format(key))
+    # a new file made from another needs that one here, exactly as built from
+    for action, key in files:
+        fromKey = _madeFrom(key) if action == 'new' else None
+        if fromKey is None:
+            continue
+        basePath = _hostPath(src, fromKey)
+        if not os.path.isfile(basePath) or _hash(_bakeNeutral(fromKey, _read(basePath))[0]) != BASE.get(fromKey):
+            problems.append('{} is made from {}, which is missing or was edited here'.format(key, fromKey))
     plan['files'], plan['bakeKept'] = files, bakeKept
     say('')
     say('== Files: {} to write, {} new, {} to delete, {} already current'.format(
@@ -648,15 +656,27 @@ def _patches():
 _PATCHES = None
 
 
-def _newContent(path, key):
+def _madeFrom(key):
+    """The file a new one is made from, where it is not sent whole: the one
+    it was split from, which this machine has (None otherwise)."""
+    entry = _patches().get(key)
+    return entry['from'] if isinstance(entry, dict) else None
+
+
+def _newContent(src, path, key):
     """The file as the update writes it: whole from the payload, or this
     machine's copy - checked to be the base - with the changed lines put in,
-    in the line ends it already had."""
-    ops = _patches().get(key)
-    if ops is None:
+    in the line ends it already had. A new file split from one this machine
+    has is made from that file's lines, the same way."""
+    entry = _patches().get(key)
+    if entry is None:
         data = _payload(key)
     else:
-        old, _ = _bakeNeutral(key, _read(path))
+        fromKey, ops = (entry['from'], entry['ops']) if isinstance(entry, dict) else (key, entry)
+        old, _ = _bakeNeutral(fromKey, _read(path if fromKey == key else _hostPath(src, fromKey)))
+        if fromKey != key and _hash(old) != BASE.get(fromKey):
+            raise RuntimeError('{} is made from {}, which is not as this update expects - nothing '
+                               'of it was written'.format(key, fromKey))
         crlf = old.count(b'\r\n') * 2 > old.count(b'\n')
         lines = _norm(old).decode('utf-8').split('\n')
         for i1, i2, new in sorted(ops, key=lambda op: op[0], reverse=True):
@@ -710,12 +730,16 @@ def go(plan):
 
     step = 'the files'
     try:
+        # every file's new content first, from the files as they stand, so a
+        # file made from one this update deletes is made before that one goes
+        made = {key: _newContent(src, _hostPath(src, key), key)
+                for action, key in plan['files'] if action != 'delete'}
         for action, key in plan['files']:
             path = _hostPath(src, key)
             if action == 'delete':
                 os.remove(path)
                 continue
-            data = _newContent(path, key)
+            data = made[key]
             if key == 'package/bake.py' and plan['bakeKept']:
                 data = data.replace(BAKE['from'].encode(), BAKE['to'].encode(), 1)
             os.makedirs(os.path.dirname(path), exist_ok=True)

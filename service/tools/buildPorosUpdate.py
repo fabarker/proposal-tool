@@ -156,6 +156,30 @@ def _needs(lines, block):
     return out
 
 
+def _ops(old, new) -> list:
+    """The changed lines that turn *old* into *new*: [[i1, i2, lines]]."""
+    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    return [[i1, i2, new[j1:j2]] for tag, i1, i2, j1, j2 in matcher.get_opcodes() if tag != 'equal']
+
+
+def _splitFrom(key, new, deleted):
+    """A new file as made from the deleted file in its own folder that needs
+    the fewest changed lines, where that is under half the file sent whole;
+    None otherwise."""
+    folder = key.rsplit('/', 1)[0]
+    best = None
+    for other, old in sorted(deleted.items()):
+        if old is None or other.rsplit('/', 1)[0] != folder:
+            continue
+        ops = _ops(old, new)
+        size = len(json.dumps(ops))
+        if best is None or size < best[0]:
+            best = (size, {'from': other, 'ops': ops})
+    if best is None or best[0] * 2 > len('\n'.join(new)):
+        return None
+    return best[1]
+
+
 def build(title):
     with open(STATE, encoding='utf-8') as fh:
         state = json.load(fh)
@@ -186,15 +210,21 @@ def build(title):
     # a text file Poros has is sent as the lines that changed - the update
     # checks the file is exactly the base before it applies them, and the
     # result against the target after - and anything else whole
+    # A new text file split from one the update deletes - the page's script
+    # when it became a file per part - is made on Poros from that file's lines
+    # in the same way, rather than sent whole: {'from': key, 'ops': [...]}.
     patches, whole = {}, []
     for key in write:
         old, new = _text(then.get(key)), _text(now[key])
+        if new is not None and old is None:
+            made = _splitFrom(key, new, {k: _text(then[k]) for k in delete})
+            if made is not None:
+                patches[key] = made
+                continue
         if old is None or new is None:
             whole.append(key)
             continue
-        matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
-        patches[key] = [[i1, i2, new[j1:j2]] for tag, i1, i2, j1, j2 in matcher.get_opcodes()
-                        if tag != 'equal']
+        patches[key] = _ops(old, new)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
         for key in whole:
