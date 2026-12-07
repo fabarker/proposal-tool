@@ -20,6 +20,14 @@ catalogue does not say which types a product suits, so the person building
 the sleeve judges it. Any number of them (D173), each once and each live in
 the catalogue.
 
+Which share class. A product is held at the share class the house rules pick
+for the proposal (products.heldListing, D239), unless the person building
+the sleeve chose one: a fund's by its ISIN, an SMA's mandate by its code
+(``listing`` on the row, D297). A chosen share class is kept when the base
+currency changes. It must be one of the product's own, and one the answer
+to the product's condition allows where it has one; otherwise the proposal
+cannot be delivered until it is put right.
+
 Its weights, in one of two modes:
 
 - ``sleeve``: percentages of the sleeve, adding to exactly 100. The category
@@ -127,9 +135,22 @@ def total(definition) -> float:
     return sum(float(p['weightPct']) for p in (definition or {}).get('products') or [])
 
 
+def chosenListings(product, listing) -> list:
+    """The listings of *product* the chosen share class *listing* names: a
+    fund's with that ISIN, an SMA's under that mandate code (D297); [] for
+    none, or when nothing was chosen."""
+    wanted = ' '.join(str(listing or '').split()).lower()
+    if not product or not wanted:
+        return []
+    field = 'code' if products.isSma(product) else 'isin'
+    return [l for l in product.get('listings') or []
+            if ' '.join(str(l.get(field) or '').split()).lower() == wanted]
+
+
 def clean(category, definition, variant) -> dict:
     """*definition* checked and normalised, or ValidationError naming what is
-    wrong: ``{name, note, mode, products: [{productId, weightPct}]}``."""
+    wrong: ``{name, note, mode, products: [{productId, weightPct, listing?}]}``
+    - ``listing`` only where a share class was chosen (D297)."""
     if isFixed(category):
         raise ValidationError('customSleeves', '{} carries its sleeve automatically and takes '
                               'no custom sleeve.'.format(category))
@@ -168,7 +189,14 @@ def clean(category, definition, variant) -> dict:
         weight = _number((row or {}).get('weightPct'))
         if weight is None or weight <= 0:
             raise ValidationError('customSleeves', 'Give {} a weight above zero.'.format(_label(pid)))
-        out.append({'productId': pid, 'weightPct': round(weight, 4)})
+        cleaned = {'productId': pid, 'weightPct': round(weight, 4)}
+        listing = ' '.join(str((row or {}).get('listing') or '').split())
+        if listing:
+            if not chosenListings(products.get(pid), listing):
+                raise ValidationError('customSleeves', '{} has no share class {}.'.format(
+                    _label(pid), listing))
+            cleaned['listing'] = listing
+        out.append(cleaned)
     sum_ = sum(r['weightPct'] for r in out)
     if mode == 'sleeve' and abs(sum_ - 100.0) > SLEEVE_TOLERANCE:
         raise ValidationError('customSleeves', 'The custom sleeve for {} adds to {:.2f}%; a '
@@ -184,12 +212,29 @@ def _label(productId) -> str:
     return product['name'] if product else productId
 
 
-def problems(category, definition, variant) -> list:
+def problems(category, definition, variant, targets=None) -> list:
     """What stops a stored custom sleeve being built now: products that have
-    left the category's list or the catalogue since it was made."""
+    left the category's list or the catalogue since it was made, and chosen
+    share classes the product no longer has, or that the answer to its
+    condition does not allow (*targets*, {productId: the mandate code or
+    ISIN the answer stands for}, D264, D297)."""
     allowed = set(categoryProductIds(category, variant))
-    return ['{} is no longer one of {}\'s products'.format(_label(p['productId']), category)
-            for p in (definition or {}).get('products') or [] if p['productId'] not in allowed]
+    out = []
+    for p in (definition or {}).get('products') or []:
+        if p['productId'] not in allowed:
+            out.append('{} is no longer one of {}\'s products'.format(_label(p['productId']), category))
+            continue
+        if not p.get('listing'):
+            continue
+        product = products.get(p['productId'])
+        chosen = chosenListings(product, p['listing'])
+        answered = products.answeredListings(product, (targets or {}).get(p['productId']))
+        if not chosen:
+            out.append('{} no longer has the share class {}'.format(_label(p['productId']), p['listing']))
+        elif not any(l in answered for l in chosen):
+            out.append('{}: the share class {} is not one the answer to its condition allows'.format(
+                _label(p['productId']), p['listing']))
+    return out
 
 
 def displayName(definition) -> str:
@@ -214,6 +259,9 @@ def hydrate(definition):
             return None
         product['weight'] = float(row['weightPct']) / whole
         product['weightPct'] = float(row['weightPct'])
+        if row.get('listing'):
+            # held at the share class chosen for it (D297)
+            product['chosenListing'] = row['listing']
         served.append(product)
     return {'id': None, 'name': displayName(definition), 'note': definition.get('note') or '',
             'products': served, 'custom': True, 'mode': definition.get('mode') or 'sleeve',

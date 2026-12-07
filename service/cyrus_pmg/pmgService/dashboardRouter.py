@@ -2193,7 +2193,7 @@ def _pricingToDeliver(state):
 
 
 def _refuseUnchosenSleeves(categories, automatic, sleeves, customs, variant, baseKey,
-                           entity) -> None:
+                           entity, targets=None) -> None:
     """Refuse unless every category the overlays do not fill has a sleeve
     that can be built for this portfolio, or a custom sleeve that holds only
     what it may. One choice per sleeve category: grouped categories share
@@ -2205,7 +2205,7 @@ def _refuseUnchosenSleeves(categories, automatic, sleeves, customs, variant, bas
             continue
         under = sleeveCategory(c['name'])
         if not sleeves.get(under) and customs.get(under):
-            for problem in customSleeves.problems(under, customs[under], variant):
+            for problem in customSleeves.problems(under, customs[under], variant, targets):
                 if problem not in customProblems:
                     customProblems.append(problem)
         elif not sleeves.get(under):
@@ -2344,7 +2344,8 @@ def _assembleExport(scenarioId: str, port):
     # sleeve is chosen
     customs = state.get('customSleeves') or {}
     _refuseUnchosenSleeves(results[0]['categories'], automatic, sleeves, customs, variant,
-                           _baseKeyFrom(state['base']), entity)
+                           _baseKeyFrom(state['base']), entity,
+                           constructionConditions.targets(constructionConditions.recordOf(state)))
 
     implementation = _implementationRecord(state, sleeves, customs, variant, overlayEntry,
                                            includeFees, feeSchedule, feeLevel)

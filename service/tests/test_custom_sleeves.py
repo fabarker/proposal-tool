@@ -481,3 +481,89 @@ def test_the_page_offers_the_builder_where_the_person_may_build():
     assert "(opt('customSleeves.mayBuild', []) || []).indexOf(category) !== -1" in core
     with open(os.path.join(here, '..', '..', 'generator', 'build_styles.py'), encoding='utf-8') as fh:
         assert '<div id="cslDialog" hidden></div>' in fh.read()
+
+
+# ------------------------------------------------- a chosen share class ---
+
+def _twoClasses(pid):
+    """Give fund *pid* a second share class, in GBP: (the first's ISIN, the second's)."""
+    entry = products.entry(pid)
+    fields = {k: entry[k] for k in products.PRODUCT_FIELDS}
+    main = {k: entry['listings'][0][k] for k in products.LISTING_FIELDS}
+    main['isin'] = main.get('isin') or 'IE00B0TEST01'
+    other = dict(main, isin='IE00B0TEST02', className='GBP Class', classCurrency='GBP',
+                 exposureCurrency='GBP', issueCurrency='GBP')
+    fields['listings'] = [main, other]
+    products.update(pid, fields, user='alice', base=entry['revision'])
+    return main['isin'], other['isin']
+
+
+def _fundIn(category=IG):
+    return next(pid for pid in customSleeves.categoryProductIds(category, VARIANT)
+                if not products.isSma(products.get(pid)))
+
+
+def test_a_chosen_share_class_is_kept_checked_and_held_in_the_files(store):
+    result, chosen = _book()                       # a USD proposal
+    pid = _fundIn()
+    usd, gbp = _twoClasses(pid)
+    others = [p for p in customSleeveProductIds() if p != pid]
+    definition = {'name': 'Mine', 'note': '', 'mode': 'sleeve', 'products': [
+        {'productId': pid, 'weightPct': 60, 'listing': ' ' + gbp.lower() + ' '},
+        {'productId': others[0], 'weightPct': 40}]}
+    cleaned = customSleeves.clean(IG, definition, VARIANT)
+    # kept as typed, trimmed; a row with no choice keeps the shape it had (D297)
+    assert cleaned['products'] == [{'productId': pid, 'weightPct': 60.0, 'listing': gbp.lower()},
+                                   {'productId': others[0], 'weightPct': 40.0}]
+    with pytest.raises(ValidationError) as exc:
+        customSleeves.clean(IG, dict(definition, products=[
+            {'productId': pid, 'weightPct': 100, 'listing': 'XS0000000000'}]), VARIANT)
+    assert exc.value.message == '{} has no share class XS0000000000.'.format(products.get(pid)['name'])
+    assert customSleeves.hydrate(cleaned)['products'][0]['chosenListing'] == gbp.lower()
+    # the house rule holds the USD class in a USD proposal; the chosen GBP one is held instead
+    asCustom = dict(chosen)
+    del asCustom[IG]
+    automatic = dict(cleaned, products=[{k: v for k, v in r.items() if k != 'listing'}
+                                       for r in cleaned['products']])
+    held = lambda m: next(i for i in _group(m, IG)['items'] if i['productId'] == pid)
+    assert held(_model(result, asCustom, {IG: automatic}))['isin'] == usd
+    item = held(_model(result, asCustom, {IG: cleaned}))
+    assert item['isin'] == gbp and item['classCurrency'] == 'GBP'
+    assert customSleeves.problems(IG, cleaned, VARIANT) == []
+
+
+def test_a_chosen_share_class_gone_or_outside_the_answer_stops_the_proposal(store):
+    pid = _fundIn()
+    usd, gbp = _twoClasses(pid)
+    definition = {'mode': 'sleeve', 'products': [{'productId': pid, 'weightPct': 100, 'listing': gbp}]}
+    name = products.get(pid)['name']
+    # an answer to the product's condition that stands for the other class
+    assert customSleeves.problems(IG, definition, VARIANT, {pid: usd}) == [
+        '{}: the share class {} is not one the answer to its condition allows'.format(name, gbp)]
+    assert customSleeves.problems(IG, definition, VARIANT, {pid: gbp}) == []
+    # the class taken off the product
+    entry = products.entry(pid)
+    fields = {k: entry[k] for k in products.PRODUCT_FIELDS}
+    fields['listings'] = [{k: entry['listings'][0][k] for k in products.LISTING_FIELDS}]
+    products.update(pid, fields, user='alice', base=entry['revision'])
+    assert customSleeves.problems(IG, definition, VARIANT) == [
+        '{} no longer has the share class {}'.format(name, gbp)]
+
+
+def test_the_page_names_a_chosen_share_class_as_the_server_does(store):
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, '..', '..', 'generator', 'js', 'implementation.js'), encoding='utf-8') as fh:
+        js = fh.read()
+    helpers = js[js.index('function isSmaProduct('):js.index('/* *product* at the listing a proposal holds')]
+    fund = {'vehicle': 'Mutual Fund', 'listings': [{'isin': 'IE00B0TEST01', 'code': ''},
+                                                   {'isin': 'IE00B0TEST02', 'code': ''},
+                                                   {'isin': 'IE00B0TEST02', 'code': '', 'exchange': 'LSE'}]}
+    sma = {'vehicle': 'SMA', 'listings': [{'isin': '', 'code': 'G3-USD'}, {'isin': '', 'code': 'G3-GBP'}]}
+    cases = [(fund, ' ie00b0test02 '), (fund, 'IE00B0TEST01'), (fund, 'G3-USD'), (fund, ''),
+             (sma, 'g3-gbp'), (sma, 'IE00B0TEST01')]
+    script = helpers + 'var cases = ' + json.dumps(cases) + ';\n' + \
+        'console.log(JSON.stringify(cases.map(function (c) { return chosenListingsOf(c[0], c[1]); })));'
+    done = subprocess.run(['node', '-e', script], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [customSleeves.chosenListings(p, l) for p, l in cases]
+    assert [len(x) for x in json.loads(done.stdout)] == [2, 1, 0, 0, 1, 0]

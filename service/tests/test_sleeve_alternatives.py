@@ -178,7 +178,9 @@ def _heldJs():
     with open(os.path.join(HERE, '..', '..', 'generator', 'js', 'implementation.js'), encoding='utf-8') as fh:
         js = fh.read()
     start = js.index('var HELD_FIELDS = ')
-    return js[start:js.index(';\n', start) + 2] + _js('heldProduct')
+    # with the custom sleeve's chosen share class it narrows to (D297)
+    return js[start:js.index(';\n', start) + 2] + _js('isSmaProduct') + _js('chosenListingsOf') \
+        + _js('heldProduct')
 
 
 def test_the_page_makes_the_same_swap_as_the_files():

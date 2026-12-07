@@ -269,8 +269,11 @@ def _implementationGroups(categories, sleevesMap, autoCategories, customSleeves,
         if sleeve:
             for product in sleeve['products']:
                 # the listing it holds, by the line's category, the base
-                # currency and the hedging policy (D239)
-                item = _products.asHeld(product, heldCurrency, hedging, name, targets)
+                # currency and the hedging policy (D239) - within the share
+                # class a custom sleeve chose for it, where it chose one (D297)
+                chosen = product.get('chosenListing')
+                held = dict(targets or {}, **{product['productId']: chosen}) if chosen else targets
+                item = _products.asHeld(product, heldCurrency, hedging, name, held)
                 item['exactPct'] = catWeight * float(product['weight'])
                 items.append(item)
             # by the category's asset class order, the sleeve's own order

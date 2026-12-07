@@ -615,7 +615,8 @@ function customSleeveFor(under) {
     }
     if (!found || !(total > 0)) return null;
     products.push(Object.assign({}, found, { weight: def.products[i].weightPct / total,
-                                             weightPct: def.products[i].weightPct }));
+                                             weightPct: def.products[i].weightPct,
+                                             chosenListing: def.products[i].listing || '' }));
   }
   return { name: customName(def), custom: true, mode: def.mode || 'sleeve', totalPct: total,
            note: def.note || '', products: products };
@@ -782,15 +783,32 @@ function heldListingOf(product, currency, hedging, category) {
   if (!pick && ccy && sma) pick = first(function (l) { return up(l, 'issueCurrency') === ccy; });
   return pick || all[0];
 }
+function isSmaProduct(product) {
+  var vehicle = String((product && product.vehicle) || '').trim().toLowerCase();
+  return vehicle === 'sma' || vehicle === 'separate account';
+}
+/* the listings of *product* a custom sleeve's chosen share class names
+   (D297): a fund's with that ISIN, an SMA's under that mandate code; none
+   where nothing was chosen. Mirrors customSleeves.chosenListings. */
+function chosenListingsOf(product, chosen) {
+  var norm = function (v) { return String(v || '').trim().replace(/\s+/g, ' ').toLowerCase(); };
+  var wanted = norm(chosen);
+  if (!product || !wanted) return [];
+  var field = isSmaProduct(product) ? 'code' : 'isin';
+  return (product.listings || []).filter(function (l) { return norm(l[field]) === wanted; });
+}
 /* *product* at the listing a proposal holds on a line of *category*
    (heldListingOf), in the open proposal's base currency and hedging: the
    first listing's values are the ones it carries at its top level. */
 function heldProduct(product, category) {
-  var all = product && product.listings;
-  if (!all || all.length < 2) return product;
+  /* a custom sleeve's chosen share class narrows the choice to it (D297) */
+  var chosen = chosenListingsOf(product, product && product.chosenListing);
+  var all = chosen.length ? chosen : (product && product.listings);
+  if (!all || (!chosen.length && all.length < 2)) return product;
   var basis = App.basis() || {};
-  var pick = heldListingOf(product, basis.currency, basis.hedging, category);
-  if (!pick || pick === all[0]) return product;
+  var pick = heldListingOf(chosen.length ? Object.assign({}, product, { listings: chosen }) : product,
+                           basis.currency, basis.hedging, category);
+  if (!pick || (!chosen.length && pick === all[0])) return product;
   var out = {};
   for (var k in product) if (Object.prototype.hasOwnProperty.call(product, k)) out[k] = product[k];
   HELD_FIELDS.forEach(function (f) {
@@ -3061,6 +3079,11 @@ function cslProduct(id) {
   if (!lib || lib.status !== 'ready') return null;
   return lib.products.filter(function (p) { return p.productId === id; })[0] || null;
 }
+/* a builder row's product, at the share class chosen for it where one was (D297) */
+function cslRowProduct(r) {
+  var p = cslProduct(r.productId);
+  return p && r.listing ? heldProduct(Object.assign({}, p, { chosenListing: r.listing }), cslPanel.under) : p;
+}
 function fmt2(v) { return (Math.round(Number(v) * 100) / 100).toFixed(2); }
 
 function openCustomBuilder(under, trigger) {
@@ -3071,7 +3094,7 @@ function openCustomBuilder(under, trigger) {
     confirmDiscard: false, returnTo: trigger || document.activeElement,
     draft: held
       ? { name: held.name || '', note: held.note || '', mode: held.mode || 'sleeve',
-          rows: (held.products || []).map(function (p) { return { productId: p.productId, text: fmt2(p.weightPct) }; }) }
+          rows: (held.products || []).map(function (p) { return { productId: p.productId, text: fmt2(p.weightPct), listing: p.listing || '' }; }) }
       : { name: '', note: '', mode: 'sleeve', rows: [] }
   };
   App.ensureCustomLib(under, function () { if (cslPanel.open) renderCustomBuilder(); });
@@ -3096,7 +3119,7 @@ function cslFigures() {
   var d = cslPanel.draft, strategic = cslStrategic(cslPanel.under);
   var mandate = App.mandateSize() || 0, out = { rows: [], sum: 0, bad: 0, below: 0, cost: 0 };
   d.rows.forEach(function (r) {
-    var w = parseWeight(r.text), product = cslProduct(r.productId);
+    var w = parseWeight(r.text), product = cslRowProduct(r);
     var ofP = isNaN(w) ? NaN : (d.mode === 'sleeve' ? w * strategic / 100 : w);
     var amount = isNaN(ofP) ? NaN : mandate * ofP / 100;
     var min = product && product.minimumInvestment;
@@ -3161,11 +3184,15 @@ function cslRowsHtml(f) {
     + '<th scope="col"><span class="sr-only">Remove</span></th></tr></thead><tbody>'
     + d.rows.map(function (r, i) {
         var x = f.rows[i], p = x.product, label = p ? p.name : r.productId;
+        var whole = r.listing ? cslProduct(r.productId) : null;
+        var chosen = whole ? (chosenListingsOf(whole, r.listing).length
+          ? [p.className, p.classCurrency || p.issueCurrency, (isSmaProduct(p) ? 'mandate ' : 'ISIN ') + r.listing].filter(Boolean).join(' · ')
+          : 'Share class ' + r.listing + ' is no longer offered: remove it and add the product again') : '';
         return '<tr' + (p || !(cslLib() && cslLib().status === 'ready') ? '' : ' class="gone"') + '>'
           + '<th scope="row"><b>' + App.esc(label) + '</b>'
           + '<small>' + (p ? App.esc([p.assetClass, p.style].filter(Boolean).join(' · '))
                            : (cslLib() && cslLib().status === 'ready' ? 'No longer one of this category’s products: remove it' : ''))
-          + '</small></th>'
+          + '</small>' + (chosen ? '<small class="csl-sc">' + App.esc(chosen) + '</small>' : '') + '</th>'
           + '<td>' + (p ? App.esc(p.vehicle) : '') + '</td>'
           + '<td class="num">' + (p ? App.num(p.productCost, 2, '%') : '') + '</td>'
           + '<td class="num">' + (p && p.minimumInvestment ? money(p.minimumInvestment) : '—') + '</td>'
@@ -3188,23 +3215,50 @@ function cslAddHtml() {
   var held = d.rows.map(function (r) { return r.productId; });
   var q = cslPanel.query.trim().toLowerCase();
   var free = lib.products.filter(function (p) { return held.indexOf(p.productId) === -1; });
+  /* a search for a share class's own code - ISIN, SEDOL, CUSIP or an SMA's
+     mandate code - finds that share class, and adds it as the one chosen
+     (D297): one result per ISIN (per mandate code for an SMA) */
+  var classes = [];
+  if (q.length >= 4) free.forEach(function (p) {
+    var sma = isSmaProduct(p), seen = {};
+    (p.listings || []).forEach(function (l) {
+      var key = String((sma ? l.code : l.isin) || '').trim();
+      if (!key || seen[key.toLowerCase()]) return;
+      if ([l.isin, l.sedol, l.cusip, l.code].join(' ').toLowerCase().indexOf(q) === -1) return;
+      seen[key.toLowerCase()] = true;
+      classes.push({ product: p, listing: l, key: key, sma: sma });
+    });
+  });
+  var byClass = classes.map(function (c) { return c.product.productId; });
   var shown = free.filter(function (p) {
-    return !q || [p.name, p.isin, p.sedol, p.cusip, p.assetClass, p.vehicle, p.style].join(' ').toLowerCase().indexOf(q) !== -1;
+    return byClass.indexOf(p.productId) === -1 && (!q
+      || [p.name, p.isin, p.sedol, p.cusip, p.assetClass, p.vehicle, p.style].join(' ').toLowerCase().indexOf(q) !== -1);
+  });
+  var classItems = classes.map(function (c) {
+    var l = c.listing, p = c.product;
+    var cost = l.productCost !== undefined && l.productCost !== null && l.productCost !== '' ? l.productCost : p.productCost;
+    var min = l.minimumInvestment || p.minimumInvestment;
+    return '<li><span class="csl-pn"><b>' + App.esc(p.name) + '</b><small>'
+      + App.esc([l.className, l.classCurrency || l.issueCurrency, (c.sma ? 'mandate ' : 'ISIN ') + c.key, l.income].filter(Boolean).join(' · '))
+      + ' · cost ' + App.num(cost, 2, '%') + (min ? ' · minimum ' + money(min) : '')
+      + '</small></span><button type="button" class="btn btn-ghost" data-csladd="' + App.esc(p.productId) + '"'
+      + ' data-csllisting="' + App.esc(c.key) + '"'
+      + ' aria-label="Add ' + App.esc(p.name) + ', share class ' + App.esc(c.key) + '">Add</button></li>';
+  });
+  var productItems = shown.map(function (p) {
+    return '<li><span class="csl-pn"><b>' + App.esc(p.name) + '</b><small>'
+      + App.esc([p.isin, p.assetClass, p.style, p.vehicle, p.income].filter(Boolean).join(' · ')) + ' · cost '
+      + App.num(p.productCost, 2, '%') + (p.minimumInvestment ? ' · minimum ' + money(p.minimumInvestment) : '')
+      + '</small></span><button type="button" class="btn btn-ghost" data-csladd="' + App.esc(p.productId) + '"'
+      + ' aria-label="Add ' + App.esc(p.name) + '">Add</button></li>';
   });
   return '<div class="csl-add-h"><h3>Products in ' + App.esc(cslPanel.under) + '</h3>'
-    + '<span class="mut">' + lib.products.length + ' held by its sleeves under ' + App.esc(App.variant() || '')
-    + '</span>'
-    + (lib.products.length > 8 ? '<input type="search" id="cslQ" placeholder="Search the products" value="'
-        + App.esc(cslPanel.query) + '" aria-label="Search this category’s products">' : '') + '</div>'
-    + (shown.length
-        ? '<ul class="csl-list">' + shown.map(function (p) {
-            return '<li><span class="csl-pn"><b>' + App.esc(p.name) + '</b><small>'
-              + App.esc([p.isin, p.assetClass, p.style, p.vehicle, p.income].filter(Boolean).join(' · ')) + ' · cost '
-              + App.num(p.productCost, 2, '%') + (p.minimumInvestment ? ' · minimum ' + money(p.minimumInvestment) : '')
-              + '</small></span><button type="button" class="btn btn-ghost" data-csladd="' + App.esc(p.productId) + '"'
-              + ' aria-label="Add ' + App.esc(p.name) + '">Add</button></li>';
-          }).join('') + '</ul>'
-        : '<p class="csl-empty">' + (free.length ? 'No product matches.' : 'Every product this category holds is in the sleeve.') + '</p>');
+    + '<span class="mut">' + lib.products.length + ' product' + (lib.products.length === 1 ? '' : 's') + ' to choose from</span>'
+    + (lib.products.length ? '<input type="search" id="cslQ" placeholder="Search by name, ISIN, SEDOL or CUSIP" value="'
+        + App.esc(cslPanel.query) + '" aria-label="Search this category’s products by name, ISIN, SEDOL or CUSIP">' : '') + '</div>'
+    + (classItems.length || productItems.length
+        ? '<ul class="csl-list">' + classItems.join('') + productItems.join('') + '</ul>'
+        : '<p class="csl-empty">' + (free.length ? 'No product matches.' : 'Every product here is already in the sleeve.') + '</p>');
 }
 
 function renderCustomBuilder() {
@@ -3341,7 +3395,11 @@ async function cslUse() {
   var f = cslFigures(); if (!f.ok || cslPanel.busy) return;
   var d = cslPanel.draft, under = cslPanel.under;
   var definition = { name: d.name.trim(), note: d.note.trim(), mode: d.mode,
-                     products: d.rows.map(function (r) { return { productId: r.productId, weightPct: parseWeight(r.text) }; }) };
+                     products: d.rows.map(function (r) {
+                       var row = { productId: r.productId, weightPct: parseWeight(r.text) };
+                       if (r.listing) row.listing = r.listing;           /* the chosen share class (D297) */
+                       return row;
+                     }) };
   cslPanel.busy = true; cslPanel.error = null; renderCustomBuilder();
   var refused = await App.setCustomSleeve(under, definition);
   cslPanel.busy = false;
@@ -3414,7 +3472,7 @@ document.addEventListener('click', function (e) {
     return;
   }
   if (ds.csladd) {
-    cslPanel.draft.rows.push({ productId: ds.csladd, text: '' });
+    cslPanel.draft.rows.push({ productId: ds.csladd, text: '', listing: ds.csllisting || '' });
     cslPanel.error = null; renderCustomBuilder();
     var w = document.getElementById('cslW' + (cslPanel.draft.rows.length - 1)); if (w) w.focus();
   }
