@@ -318,10 +318,41 @@ def test_an_open_form_or_card_is_not_lost_to_a_stray_move():
     assert "if (repo.view === 'fees' && feeDirty())" in source
     assert "if (!force && prdDirty())" in source and "if (!force && feeDirty())" in source
     assert "if (prd.mode) { if (prdDirty()) { prd.leaving = true;" in source, 'another row waits'
-    assert "!prd.mode && !imp && !e.target.closest('.cat-detail, .imp-dlg')" in source, 'a stray click spares a form'
+    assert "!prd.mode && !imp && !e.target.closest('.cat-detail, .prd-sizer, .imp-dlg')" in source, \
+        'a stray click spares a form, and the card\'s grip is not a stray click (D299)'
     # the new dialogs hear Escape before the console's own handler
     assert source.index("if (repo.view === 'catalogue' && prd.mode) {") < source.index('/* ---- events ----')
     assert 'e.stopImmediatePropagation()' in source
+
+
+def test_the_product_card_is_resized_by_its_grip_and_keeps_its_width():
+    """The product card and its form share one width (D299): a grip beside
+    the panel's left edge drags it, a double-click or Enter moves between the
+    usual width and the full width, the arrows move it a step, and this
+    browser keeps it. The catalogue's keys, which open and close the card on
+    Enter, never see the grip's."""
+    source = _source()
+    assert "return prdViewHtml(row) + prdSizerHtml(false);" in source
+    assert source.count("+ prdSizerHtml(true);") == 2, 'the form, new or edited, has it too'
+    assert source.count("catSizeClass(catWidth) + '\"' + catSizeStyle(catWidth)") == 3, 'card, form and grip'
+    grips = source[source.index("/* ---- the card's width, dragged (D299)"):]
+    grips = grips[:grips.index('}, true);')]
+    assert "e.stopImmediatePropagation(); catWidthToggle(); return;" in grips
+    assert "document.addEventListener('dblclick'" in grips and "document.addEventListener('pointerdown'" in grips
+    # kept in this browser, and the page still works where it cannot be
+    assert "try { kept = window.localStorage.getItem(CAT_WIDTH_KEY); }" in grips
+    assert "window.localStorage.setItem(CAT_WIDTH_KEY, String(width));" in grips
+    # its own names: the catalogue's column grips are data-catgrip / .cat-grip
+    assert 'data-catgrip' not in grips and '.cat-grip' not in grips
+    # ahead of the catalogue's own keys, which also listen on the document
+    assert source.index("/* ---- the card's width, dragged (D299)") < source.index(
+        "if (e.key === 'Enter' && cat.cursor && !cat.compare && !onButton)")
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, '..', '..', 'generator', 'repository.py'), encoding='utf-8') as fh:
+        css = fh.read()
+    assert '.cat-detail.lst.sized{width:min(var(--cat-w),calc(100% - 24px))}' in css
+    assert '.prd-sizer.sized{right:min(var(--cat-w),calc(100% - 24px))}' in css
+    assert '  .prd-sizer{display:none}' in css, 'no dragging on a narrow screen'
 
 
 LISTED = {'productId': 'gef', 'name': 'Global Equity Fund', 'assetClass': 'Equity',

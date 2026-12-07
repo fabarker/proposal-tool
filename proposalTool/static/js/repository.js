@@ -7766,13 +7766,116 @@ function catCompareHtml() {
 }
 
 function catDetailHtml() {
-  /* the form, adding or editing (D165), or the card */
-  if (prd.mode === 'new') return prdFormHtml();
+  /* the form, adding or editing (D165), or the card - with the grip that
+     resizes it (D299) */
+  if (prd.mode === 'new') return prdFormHtml() + prdSizerHtml(true);
   var row = cat.detail ? catRow(cat.detail) : null;
   if (!row) return '';
-  if (prd.mode === 'edit' && prd.draft && prd.draft.productId === row.p.productId) return prdFormHtml();
-  return prdViewHtml(row);
+  if (prd.mode === 'edit' && prd.draft && prd.draft.productId === row.p.productId) return prdFormHtml() + prdSizerHtml(true);
+  return prdViewHtml(row) + prdSizerHtml(false);
 }
+
+/* ---- the card's width, dragged (D299) -----------------------------------
+   The product card and its form open over the catalogue's right edge. A
+   grip on the panel's left edge widens it (drag left) or narrows it (drag
+   right); a double-click on the grip, or Enter on it, moves between the
+   usual width and the full width of the window, and the arrow keys move it
+   a step. The card and the form share one width, which this browser keeps
+   for the next card. The grip sits beside the panel rather than in it, so
+   it stays put while the card scrolls. */
+var CAT_WIDTH_KEY = 'pmg.proposalTool.productCardWidth';
+var CAT_WIDTH_MIN = 420, CAT_WIDTH_STEP = 40;
+/* a number of pixels, 'full', or null for the usual width */
+var catWidth = (function () {
+  var kept = null;
+  try { kept = window.localStorage.getItem(CAT_WIDTH_KEY); } catch (e) { /* private mode: the usual width */ }
+  if (kept === 'full') return 'full';
+  var px = parseInt(kept, 10);
+  return isFinite(px) && px >= CAT_WIDTH_MIN ? px : null;
+})();
+function catWidthKeep(width) {
+  catWidth = width;
+  try {
+    if (width === null) window.localStorage.removeItem(CAT_WIDTH_KEY);
+    else window.localStorage.setItem(CAT_WIDTH_KEY, String(width));
+  } catch (e) { /* not kept: this page still has it */ }
+}
+/* the panel's and the grip's size classes and style, for *width* */
+function catSizeClass(width) { return width === null ? '' : width === 'full' ? ' sized full' : ' sized'; }
+function catSizeStyle(width) { return typeof width === 'number' ? ' style="--cat-w:' + width + 'px"' : ''; }
+function prdSizerHtml(form) {
+  return '<div class="prd-sizer' + (form ? ' form' : '') + catSizeClass(catWidth) + '"' + catSizeStyle(catWidth)
+    + ' data-prdsizer role="separator" aria-orientation="vertical" tabindex="0"'
+    + ' aria-label="Resize the product card: drag, or use the arrow keys; Enter for full width"'
+    + ' title="Drag to resize · double-click for full width"></div>';
+}
+/* *width* on the panel and its grip as they stand, without a render */
+function catSizeApply(width) {
+  document.querySelectorAll('.cat-detail.lst, .prd-sizer').forEach(function (el) {
+    el.classList.remove('sized'); el.classList.remove('full');
+    catSizeClass(width).trim().split(' ').forEach(function (c) { if (c) el.classList.add(c); });
+    if (typeof width === 'number') el.style.setProperty('--cat-w', width + 'px');
+    else el.style.removeProperty('--cat-w');
+  });
+}
+/* the widest the panel can be here, and its width now */
+function catWidthBounds() {
+  var panel = document.querySelector('.cat-detail.lst');
+  var stage = panel && panel.parentElement;
+  return { now: panel ? panel.getBoundingClientRect().width : 0,
+           max: stage ? Math.max(CAT_WIDTH_MIN, stage.clientWidth - 24) : CAT_WIDTH_MIN };
+}
+function catWidthTo(px) {
+  var b = catWidthBounds();
+  var width = Math.round(Math.max(CAT_WIDTH_MIN, Math.min(b.max, px)));
+  return width >= b.max ? 'full' : width;
+}
+function catWidthToggle() {
+  catWidthKeep(catWidth === 'full' ? null : 'full');
+  catSizeApply(catWidth);
+  App.announce('polite', catWidth === 'full' ? 'The card fills the window.' : 'The card is back to its usual width.');
+}
+var catResize = null;   /* { x, from } while the grip is dragged */
+document.addEventListener('pointerdown', function (e) {
+  var grip = e.target.closest && e.target.closest('[data-prdsizer]');
+  if (!grip || e.button !== 0) return;
+  e.preventDefault();
+  catResize = { x: e.clientX, from: catWidthBounds().now };
+  try { grip.setPointerCapture(e.pointerId); } catch (err) { /* old engines */ }
+  document.body.classList.add('prd-sizing');
+});
+document.addEventListener('pointermove', function (e) {
+  if (!catResize) return;
+  catSizeApply(catWidthTo(catResize.from + (catResize.x - e.clientX)));
+});
+function catResizeEnd(e) {
+  if (!catResize) return;
+  var moved = Math.abs(catResize.x - e.clientX) > 2;
+  var width = catWidthTo(catResize.from + (catResize.x - e.clientX));
+  catResize = null;
+  document.body.classList.remove('prd-sizing');
+  if (moved) { catWidthKeep(width); catSizeApply(width); }
+}
+document.addEventListener('pointerup', catResizeEnd);
+document.addEventListener('pointercancel', catResizeEnd);
+document.addEventListener('dblclick', function (e) {
+  if (e.target.closest && e.target.closest('[data-prdsizer]')) { e.preventDefault(); catWidthToggle(); }
+});
+/* ahead of the catalogue's own keys, which move its cursor */
+document.addEventListener('keydown', function (e) {
+  var grip = e.target.closest && e.target.closest('[data-prdsizer]');
+  if (!grip) return;
+  var step = e.key === 'ArrowLeft' ? CAT_WIDTH_STEP : e.key === 'ArrowRight' ? -CAT_WIDTH_STEP : 0;
+  /* the catalogue's keys listen here too, and Enter there opens or closes
+     the card on the cursor's row: none of them may see these */
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault(); e.stopImmediatePropagation(); catWidthToggle(); return;
+  }
+  if (!step) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  var width = catWidthTo(catWidthBounds().now + step);
+  catWidthKeep(width); catSizeApply(width);
+}, true);
 
 
 /* ---- the catalogue kept here (D165) --------------------------------------
@@ -8079,7 +8182,7 @@ function prdViewHtml(row) {
   }
   var fact = function (label, html) { return '<div><small>' + label + '</small><b>' + html + '</b></div>'; };
   var none = '<span class="prd-none">None yet</span>';
-  return '<div class="cat-detail lst" role="region" aria-label="' + esc(p.name) + '">'
+  return '<div class="cat-detail lst' + catSizeClass(catWidth) + '"' + catSizeStyle(catWidth) + ' role="region" aria-label="' + esc(p.name) + '">'
     + '<button type="button" class="dlg-close" data-catdetailclose aria-label="Close">×</button>'
     + '<span class="eyeb">' + (p.withdrawn ? 'Withdrawn product' : 'Product')
     + ' <span class="prd-kind ' + (sma ? 's' : 'f') + '">' + kind + '</span></span>'
@@ -8609,7 +8712,7 @@ function prdFormHtml() {
           : '')
       + '</div>';
   }
-  return '<div class="cat-detail prd-edit lst" role="region" aria-label="' + esc(isNew ? 'New product' : 'Edit ' + title) + '">'
+  return '<div class="cat-detail prd-edit lst' + catSizeClass(catWidth) + '"' + catSizeStyle(catWidth) + ' role="region" aria-label="' + esc(isNew ? 'New product' : 'Edit ' + title) + '">'
     + '<span class="eyeb">' + (isNew ? 'New product' : 'Editing · version ' + prd.base)
     + ' <span class="prd-kind ' + (sma ? 's' : 'f') + '" id="prdKind">' + kind + '</span></span>'
     + '<h4 id="prdTitle">' + esc(title) + '</h4>'
@@ -14974,7 +15077,7 @@ document.addEventListener('click', function (e) {
     if (repo.menu && !e.target.closest('.repo-ctx')) { repo.menu = null; render(); }
     /* a click on the table's empty space, or anywhere outside the panel, closes the panel -
        never an open form, which closes by its own Cancel (D165) */
-    if (cat.detail && repo.view === 'catalogue' && !prd.mode && !imp && !e.target.closest('.cat-detail, .imp-dlg')) { cat.detail = null; prd.confirm = null; prd.flash = ''; render(); }
+    if (cat.detail && repo.view === 'catalogue' && !prd.mode && !imp && !e.target.closest('.cat-detail, .prd-sizer, .imp-dlg')) { cat.detail = null; prd.confirm = null; prd.flash = ''; render(); }
     return;
   }
   var ds = el.dataset;

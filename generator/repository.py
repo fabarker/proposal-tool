@@ -2034,6 +2034,20 @@ thead .ne-hd[aria-pressed="mixed"]{box-shadow:inset 0 -3px 0 #1F5FBF}
    their tables (D218) */
 .cat-detail.lst:not(.prd-edit){width:min(860px,calc(100% - 24px))}
 .cat-detail.prd-edit{width:min(780px,calc(100% - 24px))}
+/* the card's width, dragged by the grip on its left edge (D299); the grip
+   sits beside the panel, at its edge, so it stays put while the card scrolls */
+.cat-detail.lst.sized{width:min(var(--cat-w),calc(100% - 24px))}
+.cat-detail.lst.sized.full{width:calc(100% - 24px)}
+.prd-sizer{position:absolute;top:0;bottom:0;right:min(860px,calc(100% - 24px));width:12px;transform:translateX(50%);
+  cursor:ew-resize;z-index:5;touch-action:none}
+.prd-sizer.form{right:min(780px,calc(100% - 24px))}
+.prd-sizer.sized{right:min(var(--cat-w),calc(100% - 24px))}
+.prd-sizer.full{right:calc(100% - 24px)}
+.prd-sizer::before{content:'';position:absolute;top:50%;left:4px;width:4px;height:48px;margin-top:-24px;border-radius:2px;
+  background:var(--line-strong);transition:background-color .12s}
+.prd-sizer:hover::before,.prd-sizer:focus-visible::before,body.prd-sizing .prd-sizer::before{background:var(--accent)}
+.prd-sizer:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+body.prd-sizing{cursor:ew-resize;user-select:none}
 /* the factsheet card (D218): the product's facts in a strip over its tables */
 .prd-kf{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);border-radius:6px;overflow:hidden}
 .prd-kf>div{padding:6px 9px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-width:0;margin-bottom:-1px}
@@ -2282,6 +2296,10 @@ thead .ne-hd[aria-pressed="mixed"]{box-shadow:inset 0 -3px 0 #1F5FBF}
 @media (max-width:900px){
   .fee-b{grid-template-columns:minmax(0,1fr)}
   .cat-detail.prd-edit{width:100%}
+  /* no dragging on a narrow screen: the usual widths (D299) */
+  .prd-sizer{display:none}
+  .cat-detail.lst.sized,.cat-detail.lst.sized.full{width:min(860px,calc(100% - 24px))}
+  .cat-detail.prd-edit.sized,.cat-detail.prd-edit.sized.full{width:100%}
 }
 """
 
