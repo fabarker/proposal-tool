@@ -2,7 +2,7 @@
 
 *Proposal Tool on Poros*
 
-Everything the Proposal Tool has put on Poros, as 23 commits in a deliberate order, with the steps to make them in PyCharm and a briefing for an agent that can make them for you.
+Everything the Proposal Tool has put on Poros, as 25 commits in a deliberate order, with the steps to make them in PyCharm and a briefing for an agent that can make them for you.
 
 1. [The commit plan](#1-the-commit-plan)
 2. [Carrying it out in PyCharm](#2-carrying-it-out-in-pycharm)
@@ -12,7 +12,7 @@ Everything the Proposal Tool has put on Poros, as 23 commits in a deliberate ord
 
 The project with the uncommitted work is on your other machine, which I cannot reach. So I did not read its changes directly. I rebuilt them from this repository's own record of the port:
 
-- **The package and the page** are exact. I laid out the files as Poros holds them after the last update you ran (the same check that proves every update): 61 files in the package folder and 14 in the page folder, counting the page's script as the seven files it became in the update that split it.
+- **The package and the page** are exact. I laid out the files as Poros holds them after the last update you ran (the same check that proves every update): 62 files in the package folder and 14 in the page folder, counting the page's script as the seven files it became in the update that split it.
 - **The edits to Poros's own files** come from the porting guide and the notes of each port: the router, the entitlement module, the page route, the header link, the settings and the requirements.
 - **The order** is tested. I rebuilt the package commit by commit and imported every module at each step; all 16 package commits import cleanly on top of the ones before.
 
@@ -24,7 +24,7 @@ Paths are relative to the project folder, `H:\cyrus-repo\isg-cyrus-pmg`. The his
 
 - **C02 to C17** build the package from the bottom up. Nothing outside it imports it yet, so the running service does not notice.
 - **C18 and C19** connect it: the admin gate first, then the endpoints that need it.
-- **C22 and C23** add the page and, as the very last step, the link that makes the tool visible.
+- **C23 and C24** add the page and the link that makes the tool visible; **C25**, on its own, lets six more colleagues sign in.
 
 No commit message mentions where the code came from, and none carries a sign-off or tool line: the history reads as work done in that project.
 
@@ -37,7 +37,7 @@ No commit message mentions where the code came from, and none carries a sign-off
 | [C03](#c03) | Add the strategic universe and asset estimates | 5 | New files, whole |
 | [C04](#c04) | Add the fee framework and the fee card | 6 | New files, whole |
 | [C05](#c05) | Add the product catalogue, implementation types and custodians | 3 | New files, whole |
-| [C06](#c06) | Add the sleeve library | 3 | New files, whole |
+| [C06](#c06) | Add the sleeve library | 4 | New files, whole |
 | [C07](#c07) | Add asset class ordering and private markets minimums | 2 | New files, whole |
 | [C08](#c08) | Add product conditions, notices and marketing warnings | 3 | New files, whole |
 | [C09](#c09) | Add the product rules and scenario state | 3 | New files, whole |
@@ -49,14 +49,16 @@ No commit message mentions where the code came from, and none carries a sign-off
 | [C15](#c15) | Add the proposal register and account opening requests | 2 | New files, whole |
 | [C16](#c16) | Add the scenario adapters and the bake | 5 | New files, whole |
 | [C17](#c17) | Add the repository activity feed and the sleeve command line | 2 | New files, whole |
-| | **Connecting it to the service** | | |
+| | **Connecting it to the service, and its data** | | |
 | [C18](#c18) | Add an admin gate to pmgEntitlement | 1 | Part of an existing file |
 | [C19](#c19) | Add the Proposal Tool endpoints to the dashboard router | 1 | Part of an existing file |
 | [C20](#c20) | Add Proposal Tool settings to the dashboard defaults | 1 | Only if changed |
-| [C21](#c21) | Add the Proposal Tool's reference data | 4 | Your decision |
-| | **The page, and the link to it** | | |
-| [C22](#c22) | Add the Proposal Tool page | 14 | New files, whole |
-| [C23](#c23) | Serve the Proposal Tool page and link it from the dashboard | 2 | Part of an existing file |
+| [C21](#c21) | Add the Proposal Tool's data | 6 | New files, whole |
+| [C22](#c22) | Add the house slide template for the proposal deck | 1 | New files, whole |
+| | **The page, the link to it, and who may sign in** | | |
+| [C23](#c23) | Add the Proposal Tool page | 14 | New files, whole |
+| [C24](#c24) | Serve the Proposal Tool page and link it from the dashboard | 2 | Part of an existing file |
+| [C25](#c25) | Add six users to the dashboard allowlist | 1 | Part of an existing file |
 
 ---
 
@@ -181,7 +183,7 @@ assetEstimates.json as the packaged copy.
 - `src/cyrus_pmg/pmgService/scenario/feeTools.py`
 - `src/cyrus_pmg/pmgService/scenario/otherCharges.py`
 
-> **Note.** `fees.json` and `feeRates.csv` were edited on that machine. Commit them as they stand there.
+> **Note.** `fees.json` and `feeRates.csv` were edited on that machine. Commit them as they stand there; **Write seed files** writes the card in force into `feeRates.csv`. The project ignores CSV files, so add it first in the terminal with `git add -f src/cyrus_pmg/pmgService/scenario/feeRates.csv`.
 
 **Commit message**
 
@@ -230,9 +232,9 @@ entities the custodians a PMG ESG proposal may be held at.
 
 ### C06 · Add the sleeve library
 
-*New files, whole · 3 files*
+*New files, whole · 4 files*
 
-**Purpose.** The sleeve repository and its database, the applicability rules for editions, and the facade other modules use.
+**Purpose.** The sleeve repository and its database, the applicability rules for editions, the facade other modules use, and the seed files a new install starts from.
 
 **Why here.** Sits on the universe and the catalogue. Every policy module after this one stores its settings through the repository.
 
@@ -241,6 +243,7 @@ entities the custodians a PMG ESG proposal may be held at.
 - `src/cyrus_pmg/pmgService/scenario/sleeveRules.py`
 - `src/cyrus_pmg/pmgService/scenario/sleeveRepo.py`
 - `src/cyrus_pmg/pmgService/scenario/sleeves.py`
+- `src/cyrus_pmg/pmgService/scenario/seedFiles.py`
 
 **Commit message**
 
@@ -252,7 +255,9 @@ products, and the history of every change, in the tool's own SQLite
 database. sleeveRules decides which strategic portfolios an edition of a
 sleeve applies to.
 
-sleeves is the facade the rest of the package reads through.
+sleeves is the facade the rest of the package reads through, and
+seedFiles writes the repository out as the files a new install starts
+from, and loads their settings into a new repository first.
 ```
 
 <a id="c07"></a>
@@ -579,7 +584,7 @@ This completes the package.
 
 ---
 
-## Connecting it to the service
+## Connecting it to the service, and its data
 
 <a id="c18"></a>
 
@@ -615,7 +620,7 @@ The Proposal Tool's repository endpoints depend on it.
 
 *Part of an existing file · 1 file*
 
-**Purpose.** Switches the package on: 108 endpoints under `/scenario` in the project's own router.
+**Purpose.** Switches the package on: 110 endpoints under `/scenario` in the project's own router.
 
 **Why here.** Needs the whole package and the admin gate. From here the service answers the tool's requests.
 
@@ -667,41 +672,69 @@ extracts, the sleeve and register databases and the scenario store.
 
 <a id="c21"></a>
 
-### C21 · Add the Proposal Tool's reference data
+### C21 · Add the Proposal Tool's data
 
-*Your decision · 4 files*
+*New files, whole · 6 files*
 
-**Purpose.** The delivered data the service reads: the precomputed store and the extracts.
+**Purpose.** All the data: the precomputed store, the strategic extract, and the seed files a new repository is filled from.
 
-**Why here.** Data follows the code that reads it. Kept apart so it can be left out without disturbing anything else.
-
-> **Condition.** Make this commit only if you decide the data belongs in the project. If it lives outside the project folder, or the project does not keep data in version control, skip it. Never include a database.
+**Why here.** Data follows the code that reads it, and the seed files are written by the code in C06.
 
 **Files**
 
-- `var/baked/  (manifest.json, assetEstimates.json and one <CCY>_<Hedging>.json per slice)`
+- `var/baked/  (manifest.json, assetEstimates.json and one <CCY>_<Hedging>.json per slice: 18 files)`
 - `saaSource/saaPortfolios.csv`
 - `productSource/products.csv`
 - `sleeveSource/sleeves.csv`
+- `sleeveSource/sleeveRules.csv`
+- `sleeveSource/repositorySettings.json`
 
-**Which parts.** Paths are where the package looks by default; yours may differ, because the run configuration can point elsewhere. Include only what sits inside the project folder.
+**Which parts.** Write the seed files first, with **Write seed files** on the repository's Activity view. The project ignores CSV files, so add the four CSV files in the terminal with `git add -f` before ticking them. Never include a database.
 
 **Commit message**
 
 ```text
-Add the Proposal Tool's reference data
+Add the Proposal Tool's data
 
-Add the precomputed portfolio store and the strategic extract it was
-built from. The service reads both and writes neither.
+Add everything a new install needs to start with the data this one has:
+the precomputed portfolio store and the strategic extract it was built
+from, which the service reads and never writes, and the seed files a new
+repository is filled from - the product catalogue, the sleeves and their
+rules, and every setting kept in the console.
+
+The seed files were written from the repository with Write seed files.
+```
+
+<a id="c22"></a>
+
+### C22 · Add the house slide template for the proposal deck
+
+*New files, whole · 1 file*
+
+**Purpose.** The house template every proposal deck is built in.
+
+**Why here.** After the data, as the other file the service reads but never writes.
+
+**Files**
+
+- `resources/pmg_proposal_template.pptx`
+
+**Commit message**
+
+```text
+Add the house slide template for the proposal deck
+
+The proposal deck is built inside this template, filling its named areas
+and fields. SCENARIO_DECK_TEMPLATE points the service at it.
 ```
 
 ---
 
-## The page, and the link to it
+## The page, the link to it, and who may sign in
 
-<a id="c22"></a>
+<a id="c23"></a>
 
-### C22 · Add the Proposal Tool page
+### C23 · Add the Proposal Tool page
 
 *New files, whole · 14 files*
 
@@ -735,9 +768,9 @@ The page, its stylesheet and scripts, and the web fonts it uses. It
 calls the /scenario endpoints through the dashboard's API proxy.
 ```
 
-<a id="c23"></a>
+<a id="c24"></a>
 
-### C23 · Serve the Proposal Tool page and link it from the dashboard
+### C24 · Serve the Proposal Tool page and link it from the dashboard
 
 *Part of an existing file · 2 files*
 
@@ -759,6 +792,31 @@ Serve the Proposal Tool page and link it from the dashboard
 
 Register the /proposalTool route beside the other page routes and add
 the link to the dashboard header.
+```
+
+<a id="c25"></a>
+
+### C25 · Add six users to the dashboard allowlist
+
+*Part of an existing file · 1 file*
+
+**Purpose.** Your own change to who may sign in, kept apart so a reviewer can take it or question it on its own.
+
+**Why here.** Last, and on its own: it is about who may use the dashboard, not about the tool's code.
+
+**Files**
+
+- `src/cyrus_pmg/pmgService/core/accessControl.py`
+
+**Which parts.** The hunk adding six ids to `ALLOWED_KERBEROS`.
+
+**Commit message**
+
+```text
+Add six users to the dashboard allowlist
+
+Six more colleagues may sign in to the PMG dashboard, and so reach the
+Proposal Tool.
 ```
 
 ---
@@ -800,7 +858,7 @@ Nothing in the project changes in this stage.
 I could not read that machine, so this stage is where the plan meets the real changes. Do not skip it.
 
 - **B1.** In the Commit window, click the eye icon, **Group By › Directory**, and expand **Changes** and **Unversioned Files**.
-- **B2.** Check the two new folders. PyCharm prints the number of files beside each folder: `pmgService\scenario` should show **61 files** (including 5 under `fonts`), and `dashboard\proposalTool` should show **14 files**.
+- **B2.** Check the two new folders. PyCharm prints the number of files beside each folder: `pmgService\scenario` should show **62 files** (including 5 under `fonts`), and `dashboard\proposalTool` should show **14 files**.
 - **B3.** Check the changed files the project already had. Expect `pmgEntitlement.py`, `dashboardRouter.py` and `dashboardFrontend.py`, and perhaps `index.html`, `dashboard.env.defaults` and a requirements file. Double-click each one to open its diff, and compare what you see with **Which parts** in its commit (C01, C18, C19, C20, C23).
 - **B4.** Deal with everything else using the table [What stays out](#what-stays-out). For a file that must never be committed, right-click it and choose **Add to .git/info/exclude** (in some versions it sits under the **Git** submenu). That hides it on this machine only and changes nothing in the shared project.
 - **B5.** If a folder shows fewer files than the plan says, Git is probably ignoring some. In the Project window (<kbd>Alt</kbd>+<kbd>1</kbd>) ignored files are shown in a dull olive colour. Stop here and tell me which ones; they need adding by hand or they will be left out of every commit.
@@ -833,7 +891,7 @@ A squash merge lays the snapshot's changes over the updated branch as ordinary u
 - **E2.** If no dialog appears, there were no conflicts. Go to step 4.
 - **E3.** If the **Conflicts** window opens, select a file and click **Merge…**. Three panes open. **Mind which side is which: the left pane is the remote's up-to-date code, the right pane is your work, and the middle is the result.** First click the toolbar button **Apply non-conflicting changes** (the wand with arrows). Then, for each remaining red block, accept both sides with the **»** and **«** arrows so that the remote's lines and yours both end up in the middle. Click **Apply**. Never use **Accept Yours** or **Accept Theirs** for a file the project already had: either one throws a whole side away. How to decide each file is in the table below.
 - **E4.** Open the Commit window. All of your work is listed again as changes. If the message box holds a prefilled "Squashed commit" text, delete it.
-- **E5.** Check the counts once more: 61 files in `scenario`, 8 in `proposalTool`, and the same changed files as in stage B.
+- **E5.** Check the counts once more: 62 files in `scenario`, 14 in `proposalTool`, and the same changed files as in stage B.
 
 | A conflict in | What it means | How to resolve it |
 | --- | --- | --- |
@@ -852,7 +910,7 @@ A squash merge lays the snapshot's changes over the updated branch as ordinary u
 
 ### Stage F · Make the commits
 
-Repeat these steps for each commit in Part 1, from C01 to C23, in order.
+Repeat these steps for each commit in Part 1, from C01 to C25, in order.
 
 - **F1.** Clear the selection: click the checkbox beside **Changes** until nothing is ticked, and the same for **Unversioned Files**.
 - **F2.** Tick this commit's files, exactly as Part 1 lists them. With the list grouped by directory, the files of one commit sit together. For C22, tick the `proposalTool` folder itself.
@@ -863,7 +921,7 @@ Repeat these steps for each commit in Part 1, from C01 to C23, in order.
 - **F7.** Verify before moving on. Git window (<kbd>Alt</kbd>+<kbd>9</kbd>), Log tab: click the new top commit. The right-hand pane must list exactly the commit's files and nothing else, and the files must be gone from the Commit window.
 - **F8.** If the commit is wrong, right-click it in the Log and choose **Undo Commit…**. Its changes return to the Commit window and you can make it again. This works for the latest commit only, which is why each one is checked before the next.
 
-> **Conditional commits.** C01 and C20 are made only if their file appears among your changes. C21 is made only if you decide the data belongs in the project. Skipping one does not disturb the others.
+> **Conditional commits.** C01 and C20 are made only if their file appears among your changes. Skipping one does not disturb the others.
 
 ### Stage G · Final check, then push
 
@@ -894,7 +952,7 @@ This is a complete, self-contained briefing for an agent such as Claude Opus in 
 - Do stage A step 2 yourself first, the folder copy in Explorer. It costs a minute and is the one safeguard that does not depend on the agent.
 - The briefing never says where the code came from, so nothing about that is sent to the chat service.
 
-The same text, on its own, is in `poros-commit-plan.txt` beside this file. Everything inside the block below is the briefing (771 lines); the copy button at the block's top right takes all of it.
+The same text, on its own, is in `poros-commit-plan.txt` beside this file. Everything inside the block below is the briefing (809 lines); the copy button at the block's top right takes all of it.
 
 ```text
 BRIEF: commit the Proposal Tool work in this repository as a planned series of commits, then push
@@ -965,11 +1023,11 @@ Record: the branch name (call it WORK), the current HEAD hash (call it BASE), th
 
 Then reconcile what is really there against section 9, and show me the result as three lists:
 
-  A. Every planned file, marked present or missing. Counts to expect: 61 files under src/cyrus_pmg/pmgService/scenario/ (52 Python modules, 4 data files, 5 fonts under fonts/), 14 files under src/cyrus_pmg/dashboard/proposalTool/, and the changed existing files named in C18, C19 and C23.
+  A. Every planned file, marked present or missing. Counts to expect: 62 files under src/cyrus_pmg/pmgService/scenario/ (53 Python modules, 4 data files, 5 fonts under fonts/), 14 files under src/cyrus_pmg/dashboard/proposalTool/, and the changed existing files named in C18, C19 and C23.
   B. Every changed or untracked file that is NOT in the plan.
   C. Every planned file that git IGNORES (it appears only in the --ignored listing, or git check-ignore -v <path> names a rule). An ignored file would silently fall out of the backup and out of the commits.
 
-For the existing files in C01, C18, C19, C20 and C23, read git diff -- <file> and tell me whether every hunk matches the description under "Which parts". List any hunk that does not.
+For the existing files in C01, C18, C19, C20, C24 and C25, read git diff -- <file> and tell me whether every hunk matches the description under "Which parts". List any hunk that does not.
 
 Expected leftovers. These are NOT part of the plan and must never be committed; if you see them, put them in list B with this advice:
   - sleeves.db, proposals.db and their -wal, -shm, -journal companions (often under src/var/): live databases holding client proposals. Never commit.
@@ -1008,7 +1066,7 @@ Otherwise show me the three lists and ask me to confirm before Phase 1.
      git status --porcelain=v1 -uall      (must be empty)
      git rev-parse HEAD                   (call this SNAP)
      git show --stat --format="%h %s" HEAD
-     git ls-tree -r --name-only HEAD -- src/cyrus_pmg/pmgService/scenario      (61 lines)
+     git ls-tree -r --name-only HEAD -- src/cyrus_pmg/pmgService/scenario      (62 lines)
      git ls-tree -r --name-only HEAD -- src/cyrus_pmg/dashboard/proposalTool   (14 lines)
    If a count is short, a file was ignored or missed: stop.
 
@@ -1080,7 +1138,7 @@ If origin/WORK..HEAD is not empty, WORK holds local commits I did not mention: s
 7. PHASE 4 - CREATE THE COMMITS, IN PLAN ORDER
 ======================================================================
 
-For each commit in section 9, C01 first, C23 last:
+For each commit in section 9, C01 first, C25 last:
 
 1. Check its condition. A CONDITIONAL commit whose file has no change is skipped: say so and move on. An ONLY ON MY SAY commit needs my yes and my list of what goes in.
 
@@ -1107,7 +1165,7 @@ Line-ending warnings from git add ("LF will be replaced by CRLF") are harmless. 
 8. PART OF A FILE (STAGING HUNKS)
 ======================================================================
 
-The plan needs this only for the existing files of C01, C18, C19, C20 and C23, and only if such a file holds a change that is not the tool's. Recognise the tool's hunks by the description under "Which parts". Any other hunk stays in the working tree, uncommitted, and goes in your final report.
+The plan needs this only for the existing files of C01, C18, C19, C20, C24 and C25, and only if such a file holds a change that is not the tool's. Recognise the tool's hunks by the description under "Which parts". Any other hunk stays in the working tree, uncommitted, and goes in your final report.
 
 Without an interactive prompt:
   1. git diff --output=<patch file outside the repository> -- <file>
@@ -1123,7 +1181,7 @@ If you cannot stage hunks reliably with the tools you have, do NOT commit the wh
 9. THE COMMIT PLAN
 ======================================================================
 
-Twenty-three commits. C02 to C17 build the package src/cyrus_pmg/pmgService/scenario/ in dependency order: at every one of them, each module added imports cleanly on top of the commits before it, and nothing outside the package imports it yet, so the existing service is unaffected. C18 and C19 connect it to the service. C22 and C23 add the page and, last of all, the link that makes it visible.
+Twenty-five commits. C02 to C17 build the package src/cyrus_pmg/pmgService/scenario/ in dependency order: at every one of them, each module added imports cleanly on top of the commits before it, and nothing outside the package imports it yet, so the existing service is unaffected. C18 and C19 connect it to the service. C22 and C23 add the page and, last of all, the link that makes it visible.
 
 ------------------------------------------------------------------------
 C01  [CONDITIONAL - only if the file shows a change]  1 file
@@ -1205,7 +1263,7 @@ Files:
   src/cyrus_pmg/pmgService/scenario/feeTools.py
   src/cyrus_pmg/pmgService/scenario/otherCharges.py
 
-Note: fees.json and feeRates.csv carry local edits. Commit them exactly as they are on disk.
+Note: fees.json and feeRates.csv carry local edits. Commit them exactly as they are on disk. The project ignores *.csv, so stage feeRates.csv with git add -f.
 
 Commit message (use exactly, between the markers):
 <<<MESSAGE
@@ -1241,12 +1299,13 @@ entities the custodians a PMG ESG proposal may be held at.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
-C06  [whole new files]  3 files
+C06  [whole new files]  4 files
 
 Files:
   src/cyrus_pmg/pmgService/scenario/sleeveRules.py
   src/cyrus_pmg/pmgService/scenario/sleeveRepo.py
   src/cyrus_pmg/pmgService/scenario/sleeves.py
+  src/cyrus_pmg/pmgService/scenario/seedFiles.py
 
 Commit message (use exactly, between the markers):
 <<<MESSAGE
@@ -1257,7 +1316,9 @@ products, and the history of every change, in the tool's own SQLite
 database. sleeveRules decides which strategic portfolios an edition of a
 sleeve applies to.
 
-sleeves is the facade the rest of the package reads through.
+sleeves is the facade the rest of the package reads through, and
+seedFiles writes the repository out as the files a new install starts
+from, and loads their settings into a new repository first.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
@@ -1508,7 +1569,7 @@ C19  [PART OF AN EXISTING FILE - the listed hunks only]  1 file
 Files:
   src/cyrus_pmg/pmgService/dashboardRouter.py
 
-Which parts: Only: the added imports (io, json, zipfile; isAdmin and requireAdmin from pmgEntitlement; every import from cyrus_pmg.pmgService.scenario), and the endpoint block that starts at the line `_XLSX = ` and ends with the function exportScenario (108 routes, all under /scenario).
+Which parts: Only: the added imports (io, json, zipfile; isAdmin and requireAdmin from pmgEntitlement; every import from cyrus_pmg.pmgService.scenario), and the endpoint block that starts at the line `_XLSX = ` and ends with the function exportScenario (110 routes, all under /scenario).
 
 Commit message (use exactly, between the markers):
 <<<MESSAGE
@@ -1541,28 +1602,47 @@ extracts, the sleeve and register databases and the scenario store.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
-C21  [ONLY ON MY SAY - ask me first]  4 files
+C21  [whole new files]  6 files
 
 Files:
-  var/baked/  (manifest.json, assetEstimates.json and one <CCY>_<Hedging>.json per slice)
+  var/baked/  (manifest.json, assetEstimates.json and one <CCY>_<Hedging>.json per slice: 18 files)
   saaSource/saaPortfolios.csv
   productSource/products.csv
   sleeveSource/sleeves.csv
+  sleeveSource/sleeveRules.csv
+  sleeveSource/repositorySettings.json
 
-Which parts: These are the default locations; the real ones are wherever the run configuration points. Include only files that sit inside the repository and that I approve one by one.
-
-Condition: Only on my say. If the data lives outside the repository, or I say the project does not keep data in version control, skip it. Never include a database.
+Which parts: Write the seed files first (Write seed files, on the repository's Activity view). The project ignores *.csv: stage the four CSV files with git add -f. Never include a database.
 
 Commit message (use exactly, between the markers):
 <<<MESSAGE
-Add the Proposal Tool's reference data
+Add the Proposal Tool's data
 
-Add the precomputed portfolio store and the strategic extract it was
-built from. The service reads both and writes neither.
+Add everything a new install needs to start with the data this one has:
+the precomputed portfolio store and the strategic extract it was built
+from, which the service reads and never writes, and the seed files a new
+repository is filled from - the product catalogue, the sleeves and their
+rules, and every setting kept in the console.
+
+The seed files were written from the repository with Write seed files.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
-C22  [whole new files]  14 files
+C22  [whole new files]  1 file
+
+Files:
+  resources/pmg_proposal_template.pptx
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add the house slide template for the proposal deck
+
+The proposal deck is built inside this template, filling its named areas
+and fields. SCENARIO_DECK_TEMPLATE points the service at it.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C23  [whole new files]  14 files
 
 Files:
   src/cyrus_pmg/dashboard/proposalTool/proposalTool.html
@@ -1589,7 +1669,7 @@ calls the /scenario endpoints through the dashboard's API proxy.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
-C23  [PART OF AN EXISTING FILE - the listed hunks only]  2 files
+C24  [PART OF AN EXISTING FILE - the listed hunks only]  2 files
 
 Files:
   src/cyrus_pmg/dashboard/dashboardFrontend.py
@@ -1603,6 +1683,22 @@ Serve the Proposal Tool page and link it from the dashboard
 
 Register the /proposalTool route beside the other page routes and add
 the link to the dashboard header.
+MESSAGE>>>
+
+------------------------------------------------------------------------
+C25  [PART OF AN EXISTING FILE - the listed hunks only]  1 file
+
+Files:
+  src/cyrus_pmg/pmgService/core/accessControl.py
+
+Which parts: Only the hunk adding six ids to ALLOWED_KERBEROS.
+
+Commit message (use exactly, between the markers):
+<<<MESSAGE
+Add six users to the dashboard allowlist
+
+Six more colleagues may sign in to the PMG dashboard, and so reach the
+Proposal Tool.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
@@ -1662,10 +1758,10 @@ Tell me you cannot run git here, then lead me through these steps one at a time.
 
   1. Stop the three run configurations. Copy the whole project folder in Windows Explorer to a new folder beside it.
   2. Commit window (Alt+0), gear icon, Commit Checks: untick Reformat code, Rearrange code, Optimize imports, Cleanup, Analyze code and Check TODO.
-  3. Compare the Changes and Unversioned Files lists with section 9. Expect 61 files in the scenario folder and 14 in the proposalTool folder. For databases and other leftovers: right-click, Add to .git/info/exclude.
+  3. Compare the Changes and Unversioned Files lists with section 9. Expect 62 files in the scenario folder and 14 in the proposalTool folder. For databases and other leftovers: right-click, Add to .git/info/exclude.
   4. Main menu, Git, New Branch: backup/proposal-tool-snapshot, with Checkout branch ticked. In the Commit window tick everything, including Unversioned Files; message "SNAPSHOT of uncommitted work - local backup only, never push"; press Commit (never Commit and Push). Confirm the commit in the Git window (Alt+9), Log tab.
   5. Branch widget: check out the working branch again. Git, Fetch. Then Git, Update Project (Ctrl+T), Merge.
   6. Git, Merge: choose backup/proposal-tool-snapshot, Modify options, tick --squash, Merge. If a Conflicts window opens: choose Merge for each file; the LEFT pane is the remote's code and the RIGHT pane is my work; keep both sides; never press Accept Yours or Accept Theirs for an existing file.
-  7. For each commit C01 to C23: in the Commit window untick everything, tick only that commit's files (for part of a file, double-click it and tick the boxes beside the wanted changes), paste the message, press Commit, then check it in the Log tab against the plan.
+  7. For each commit C01 to C25: in the Commit window untick everything, tick only that commit's files (for part of a file, double-click it and tick the boxes beside the wanted changes), paste the message, press Commit, then check it in the Log tab against the plan.
   8. When the Commit window is empty and the Log shows the plan's commits in order: Git, Push (Ctrl+Shift+K). Check the list shows only those commits on the working branch, and press Push. Never tick Force.
 ```
