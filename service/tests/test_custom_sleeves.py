@@ -567,3 +567,46 @@ def test_the_page_names_a_chosen_share_class_as_the_server_does(store):
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == [customSleeves.chosenListings(p, l) for p, l in cases]
     assert [len(x) for x in json.loads(done.stdout)] == [2, 1, 0, 0, 1, 0]
+
+
+# ------------------------------------- a Public Equity SMA's mandate (D298) ---
+
+def test_a_public_equity_sma_with_no_mandate_the_proposal_may_hold_is_not_delivered(store, monkeypatch):
+    """A USD Hedged proposal holding a Public Equity SMA whose only mandate
+    is run in no currency at no hedging: no mandate it may hold, so the
+    download is refused, saying why; given a USD unhedged mandate it is
+    held at that and delivered."""
+    client, pwa, admin = _client(monkeypatch)
+    sid, chosen = _scenario(client, pwa)
+    pid = 'gs-concentrated-growth-sma'
+    holding = next(s['name'] for s in sleeves.listSleeves(PE, VARIANT)
+                   if [p['productId'] for p in s['products']
+                       if products.isSma(products.get(p['productId']))] == [pid])
+    assert client.put('/api/v1/scenario/' + sid, headers=pwa,
+                      json={'sleeves': dict(chosen, **{PE: holding})}).status_code == 200
+    name = products.get(pid)['name']
+    refused = client.post('/api/v1/scenario/' + sid + '/export', headers=pwa)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['error'] == (
+        '{}: no USD mandate at Hedged, and no USD unhedged mandate. Choose another sleeve, '
+        'or add the mandate to the product.'.format(name))
+    # the library serves it saying so, for the page to show at once
+    served = client.get('/api/v1/scenario/sleeves', headers=pwa,
+                        params={'category': PE, 'variant': VARIANT, 'currency': 'USD',
+                                'hedging': 'Hedged', 'scenario': sid})
+    assert served.status_code == 200, served.text
+    body = served.json()
+    listed = body['sleeves'] if isinstance(body, dict) else body
+    held = [p for s in listed if s['name'] == holding for p in s['products'] if p['productId'] == pid]
+    assert held and held[0]['heldProblem'].startswith(name + ': no USD mandate at Hedged')
+    entry = products.entry(pid)
+    fields = {k: entry[k] for k in products.PRODUCT_FIELDS}
+    fields['listings'] = [dict({k: entry['listings'][0][k] for k in products.LISTING_FIELDS},
+                               issueCurrency='USD', hedging=0.0, isg='')]
+    products.update(pid, fields, user='alice', base=entry['revision'])
+    # the notice the hedge funds it holds ask for (D198)
+    assert client.put('/api/v1/scenario/' + sid, headers=pwa, json={'noticeAction': {
+        'notice': 'n1', 'action': 'confirm', 'ticked': True, 'category': 'Hedge Funds',
+        'sleeve': ''}}).status_code == 200
+    delivered = client.post('/api/v1/scenario/' + sid + '/export', headers=pwa)
+    assert delivered.status_code == 200, delivered.text

@@ -701,9 +701,12 @@ var HELD_FIELDS = ['className', 'isin', 'shareClass', 'income', 'hedging', 'isg'
       exposure currency is the base currency;
    2. a Public Equity ETF, Mutual Fund or Index Fund: the class issued in
       USD that distributes, else one issued in USD;
-   3. a Public Equity SMA: the mandate in the base currency at the policy's
-      hedging (Hedged 100%, ISG Hedged ISG's tick, Unhedged and Equity Not
-      Hedged 0%), else one in the base currency;
+   3. a Public Equity SMA (D298): the mandate in the base currency at the
+      policy's hedging (Hedged 100%, ISG Hedged ISG's tick, Unhedged and
+      Equity Not Hedged 0%), else one in the base currency unhedged, else
+      one in USD unhedged; with none of them, a problem that stops the
+      download, and at USD unhedged under a hedged policy a note. A mandate
+      a condition's answer or a custom sleeve chose is held as chosen;
    4. Hedge Funds, Private Equity and Other Private Assets: the class whose
       exposure currency is the base currency, else one issued in USD, else
       one whose class currency is USD.
@@ -717,6 +720,22 @@ var HELD_BY_EXPOSURE_ELSE_USD = ['hedge funds', 'private equity', 'other private
 var HELD_EQUITY_FUNDS = ['etf', 'mutual fund', 'index fund'];
 var POLICY_HEDGING = { 'hedged': [100, false], 'isg hedged': [null, true],
                        'unhedged': [0, false], 'equity not hedged': [0, false] };
+/* the policies that ask a Public Equity SMA's mandate to be hedged, and
+   what a line says held at USD unhedged under one (D298) */
+var HEDGED_POLICIES = ['hedged', 'isg hedged'];
+var GROUP_HEDGING_NOTE = 'No matching hedged mandate available, portfolio will require group account hedging.';
+/* why a Public Equity SMA has no mandate a proposal in *currency* under
+   *hedging* may hold (D298). Mirrors products.noMandateText. */
+function noMandateText(name, currency, hedging) {
+  var ccy = String(currency || '').trim().toUpperCase();
+  var policy = String(hedging || '').trim().replace(/\s+/g, ' ');
+  var unhedged = ccy === 'USD' ? ccy : ccy + ' or USD';
+  var who = String(name || '').trim().replace(/\s+/g, ' ');
+  if (HEDGED_POLICIES.indexOf(policy.toLowerCase()) !== -1) {
+    return who + ': no ' + ccy + ' mandate at ' + policy + ', and no ' + unhedged + ' unhedged mandate.';
+  }
+  return who + ': no ' + unhedged + ' unhedged mandate.';
+}
 /* which rule holds *product* on a line of *category*: 'exposure',
    'exposureElseUsd', 'equityFund', 'equitySma', or '' for none */
 function heldRuleOf(product, category) {
@@ -737,13 +756,18 @@ function heldRuleWords(product, category) {
     exposure: 'the class whose exposure currency is ' + base,
     exposureElseUsd: 'the class whose exposure currency is ' + base + ', else one issued in USD',
     equityFund: 'the class issued in USD that distributes, else one issued in USD',
-    equitySma: 'the mandate run in ' + base + ' at the proposal\u2019s hedging (Hedged 100%, ISG Hedged ISG\u2019s, Unhedged 0%), else one run in it',
+    equitySma: 'the mandate run in ' + base + ' at the proposal\u2019s hedging (Hedged 100%, ISG Hedged ISG\u2019s, Unhedged 0%), else one run in it unhedged, else one run in USD unhedged',
     '': sma ? 'the mandate run in ' + base : ''
   }[heldRuleOf(product, category)];
 }
 function heldListingOf(product, currency, hedging, category) {
+  return heldOutcomeOf(product, currency, hedging, category).listing;
+}
+/* the listing *product* holds and what its line must say: {listing,
+   problem, note} (D298). Mirrors products.heldOutcome. */
+function heldOutcomeOf(product, currency, hedging, category) {
   var all = (product && product.listings) || [];
-  if (!all.length) return null;
+  if (!all.length) return { listing: null, problem: '', note: '' };
   var up = function (l, f) { return String(l[f] || '').trim().toUpperCase(); };
   var ccy = String(currency || '').trim().toUpperCase();
   var vehicle = String(product.vehicle || '').trim().toLowerCase();
@@ -755,8 +779,8 @@ function heldListingOf(product, currency, hedging, category) {
     var hits = all.filter(function (l) { return up(l, 'exposureCurrency') === ccy; });
     return hits.filter(function (l) { return up(l, 'issueCurrency') === ccy; })[0] || hits[0] || null;
   };
-  var hedgedAs = function (l) {
-    var wanted = POLICY_HEDGING[String(hedging || '').trim().toLowerCase()];
+  var hedgedAs = function (l, policy) {
+    var wanted = POLICY_HEDGING[String(policy || '').trim().toLowerCase()];
     if (!wanted) return false;
     var level = l.hedging, tick = l.isg === 'Yes' || l.isg === true;
     if (typeof level === 'string') {
@@ -774,14 +798,31 @@ function heldListingOf(product, currency, hedging, category) {
   else if (rule === 'exposureElseUsd') {
     pick = byExposure() || first(function (l) { return up(l, 'issueCurrency') === 'USD'; })
       || first(function (l) { return up(l, 'classCurrency') === 'USD'; });
-  } else if (rule === 'equitySma') {
-    if (ccy) pick = first(function (l) { return up(l, 'issueCurrency') === ccy && hedgedAs(l); });
+  } else if (rule === 'equitySma' && ccy) {
+    /* the base currency at the policy's hedging, else unhedged, else USD
+       unhedged (D298) */
+    var runIn = function (l) { return (String(l.issueCurrency || '').trim() || String(l.classCurrency || '').trim()).toUpperCase(); };
+    var steps = [function (l) { return runIn(l) === ccy && hedgedAs(l, hedging); },
+                 function (l) { return runIn(l) === ccy && hedgedAs(l, 'unhedged'); },
+                 function (l) { return runIn(l) === 'USD' && hedgedAs(l, 'unhedged'); }];
+    var step = 0;
+    for (var s = 0; s < steps.length && !pick; s += 1) {
+      pick = first(steps[s]);
+      if (pick) step = s + 1;
+    }
+    /* a mandate someone chose is held as chosen */
+    if (!product.listingChosen) {
+      if (!pick) return { listing: all[0], problem: noMandateText(product.name, ccy, hedging), note: '' };
+      return { listing: pick, problem: '',
+               note: step === 3 && HEDGED_POLICIES.indexOf(String(hedging || '').trim().toLowerCase()) !== -1
+                 ? GROUP_HEDGING_NOTE : '' };
+    }
   } else if (rule === 'equityFund') {
     pick = first(function (l) { return up(l, 'issueCurrency') === 'USD' && String(l.income || '').toLowerCase() === 'distributing'; })
       || first(function (l) { return up(l, 'issueCurrency') === 'USD'; });
   }
   if (!pick && ccy && sma) pick = first(function (l) { return up(l, 'issueCurrency') === ccy; });
-  return pick || all[0];
+  return { listing: pick || all[0], problem: '', note: '' };
 }
 function isSmaProduct(product) {
   var vehicle = String((product && product.vehicle) || '').trim().toLowerCase();
@@ -804,13 +845,18 @@ function heldProduct(product, category) {
   /* a custom sleeve's chosen share class narrows the choice to it (D297) */
   var chosen = chosenListingsOf(product, product && product.chosenListing);
   var all = chosen.length ? chosen : (product && product.listings);
-  if (!all || (!chosen.length && all.length < 2)) return product;
+  if (!all || !all.length) return product;
   var basis = App.basis() || {};
-  var pick = heldListingOf(chosen.length ? Object.assign({}, product, { listings: chosen }) : product,
-                           basis.currency, basis.hedging, category);
-  if (!pick || (!chosen.length && pick === all[0])) return product;
+  var outcome = heldOutcomeOf(chosen.length ? Object.assign({}, product, { listings: chosen, listingChosen: true }) : product,
+                              basis.currency, basis.hedging, category);
+  var pick = outcome.listing;
   var out = {};
   for (var k in product) if (Object.prototype.hasOwnProperty.call(product, k)) out[k] = product[k];
+  /* what its line must say (D298), as this page finds it now */
+  delete out.heldProblem; delete out.heldNote;
+  if (outcome.problem) out.heldProblem = outcome.problem;
+  if (outcome.note) out.heldNote = outcome.note;
+  if (!pick || (!chosen.length && pick === all[0])) return out;
   HELD_FIELDS.forEach(function (f) {
     /* a listing served without a fee group of its own has the product's (D263) */
     if (f === 'feeGroup' && !pick[f]) return;
@@ -868,7 +914,10 @@ function implItem(product, level, category) {
     mgmt: managementFee(product.feeGroup, level),
     /* what it asks before a proposal holds it, and the answer given (D264) */
     question: App.productQuestion ? App.productQuestion(product) : null,
-    answer: App.productAnswer ? App.productAnswer(product) : null
+    answer: App.productAnswer ? App.productAnswer(product) : null,
+    /* no mandate it may hold, or the group account hedging it needs (D298) */
+    heldProblem: product.heldProblem || '',
+    heldNote: product.heldNote || ''
   };
 }
 
@@ -3837,6 +3886,17 @@ function customStuck() {
   });
 }
 
+/* why lines hold no mandate they may (D298), each once */
+function noMandateLines(groups) {
+  var out = [];
+  (groups || []).forEach(function (group) {
+    (group.items || []).forEach(function (item) {
+      if (item.heldProblem && out.indexOf(item.heldProblem) === -1) out.push(item.heldProblem);
+    });
+  });
+  return out;
+}
+
 /* the products among the table's lines whose condition nobody
    has answered yet (D264), by name */
 function unansweredLines(groups) {
@@ -3892,6 +3952,13 @@ function exportGate(groups, t, done, columnsBusy, fees, schedule, exporting) {
   else if (unansweredLines(groups).length) {
     reason = 'Additional info needed for ' + unansweredLines(groups).join(', ')
       + ': answer it in the rail to enable the download.';
+  }
+  /* a Public Equity SMA with no mandate the proposal may hold (D298); the
+     server refuses it too */
+  else if (noMandateLines(groups).length) {
+    blocking = true;
+    reason = noMandateLines(groups).slice(0, 4).join(' ')
+      + ' Choose another sleeve, or add the mandate to the product.';
   }
   /* A hard block: a position below the minimum of the listing it holds
      cannot be bought, so the materials cannot be produced. The server
@@ -4280,7 +4347,7 @@ function renderView() {
       + '<td class="num"></td></tr>';
     group.items.forEach(function (item, ix) {
       html += '<tr class="asset' + (ix % 2 ? ' alt' : '')
-        + (item.belowMinimum || item.pmShort ? ' below-min' : '') + '"'
+        + (item.belowMinimum || item.pmShort || item.heldProblem ? ' below-min' : '') + '"'
         + ' data-implrow="' + App.esc(rowAnchor(group.category, item.name)) + '"'
         + '><th scope="row">'
         + App.esc(item.assetClass) + '</th>'
@@ -4301,6 +4368,14 @@ function renderView() {
         + (item.standsIn && item.standsIn.length
             ? ' <span class="bdg b-slack sm">alternative</span><span class="stands-in">'
               + App.esc(standsInText(item)) + '</span>' : '')
+        /* no mandate it may hold, or the group account hedging its USD
+           unhedged mandate needs under a hedged policy (D298) */
+        + (item.heldProblem
+            ? ' <span class="bdg b-breach sm">no mandate</span><span class="stands-in">'
+              + App.esc(item.heldProblem) + '</span>' : '')
+        + (item.heldNote
+            ? ' <span class="bdg b-slack sm">group hedging</span><span class="stands-in">'
+              + App.esc(item.heldNote) + '</span>' : '')
         /* the answer its mandate was chosen by, or that one is wanted (D264) */
         + (item.question
             ? (item.answer

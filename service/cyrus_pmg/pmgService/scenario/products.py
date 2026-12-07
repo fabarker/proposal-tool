@@ -2127,7 +2127,9 @@ def _held(listing, listings) -> dict:
 #: 1. fixed income: the class whose exposure currency is the base currency
 HELD_BY_EXPOSURE = ('Hybrid Fixed Income', 'Investment Grade Fixed Income', 'Other Fixed Income')
 #: 2. public equity funds: the class issued in USD that distributes
-#: 3. public equity SMAs: the mandate in the base currency at the policy's hedging
+#: 3. public equity SMAs: the mandate in the base currency at the policy's
+#: hedging, else one in the base currency unhedged, else one in USD unhedged;
+#: else none, and the proposal is not delivered (D298)
 HELD_EQUITY_FUNDS = ('ETF', 'Mutual Fund', 'Index Fund')
 #: 4. hedge funds and private assets: exposure in the base currency, else the
 #: USD class - the line Private Equity and Other Private Assets share is
@@ -2139,6 +2141,12 @@ HELD_BY_EXPOSURE_ELSE_USD = ('Hedge Funds', 'Private Equity', 'Other Private Ass
 POLICY_HEDGING = {'hedged': (FULLY_HEDGED, ''), 'isg hedged': (None, ISG),
                   'unhedged': (0.0, ''), 'equity not hedged': (0.0, '')}
 _HELD_USD = 'USD'
+#: the policies that ask a Public Equity SMA's mandate to be hedged (D298)
+HEDGED_POLICIES = ('hedged', 'isg hedged')
+#: what a line says when a hedged proposal holds a Public Equity SMA's USD
+#: unhedged mandate for want of one hedged as it asks (D298)
+GROUP_HEDGING_NOTE = ('No matching hedged mandate available, portfolio will require '
+                      'group account hedging.')
 
 
 def _heldRule(product, category) -> str:
@@ -2181,19 +2189,70 @@ def answeredListings(product, target, listings=None) -> list:
     return mine or listings
 
 
-def heldListing(product, currency=None, hedging=None, category=None, target=None) -> dict:
+def _smaCurrency(listing) -> str:
+    """The currency a mandate is run in: its issue currency, which on an
+    SMA's row is its class currency (D226)."""
+    return (_text(listing.get('issueCurrency')) or _text(listing.get('classCurrency'))).upper()
+
+
+def _equitySmaMandate(listings, ccy, hedging):
+    """A Public Equity SMA's mandate in base currency *ccy* under hedging
+    policy *hedging* (D298), and the step that found it: 1 the base currency
+    at the policy's hedging, 2 the base currency unhedged, 3 USD unhedged -
+    (None, 0) where none of them is there. The first in the card's order of
+    those a step finds."""
+    steps = (lambda l: _smaCurrency(l) == ccy and _hedgedAsPolicy(l, hedging),
+             lambda l: _smaCurrency(l) == ccy and _hedgedAsPolicy(l, 'unhedged'),
+             lambda l: _smaCurrency(l) == _HELD_USD and _hedgedAsPolicy(l, 'unhedged'))
+    for step, test in enumerate(steps, 1):
+        found = next((l for l in listings if test(l)), None)
+        if found is not None:
+            return found, step
+    return None, 0
+
+
+def noMandateText(name, currency, hedging) -> str:
+    """Why a Public Equity SMA has no mandate a proposal in *currency* under
+    *hedging* may hold (D298)."""
+    ccy = _text(currency).upper()
+    unhedged = ccy if ccy == _HELD_USD else '{} or {}'.format(ccy, _HELD_USD)
+    if _text(hedging).lower() in HEDGED_POLICIES:
+        return '{}: no {} mandate at {}, and no {} unhedged mandate.'.format(
+            _text(name), ccy, _text(hedging), unhedged)
+    return '{}: no {} unhedged mandate.'.format(_text(name), unhedged)
+
+
+def listingChosen(product, target=None) -> bool:
+    """Whether *product* is held at a share class or mandate someone chose:
+    one *target* names - the answer to its condition (D264), a custom
+    sleeve's choice (D297) - or one it was served narrowed to (D298)."""
+    if (product or {}).get('listingChosen') is True:
+        return True
+    wanted = _text(target).lower()
+    if not wanted:
+        return False
+    field = 'code' if isSma(product) else 'isin'
+    return any(_text(l.get(field)).lower() == wanted for l in _listingsOf(product))
+
+
+def heldOutcome(product, currency=None, hedging=None, category=None, target=None) -> dict:
     """The listing of *product* a proposal holds (D239) - on a line of
     *category* (the product's own where none is given), in base *currency*
     under hedging policy *hedging*, and among the listings the answer to the
-    product's condition stands for, where it has one (*target*, D264):
+    product's condition stands for, where it has one (*target*, D264) - and
+    what its line must say: {'listing', 'problem', 'note'}.
 
     - Hybrid, Investment Grade and Other Fixed Income: the class whose
       exposure currency is the base currency;
     - a Public Equity ETF, Mutual Fund or Index Fund: the class issued in
       USD that distributes, else one issued in USD;
-    - a Public Equity SMA: the mandate in the base currency at the policy's
-      hedging (Hedged 100%, ISG Hedged ISG's tick, Unhedged and Equity Not
-      Hedged 0%), else one in the base currency;
+    - a Public Equity SMA (D298): the mandate in the base currency at the
+      policy's hedging (Hedged 100%, ISG Hedged ISG's tick, Unhedged and
+      Equity Not Hedged 0%), else one in the base currency unhedged, else
+      one in USD unhedged. With none of them *problem* says so, and the
+      proposal is not delivered; a hedged policy (Hedged, ISG Hedged) held
+      at USD unhedged has *note*, GROUP_HEDGING_NOTE. A mandate the answer
+      to its condition, or a custom sleeve, chose is held as chosen;
     - Hedge Funds, Private Equity and Other Private Assets: the class whose
       exposure currency is the base currency, else one issued in USD, else
       one whose class currency is USD.
@@ -2204,6 +2263,7 @@ def heldListing(product, currency=None, hedging=None, category=None, target=None
     SMA its first mandate in the base currency, a fund its first listing,
     as before (D214, D230)."""
     listings = answeredListings(product, target)
+    chosen = listingChosen(product, target)
     ccy = _text(currency).upper()
     rule = _heldRule(product, category or product.get('category') or product.get('ownCategory'))
     up = lambda l, f: _text(l.get(f)).upper()
@@ -2227,10 +2287,21 @@ def heldListing(product, currency=None, hedging=None, category=None, target=None
         pick = first(lambda l: up(l, 'issueCurrency') == _HELD_USD and _text(l.get('income')).lower() == 'distributing') \
             or first(lambda l: up(l, 'issueCurrency') == _HELD_USD)
     elif rule == 'equitySma' and ccy:
-        pick = first(lambda l: up(l, 'issueCurrency') == ccy and _hedgedAsPolicy(l, hedging))
+        pick, step = _equitySmaMandate(listings, ccy, hedging)
+        if not chosen:
+            if pick is None:
+                return {'listing': listings[0], 'note': '',
+                        'problem': noMandateText(product.get('name'), ccy, hedging)}
+            note = GROUP_HEDGING_NOTE if step == 3 and _text(hedging).lower() in HEDGED_POLICIES else ''
+            return {'listing': pick, 'problem': '', 'note': note}
     if pick is None and ccy and isSma(product):
         pick = first(lambda l: up(l, 'issueCurrency') == ccy)
-    return pick or listings[0]
+    return {'listing': pick or listings[0], 'problem': '', 'note': ''}
+
+
+def heldListing(product, currency=None, hedging=None, category=None, target=None) -> dict:
+    """The listing of *product* a proposal holds: ``heldOutcome``'s."""
+    return heldOutcome(product, currency, hedging, category, target)['listing']
 
 
 def asHeld(product, currency=None, hedging=None, category=None, targets=None):
@@ -2248,7 +2319,18 @@ def asHeld(product, currency=None, hedging=None, category=None, targets=None):
     target = (targets or {}).get(product.get('productId'))
     mine = answeredListings(product, target, listings)
     out['listings'] = mine
-    out.update(_held(heldListing(product, currency, hedging, category, target), listings))
+    outcome = heldOutcome(product, currency, hedging, category, target)
+    out.update(_held(outcome['listing'], listings))
+    # what its line must say (D298): no mandate it may hold, or the group
+    # account hedging a hedged proposal then needs; and, for the page, that
+    # its listings are the ones someone chose
+    for key, said in (('heldProblem', outcome['problem']), ('heldNote', outcome['note'])):
+        out.pop(key, None)
+        if said:
+            out[key] = said
+    out.pop('listingChosen', None)
+    if listingChosen(product, target):
+        out['listingChosen'] = True
     if isinstance(product.get('alternative'), dict):
         out['alternative'] = asHeld(product['alternative'], currency, hedging, category, targets)
     return out

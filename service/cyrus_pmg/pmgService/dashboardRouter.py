@@ -2272,6 +2272,22 @@ def _refuseUnpriced(model, includeFees, feeLevel, customFees, mandate) -> None:
         validateCustomFees(customFees, mandate)
 
 
+def _refuseNoMandate(model) -> None:
+    """A Public Equity SMA with no mandate the proposal may hold - none in
+    the base currency at the hedging policy, none in it unhedged, none in
+    USD unhedged (D298) - holds nothing, so the proposal is not delivered,
+    and the page's block cannot be walked past by calling the endpoint."""
+    said = []
+    for group in model.get('groups') or []:
+        for item in group.get('items') or []:
+            if item.get('heldProblem') and item['heldProblem'] not in said:
+                said.append(item['heldProblem'])
+    if said:
+        raise ValidationError(
+            'sleeves', '{} Choose another sleeve, or add the mandate to the product.'.format(
+                ' '.join(said[:4])))
+
+
 def _refuseUndeliverableModel(model, variant, includeFees, feeLevel, customFees,
                               mandate) -> None:
     """Refuse a built model that cannot be delivered as it stands."""
@@ -2297,6 +2313,7 @@ def _refuseUndeliverableModel(model, variant, includeFees, feeLevel, customFees,
             'No sleeve in {} yet for {}: create one in the repository\'s Sleeves view before '
             'exporting.'.format(' or '.join(bare), variant))
     _refuseUnpriced(model, includeFees, feeLevel, customFees, mandate)
+    _refuseNoMandate(model)
     # A position smaller than the listing it holds will accept is not a
     # position: the export refuses while one survives, so the UI's block
     # cannot be walked past by calling the endpoint directly (item 3). Every
@@ -2498,6 +2515,7 @@ def _assembleCustomExport(state, port):
     if model.get('feeLevel'):
         feeLevel = model['feeLevel']
     _refuseUnpriced(model, includeFees, feeLevel, customFees, mandate)
+    _refuseNoMandate(model)
     if model['breaches']:
         raise ValidationError('minimumInvestment', _breachText(model['breaches']))
     # each private markets product against its minimum at the profile's Full (D200)

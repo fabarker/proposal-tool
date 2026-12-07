@@ -1303,9 +1303,9 @@ _HELD_CASES = [
     ({'vehicle': 'SMA', 'listings': [_L('usd 0', 'USD'), _L('gbp 100', 'GBP', hedging=100.0), _L('gbp 0', 'GBP')]},
      'Public Equity', 'GBP', 'Equity Not Hedged', 'gbp 0'),
     ({'vehicle': 'SMA', 'listings': [_L('usd 0', 'USD'), _L('gbp 100', 'GBP', hedging=100.0)]},
-     'Public Equity', 'GBP', 'Unhedged', 'gbp 100'),                          # none unhedged in GBP: one in GBP
+     'Public Equity', 'GBP', 'Unhedged', 'usd 0'),                            # none unhedged in GBP: USD unhedged (D298)
     ({'vehicle': 'SMA', 'listings': [_L('usd 0', 'USD'), _L('gbp 100', 'GBP', hedging=100.0)]},
-     'Public Equity', 'CHF', 'Hedged', 'usd 0'),                              # none in CHF: the first
+     'Public Equity', 'CHF', 'Hedged', 'usd 0'),                              # none in CHF: USD unhedged (D298)
     # 4. hedge funds and private assets: exposure in the base currency, else USD
     ({'vehicle': 'Ltd', 'listings': [_L('eur', 'EUR'), _L('usd', 'USD'), _L('gbp', 'GBP')]},
      'Hedge Funds', 'GBP', 'Hedged', 'gbp'),
@@ -1325,6 +1325,98 @@ _HELD_CASES = [
       'listings': [_L('gbp', 'GBP'), _L('usd dist', 'USD', income='Distributing')]},
      None, 'GBP', 'Hedged', 'usd dist'),
 ]
+
+
+def _M(name, run, hedging=0.0, isg='', code=None):
+    """A Public Equity SMA's mandate, run in *run*."""
+    return dict(_L(name, run, hedging=hedging, isg=isg), code=code or name)
+
+
+def _sma(*mandates):
+    return {'vehicle': 'SMA', 'name': 'Core Equity SMA', 'listings': list(mandates)}
+
+
+_GROUP = products.GROUP_HEDGING_NOTE
+
+#: (product, currency, hedging, the mandate held, its problem, its note)
+_SMA_CASES = [
+    # 1. the base currency at the policy's hedging
+    (_sma(_M('usd 0', 'USD'), _M('gbp 0', 'GBP'), _M('gbp 100', 'GBP', 100.0)),
+     'GBP', 'Hedged', 'gbp 100', '', ''),
+    (_sma(_M('gbp 100', 'GBP', 100.0), _M('gbp isg', 'GBP', 50.0, 'Yes')),
+     'GBP', 'ISG Hedged', 'gbp isg', '', ''),
+    (_sma(_M('usd 100', 'USD', 100.0), _M('usd 0', 'USD')),
+     'USD', 'Equity Not Hedged', 'usd 0', '', ''),
+    # 2. the base currency unhedged: no note, whatever the policy
+    (_sma(_M('usd 0', 'USD'), _M('gbp isg', 'GBP', 50.0, 'Yes'), _M('gbp 0', 'GBP')),
+     'GBP', 'Hedged', 'gbp 0', '', ''),
+    (_sma(_M('gbp 100', 'GBP', 100.0), _M('usd 0', 'USD')),
+     'USD', 'Hedged', 'usd 0', '', ''),
+    # 3. USD unhedged: the note under a hedged policy only
+    (_sma(_M('gbp 100', 'GBP', 100.0), _M('usd 0', 'USD')),
+     'GBP', 'ISG Hedged', 'usd 0', '', _GROUP),
+    (_sma(_M('eur 0', 'EUR'), _M('usd 100', 'USD', 100.0), _M('usd 0', 'USD')),
+     'CHF', 'Hedged', 'usd 0', '', _GROUP),
+    (_sma(_M('gbp 100', 'GBP', 100.0), _M('usd 0', 'USD')),
+     'GBP', 'Unhedged', 'usd 0', '', ''),
+    # a mandate's class currency where its issue currency is blank (D226)
+    (_sma(dict(_M('gbp by class', '', 100.0), classCurrency='GBP')),
+     'GBP', 'Hedged', 'gbp by class', '', ''),
+    # 4. none of them: the problem, at the first for the table to show
+    (_sma(_M('eur 0', 'EUR'), _M('usd 100', 'USD', 100.0)),
+     'GBP', 'Hedged', 'eur 0', 'Core Equity SMA: no GBP mandate at Hedged, and no GBP or USD unhedged mandate.', ''),
+    (_sma(_M('usd 100', 'USD', 100.0)),
+     'GBP', 'Unhedged', 'usd 100', 'Core Equity SMA: no GBP or USD unhedged mandate.', ''),
+    (_sma(_M('gbp 0', 'GBP')),
+     'USD', 'ISG Hedged', 'gbp 0', 'Core Equity SMA: no USD mandate at ISG Hedged, and no USD unhedged mandate.', ''),
+    (_sma(_M('blank', '', None)),
+     'EUR', 'Equity Not Hedged', 'blank', 'Core Equity SMA: no EUR or USD unhedged mandate.', ''),
+    # a mandate someone chose is held as chosen: no problem, no note
+    (dict(_sma(_M('usd 100', 'USD', 100.0)), listingChosen=True),
+     'GBP', 'Hedged', 'usd 100', '', ''),
+    (dict(_sma(_M('usd 0', 'USD')), listingChosen=True),
+     'GBP', 'Hedged', 'usd 0', '', ''),
+]
+
+
+def test_a_public_equity_sma_holds_its_mandate_by_three_steps_or_none():
+    """A Public Equity SMA (D298): the base currency at the policy's
+    hedging, else the base currency unhedged, else USD unhedged - with the
+    group hedging note under a hedged policy - else no mandate, which stops
+    the download; a mandate someone chose is held as chosen. On the server
+    and the page alike."""
+    for product, currency, hedging, want, problem, note in _SMA_CASES:
+        got = products.heldOutcome(product, currency, hedging, 'Public Equity')
+        assert (got['listing']['className'], got['problem'], got['note']) == (want, problem, note), \
+            (currency, hedging, want)
+    # the answer to a condition, or a custom sleeve's choice, names the mandate
+    sma = _sma(_M('gbp 100', 'GBP', 100.0, code='G1'), _M('usd 100', 'USD', 100.0, code='U1'))
+    assert products.heldOutcome(sma, 'GBP', 'Unhedged', 'Public Equity')['problem']
+    chosen = products.heldOutcome(sma, 'GBP', 'Unhedged', 'Public Equity', target='U1')
+    assert (chosen['listing']['code'], chosen['problem'], chosen['note']) == ('U1', '', '')
+    sma['productId'] = 'P1'
+    held = products.asHeld(sma, 'GBP', 'Unhedged', 'Public Equity', {'P2': 'U1'})
+    assert held.get('heldProblem') and 'listingChosen' not in held, 'a target for another product'
+    held = products.asHeld(sma, 'GBP', 'Unhedged', 'Public Equity', {'P1': 'U1'})
+    assert held['code'] == 'U1' and held['listingChosen'] is True and 'heldProblem' not in held
+    assert [l['code'] for l in held['listings']] == ['U1']
+    held = products.asHeld(sma, 'CHF', 'Hedged', 'Public Equity')
+    assert held['heldProblem'].startswith('Core Equity SMA: no CHF mandate at Hedged')
+    # another category is untouched
+    assert not products.heldOutcome(sma, 'CHF', 'Hedged', 'Real Assets')['problem']
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node not available')
+    path = os.path.join(os.path.dirname(__file__), '..', '..', 'generator', 'js', 'implementation.js')
+    with open(path, encoding='utf-8') as fh:
+        source = fh.read()
+    page = source[source.index('var HELD_FIELDS = '):source.index('\nfunction implItem(')]
+    probe = (page + '\nvar cases = ' + json.dumps(_SMA_CASES) + ';\n'
+             'console.log(JSON.stringify(cases.map(function (c) { var o = heldOutcomeOf(c[0], c[1], c[2], "Public Equity");'
+             ' return [o.listing.className, o.problem, o.note]; })));\n')
+    got = json.loads(subprocess.run([node, '-e', probe], capture_output=True, text=True, check=True).stdout)
+    assert got == [[c[3], c[4], c[5]] for c in _SMA_CASES], 'the page chooses and says as the server does'
+    assert "GROUP_HEDGING_NOTE = '" + products.GROUP_HEDGING_NOTE + "'" in source
 
 
 def test_a_proposal_holds_the_class_its_categorys_rule_chooses():
