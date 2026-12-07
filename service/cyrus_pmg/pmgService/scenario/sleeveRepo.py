@@ -537,11 +537,16 @@ def _connect() -> sqlite3.Connection:
         conn.executescript(_SCHEMA)
         # a renamed type's old name, wherever it is stored, once (D235)
         renames.renameStored(conn)
+        # a new repository's settings, from the settings file, first (D295):
+        # a sleeve may sit under a type only that file holds, so the types
+        # are read into the code's lists before anything is checked
+        from . import feeCard, implementationTypes, seedFiles
+        if seedFiles.seedSettings(conn):
+            implementationTypes.sync(force=True)
         # the fee card, then the catalogue, once each (schema 7, D165, D166):
         # a product must name a group the card prices, and a sleeve names
         # products. Both read on this connection only - anything that opened
         # another here would wait on the lock this holds.
-        from . import feeCard
         feeCard.seed(conn)
         products.seed(conn, feeCard.groupsOn(conn))
         _seedOnce(conn)
@@ -551,7 +556,6 @@ def _connect() -> sqlite3.Connection:
         _seedOverlays(conn)
     conn.execute('PRAGMA foreign_keys = ON')
     # the types as saved, in the lists the code reads (D241)
-    from . import implementationTypes
     implementationTypes.sync()
     return conn
 
@@ -953,6 +957,9 @@ def _seed(conn: sqlite3.Connection) -> None:
     ruleRows = list(readRuleRows(rulesFile)) if os.path.exists(rulesFile) else []
     _importInto(conn, rows, replace=False, user='seed', strict=False, action='seeded',
                 ruleRows=ruleRows)
+    # the sleeves the settings file has switched off, off again (D295)
+    from . import seedFiles
+    seedFiles.switchOff(conn, stamp)
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('seededAt', ?)", (stamp,))
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('seededFrom', ?)", (path,))
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('rulesFrom', ?)",

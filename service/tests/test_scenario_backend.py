@@ -1123,7 +1123,7 @@ def test_a_missing_extract_does_not_break_the_import(tmp_path, monkeypatch):
                           text=True, env=environment)
     assert done.returncode == 0, done.stderr[-600:]
     routes, asked = done.stdout.split()
-    assert int(routes) == 109, 'the whole block registered without the extract'   # a type renamed (D287); the export lock's switch (D272)
+    assert int(routes) == 110, 'the whole block registered without the extract'   # the seed files (D295); a type renamed (D287); the export lock's switch (D272)
     assert asked == 'raised', 'and the data is still required when it is wanted'
 
 

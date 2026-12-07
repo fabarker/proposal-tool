@@ -34,7 +34,7 @@ from cyrus_pmg.pmgService.scenario import (accountRequests, customAccess, custom
                                            portfolioBenchmarks, privateMarkets,
                                            products, otherCharges as _otherCharges,
                                            proposalRegister, repositoryFeed, restrictions,
-                                           scenarioStore, sleeveRepo, sleeveRules)
+                                           scenarioStore, seedFiles, sleeveRepo, sleeveRules)
 from cyrus_pmg.pmgService.scenario.registry import getScenarioPort
 from cyrus_pmg.pmgService.scenario.rules import (
     exportFilename, validateBasis, validateCustomFees, validateFeeLevel, validateFeeSchedule,
@@ -613,6 +613,19 @@ def setExportLock(payload: dict = Body(...), caller=Depends(requireAdmin)):
         return {'exportLock': exportLock.describe()}
     except ValidationError as exc:
         return _validationError(exc)
+
+
+@router.post('/scenario/repository/seed-files')
+def writeSeedFiles(caller=Depends(requireAdmin)):
+    """Write the repository as it stands into the seed files a new install
+    starts from (D295): the fee card, the catalogue, the sleeves and their
+    rules, and every setting kept here, at the places in the project folder
+    a new install reads them. Returns what went where."""
+    try:
+        return {'seedFiles': seedFiles.write()}
+    except (OSError, ValueError) as exc:
+        return JSONResponse(status_code=500,
+                            content={'error': 'The seed files could not be written: {}'.format(exc)})
 
 
 @router.get('/scenario/repository/sleeves/{sleeveId}/history')

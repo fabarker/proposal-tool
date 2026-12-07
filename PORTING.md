@@ -312,6 +312,7 @@ host's `accessControl`, which only the router imports; the analytics library is 
 | `sleeveRules.py` | The editions' applicability rules: which strategic portfolios each edition of a sleeve is for (D89) | yes |
 | `sleeveRepo.py` | The sleeve library: SQLite at `SCENARIO_SLEEVES_DB`, schema v3 (editions, D89), seeded once from `SCENARIO_SLEEVES_SEED`, append-only history, soft delete, migration | yes |
 | `sleeveTools.py` | CLI: census, export, import, history, archived, activity; the catalogue's export, import and history (D165) | operations |
+| `seedFiles.py` | The seed files (D295): writes the repository as the files a new install is filled from, and loads `repositorySettings.json` into a new repository first | yes - every new repository, and the console's Write seed files |
 | `products.py` | The product catalogue in the repository (schema 7, D165): loaded once from `SCENARIO_PRODUCTS_SOURCE`, then edited in the console or imported; every write a revision; served in memory against the file's stamp | yes |
 | `fees.py` | The fee framework from `fees.json`: tiers, groups, levels, `managementFee`, the custom level and its bounds (D96) - priced from the card in force | yes |
 | `feeCard.py` | The fee card in the repository (D166): loaded once from `SCENARIO_FEES_SOURCE`, edited on the Fees tab or imported; every version kept; checks, history, restore, export | yes |

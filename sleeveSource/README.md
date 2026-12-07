@@ -19,6 +19,14 @@ It is used two ways:
   --export out.csv` writes the live library in this shape; `--import in.csv`
   loads one (add `--replace` to clear first). This is how a library moves
   between environments, or is reviewed as a table.
+* **Write seed files** (D295). The console's Activity view has a button that
+  writes the repository as it stands into the files a new install starts
+  from: `sleeves.csv` and `sleeveRules.csv` here, the catalogue in
+  `productSource/products.csv`, the fee card in the package's `feeRates.csv`,
+  and every other console setting - types, asset class order, notices,
+  conditions, overlays and the rest, with the sleeves switched off - in
+  `repositorySettings.json` here. A new repository reads that file first,
+  once; one already in use never does.
 
 **The names are PMG's; the contents are not.** The sleeve names in every
 category were supplied by the desk (D59). What each one *holds* &mdash; which

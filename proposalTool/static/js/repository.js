@@ -127,7 +127,8 @@ var act = {
   query: '', actions: [], actor: '', variant: '', range: '30d',
   area: '',                         /* '' for every area, or one (D167) */
   entries: [], next: null, total: 0, facets: null, earliest: '',
-  busy: false, loaded: false, error: null
+  busy: false, loaded: false, error: null,
+  seed: null                        /* what the last Write seed files wrote (D295) */
 };
 var ACT_ACTIONS = ['created', 'updated', 'reverted', 'deleted', 'withdrawn', 'restored', 'imported', 'disabled', 'enabled',
                    'shared', 'unshared', 'split'];
@@ -6561,7 +6562,33 @@ function actToolbarHtml() {
     + ((act.query.trim() || act.actions.length || act.actor || act.variant || act.area || act.range !== '30d')
         ? '<button type="button" class="cat-clear" data-actclear>Clear</button>' : '')
     + '<a class="btn arc-export" href="' + esc(window.API_BASE + '/scenario/repository/activity.csv?' + actParams(null).replace(/&?limit=\d+/, '')) + '" download>Export CSV</a>'
+    + '<button type="button" class="btn" data-actseed' + (repo.saving ? ' disabled' : '')
+    + ' title="Write the repository as it stands - the fee card, the catalogue, the sleeves and their rules, and every setting kept here - into the files a new install starts from, in the project folder.">Write seed files</button>'
     + '</div>';
+}
+/* The seed files (D295): the repository as it stands, written into the
+   files a new install starts from. Beside the record's own export, because
+   it is the repository's other way out; the footer says what went where. */
+function seedFilesSummary(s) {
+  var words = { 'fee card': 'rates', catalogue: 'products', sleeves: 'sleeve editions', rules: 'rules', settings: 'settings' };
+  return s.files.map(function (f) { return f.path + ' (' + f.count + ' ' + (words[f.what] || '') + ')'; }).join(', ')
+    + (s.switchedOff ? '; ' + s.switchedOff + ' sleeve' + (s.switchedOff === 1 ? '' : 's') + ' switched off' : '');
+}
+async function writeSeedFiles() {
+  if (repo.saving) return;
+  repo.saving = true; repo.error = null; act.seed = null; render();
+  try {
+    var r = await api('POST', '/scenario/repository/seed-files', {});
+    if (!r) return;
+    if (!r.ok) {
+      repo.error = r.body.error || ('Could not write the seed files (' + r.status + ')');
+    } else {
+      act.seed = r.body.seedFiles;
+      sv.focus = '[data-actseed]';
+      App.announce('polite', 'Seed files written: ' + seedFilesSummary(act.seed));
+    }
+  } catch (err) { repo.error = err.message; }
+  repo.saving = false; render();
 }
 function actSentence(e) {
   var what = ACTION_WORDS[e.action] || e.action;
@@ -6712,6 +6739,7 @@ function actFooterHtml() {
           + (act.earliest ? ' · on record since ' + esc(shortDate(act.earliest)) : '')
         : 'Reading the record…') + '</span>'
     + '<span class="spacer"></span>'
+    + (act.seed ? '<span class="repo-src act-seed" role="status">Seed files written: ' + esc(seedFilesSummary(act.seed)) + '</span>' : '')
     + (repo.error ? '<span class="md-err" role="alert">' + esc(repo.error) + '</span>' : '')
     + '</div>';
 }
@@ -14934,7 +14962,7 @@ document.addEventListener('click', function (e) {
     + '[data-repocopy],[data-reporemove],[data-repoedition],[data-reporuleadd],[data-reporulerm],'
     + '[data-repohistory],[data-reporev],[data-reporevert],'
     + '[data-arcsort],[data-arcrow],[data-arcclear],[data-arcclearsel],[data-arcrestore],[data-arcrestoresel],[data-arcdetailclose],'
-    + '[data-acttoggle],[data-actclear],[data-actmore],[data-actview],[data-actsleeve],[data-actrestore],[data-actrange],'
+    + '[data-acttoggle],[data-actclear],[data-actseed],[data-actmore],[data-actview],[data-actsleeve],[data-actrestore],[data-actrange],'
     + '[data-regrow],[data-regclear],[data-regmore],[data-regpic],[data-regdetailclose],[data-regtolib],'
     + '[data-regview],[data-regfilters],[data-reguid],'
     + '[data-fundadd],[data-fundrm],[data-fundsave],[data-funddiscard],[data-fundown],[data-funddrop],[data-fundrestore],'
@@ -15216,6 +15244,7 @@ document.addEventListener('click', function (e) {
     loadActivity(true); return;
   }
   if (ds.actrange !== undefined) { act.range = ds.actrange; loadActivity(true); return; }
+  if (ds.actseed !== undefined) { writeSeedFiles(); return; }
   if (ds.actclear !== undefined) { act.query = ''; act.actions = []; act.actor = ''; act.variant = ''; act.area = ''; act.range = '30d'; loadActivity(true); return; }
   if (ds.actmore !== undefined) { loadActivity(false); return; }
   if (ds.actview !== undefined) { openRevisionFrom(parseInt(ds.actview, 10), parseInt(ds.actrev, 10), ds.actarchived === '1'); return; }
