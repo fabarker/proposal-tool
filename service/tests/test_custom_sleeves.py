@@ -87,11 +87,52 @@ def test_only_admins_build_until_the_custom_workflows_are_opened_to_pwas(store):
         ('access', 'alice', 'Custom sleeves and custom portfolios opened to PWAs')}
 
 
+def _inCategory(pid, category):
+    """Put *pid* in *category* in the catalogue."""
+    entry = products.entry(pid)
+    fields = {k: entry[k] for k in products.PRODUCT_FIELDS}
+    fields['category'] = category
+    fields['listings'] = [{k: l[k] for k in products.LISTING_FIELDS} for l in entry['listings']]
+    return products.update(pid, fields, user='alice', base=entry['revision'])
+
+
+def test_a_category_offers_its_catalogue_products_and_those_its_sleeves_hold(store):
+    held = {p['productId'] for s in sleeveRepo.listAll(VARIANT) if s['category'] == IG
+            for p in s['products']}
+    filed = {e['productId'] for e in products.entries() if e.get('category') == IG}
+    assert set(customSleeves.categoryProductIds(IG, VARIANT)) == held | filed
+    # a product no IG sleeve holds joins the list once the catalogue files it
+    # under IG (D296), under every type alike, and a custom sleeve may hold it
+    outsider = next(e['productId'] for e in products.entries()
+                    if e['productId'] not in held and e.get('category') != IG)
+    assert outsider not in customSleeveProductIds()
+    _inCategory(outsider, IG)
+    assert outsider in customSleeveProductIds()
+    assert all(outsider in customSleeves.categoryProductIds(IG, v) for v in sleeveRepo.VARIANTS)
+    assert [p['productId'] for p in customSleeves.categoryProducts(IG, VARIANT)] == \
+        customSleeveProductIds()
+    cleaned = customSleeves.clean(IG, {'mode': 'sleeve', 'products': [
+        {'productId': outsider, 'weightPct': 100}]}, VARIANT)
+    assert cleaned['products'] == [{'productId': outsider, 'weightPct': 100.0}]
+
+
+def test_a_product_filed_elsewhere_that_no_sleeve_holds_is_refused(store):
+    held = set(customSleeveProductIds())
+    stranger = next(p for p in products.all() if p['productId'] not in held)
+    assert products.entry(stranger['productId'])['category'] != IG
+    with pytest.raises(ValidationError) as exc:
+        customSleeves.clean(IG, {'mode': 'sleeve', 'products': [
+            {'productId': stranger['productId'], 'weightPct': 100}]}, VARIANT)
+    assert exc.value.message == "{} is not in the catalogue's {} category, and no {} sleeve " \
+                                'holds it under {}.'.format(stranger['name'], IG, IG, VARIANT)
+
+
 def test_a_category_offers_the_products_its_sleeves_hold_under_the_type(store):
     held = {p['productId'] for s in sleeveRepo.listAll(VARIANT) if s['category'] == IG
             for p in s['products']}
-    assert set(customSleeves.categoryProductIds(IG, VARIANT)) == held
-    # a disabled sleeve's products stay on the list; an archived one's go
+    assert set(customSleeves.categoryProductIds(IG, VARIANT)) >= held
+    # a disabled sleeve's products stay on the list; an archived one's stay
+    # only where the catalogue files the product under the category (D296)
     only = {}
     for s in sleeveRepo.listAll(VARIANT):
         if s['category'] == IG:
@@ -101,7 +142,7 @@ def test_a_category_offers_the_products_its_sleeves_hold_under_the_type(store):
     sleeveRepo.setOffered(sid, False, user='alice')
     assert pid in customSleeveProductIds()
     sleeveRepo.deleteSleeve(sid, user='alice')
-    assert pid not in customSleeveProductIds()
+    assert (pid in customSleeveProductIds()) == (products.entry(pid)['category'] == IG)
 
 
 def customSleeveProductIds():
@@ -131,7 +172,7 @@ def test_a_custom_sleeve_is_checked_as_a_library_sleeve_is_and_more(store):
     refused(lambda d: d.update(products=[]), 'has no products')
     refused(lambda d: d['products'].append(dict(d['products'][0])), 'twice')
     refused(lambda d: d['products'][0].update(productId='gs-us-equity-insights-fund'),
-            'is not one of the products')
+            "is not in the catalogue's")
     refused(lambda d: d['products'][0].update(weightPct=0), 'weight above zero')
     refused(lambda d: d['products'][0].update(weightPct='60'), 'weight above zero')
     refused(lambda d: d['products'][0].update(weightPct=59), 'adds to 99.00%')

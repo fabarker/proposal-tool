@@ -245,9 +245,9 @@ def _asAnswered(served, record, *held) -> list:
 def listCategoryProducts(category: str, variant: str = None, currency: str = None,
                          scenario: str = None, caller=Depends(requireAuth)):
     """The products a custom sleeve in *category* may hold under *variant*
-    (D170): those the category's library sleeves hold under the type, whole
-    as the catalogue has them, each at the listing it holds, its first
-    (D214). Any signed-in user may read it; whether they may build is
+    (D170): every product the catalogue puts in the category, and those the
+    category's library sleeves hold under the type (D296), whole as the
+    catalogue has them, each at the listing it holds, its first (D214). Any signed-in user may read it; whether they may build is
     ``mayBuild``."""
     try:
         validateVariant(variant, currency)

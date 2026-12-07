@@ -3040,8 +3040,9 @@ document.addEventListener('keydown', function (e) {
 });
 
 /* ---- the custom sleeve builder (D170) ------------------------------------
-   A sleeve built for this proposal from the products the category's library
-   sleeves hold under this implementation type. Weights are a percentage of
+   A sleeve built for this proposal from every product the catalogue puts in
+   the category and those its library sleeves hold under this implementation
+   type (D296). Weights are a percentage of
    the sleeve - adding to 100 and scaled by the category's strategic weight,
    as a library sleeve is - or of the portfolio, when their total becomes the
    category's weight and nothing else moves. A draft until "Use this sleeve",

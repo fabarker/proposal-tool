@@ -12,11 +12,13 @@ custom sleeves and custom portfolios alike (customAccess, D172). A category an
 overlay fills (rules.autoSleeveCategories) has no picker and takes no custom
 sleeve.
 
-What it may hold. The products the category's library sleeves hold under the
-proposal's implementation type - every edition, disabled ones included,
-archived ones not - so a PWA builds only from products an admin has already
-placed in that category. Any number of them (D173), each once and each live
-in the catalogue.
+What it may hold. Every live product the catalogue puts in the category, and
+every product the category's library sleeves hold under the proposal's
+implementation type - every edition, disabled ones included, archived ones
+not (D296). The same catalogue products are offered under every type: the
+catalogue does not say which types a product suits, so the person building
+the sleeve judges it. Any number of them (D173), each once and each live in
+the catalogue.
 
 Its weights, in one of two modes:
 
@@ -86,9 +88,11 @@ def describe() -> dict:
 # --------------------------------------------------------- the products ---
 
 def categoryProductIds(category, variant) -> list:
-    """The ids of the products *category*'s library sleeves hold under
-    *variant*: every edition, disabled sleeves included, archived ones (and
-    the superseded versions in the archive) not."""
+    """The ids of the products a custom sleeve in *category* may hold under
+    *variant*, in the catalogue's order: every live product the catalogue
+    puts in *category* (D296), and every product *category*'s library sleeves
+    hold under *variant* - every edition, disabled sleeves included, archived
+    ones (and the superseded versions in the archive) not."""
     conn = sleeveRepo.connection()
     try:
         held = {r['productId'] for r in conn.execute(
@@ -97,7 +101,10 @@ def categoryProductIds(category, variant) -> list:
             (sleeveRepo.typeArg(variant), category))}
     finally:
         conn.close()
-    return [p['productId'] for p in products.all() if p['productId'] in held]
+    # the category as the catalogue shows it: the product's own, else that
+    # of the sleeves holding it (D178)
+    filed = {e['productId'] for e in products.entries() if e.get('category') == category}
+    return [p['productId'] for p in products.all() if p['productId'] in filed or p['productId'] in held]
 
 
 def categoryProducts(category, variant) -> list:
@@ -155,8 +162,9 @@ def clean(category, definition, variant) -> dict:
                 _label(pid)))
         seen.add(pid)
         if pid not in allowed:
-            raise ValidationError('customSleeves', '{} is not one of the products {}\'s sleeves '
-                                  'hold under {}.'.format(_label(pid), category, variant))
+            raise ValidationError('customSleeves', '{} is not in the catalogue\'s {} category, and '
+                                  'no {} sleeve holds it under {}.'.format(_label(pid), category,
+                                                                          category, variant))
         weight = _number((row or {}).get('weightPct'))
         if weight is None or weight <= 0:
             raise ValidationError('customSleeves', 'Give {} a weight above zero.'.format(_label(pid)))
