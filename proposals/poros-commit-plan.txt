@@ -66,7 +66,7 @@ Record: the branch name (call it WORK), the current HEAD hash (call it BASE), th
 
 Then reconcile what is really there against section 9, and show me the result as three lists:
 
-  A. Every planned file, marked present or missing. Counts to expect: 62 files under src/cyrus_pmg/pmgService/scenario/ (53 Python modules, 4 data files, 5 fonts under fonts/), 14 files under src/cyrus_pmg/dashboard/proposalTool/, and the changed existing files named in C18, C19 and C23.
+  A. Every planned file, marked present or missing. Counts to expect: 61 files under src/cyrus_pmg/pmgService/scenario/ (53 Python modules, 3 data files, 5 fonts under fonts/), 14 files under src/cyrus_pmg/dashboard/proposalTool/, and the changed existing files named in C18, C19 and C24.
   B. Every changed or untracked file that is NOT in the plan.
   C. Every planned file that git IGNORES (it appears only in the --ignored listing, or git check-ignore -v <path> names a rule). An ignored file would silently fall out of the backup and out of the commits.
 
@@ -296,17 +296,16 @@ assetEstimates.json as the packaged copy.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
-C04  [whole new files]  6 files
+C04  [whole new files]  5 files
 
 Files:
   src/cyrus_pmg/pmgService/scenario/fees.py
   src/cyrus_pmg/pmgService/scenario/fees.json
-  src/cyrus_pmg/pmgService/scenario/feeRates.csv
   src/cyrus_pmg/pmgService/scenario/feeCard.py
   src/cyrus_pmg/pmgService/scenario/feeTools.py
   src/cyrus_pmg/pmgService/scenario/otherCharges.py
 
-Note: fees.json and feeRates.csv carry local edits. Commit them exactly as they are on disk. The project ignores *.csv, so stage feeRates.csv with git add -f.
+Note: fees.json carries local edits. Commit it exactly as it is on disk. feeRates.csv is not in this commit: it is a seed file in resources (C21). An old feeRates.csv beside fees.py is left out and deleted.
 
 Commit message (use exactly, between the markers):
 <<<MESSAGE
@@ -318,7 +317,9 @@ be maintained from the console, and feeTools gives the same card a
 command line: census, diff, accept and export. otherCharges holds the
 charges a proposal quotes beside its fees.
 
-fees.json and feeRates.csv are the packaged card.
+fees.json is the framework's packaged configuration. The rate card a new
+repository starts from is a seed file, kept with the others in
+resources.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
@@ -645,17 +646,18 @@ extracts, the sleeve and register databases and the scenario store.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
-C21  [whole new files]  6 files
+C21  [whole new files]  7 files
 
 Files:
   var/baked/  (manifest.json, assetEstimates.json and one <CCY>_<Hedging>.json per slice: 18 files)
   saaSource/saaPortfolios.csv
-  productSource/products.csv
-  sleeveSource/sleeves.csv
-  sleeveSource/sleeveRules.csv
-  sleeveSource/repositorySettings.json
+  resources/feeRates.csv
+  resources/products.csv
+  resources/sleeves.csv
+  resources/sleeveRules.csv
+  resources/repositorySettings.json
 
-Which parts: Write the seed files first (Write seed files, on the repository's Activity view). The project ignores *.csv: stage the four CSV files with git add -f. Never include a database.
+Which parts: Write the seed files first (Write seed files, on the repository's Activity view): all five land in resources/. The project ignores *.csv: stage the five CSV files with git add -f. Never include a database, nor an old seed file left in productSource/, sleeveSource/ or beside fees.py.
 
 Commit message (use exactly, between the markers):
 <<<MESSAGE
@@ -664,8 +666,9 @@ Add the Proposal Tool's data
 Add everything a new install needs to start with the data this one has:
 the precomputed portfolio store and the strategic extract it was built
 from, which the service reads and never writes, and the seed files a new
-repository is filled from - the product catalogue, the sleeves and their
-rules, and every setting kept in the console.
+repository is filled from, kept together in resources - the fee card,
+the product catalogue, the sleeves and their rules, and every setting
+kept in the console.
 
 The seed files were written from the repository with Write seed files.
 MESSAGE>>>
@@ -801,7 +804,7 @@ Tell me you cannot run git here, then lead me through these steps one at a time.
 
   1. Stop the three run configurations. Copy the whole project folder in Windows Explorer to a new folder beside it.
   2. Commit window (Alt+0), gear icon, Commit Checks: untick Reformat code, Rearrange code, Optimize imports, Cleanup, Analyze code and Check TODO.
-  3. Compare the Changes and Unversioned Files lists with section 9. Expect 62 files in the scenario folder and 14 in the proposalTool folder. For databases and other leftovers: right-click, Add to .git/info/exclude.
+  3. Compare the Changes and Unversioned Files lists with section 9. Expect 61 files in the scenario folder and 14 in the proposalTool folder. For databases and other leftovers: right-click, Add to .git/info/exclude.
   4. Main menu, Git, New Branch: backup/proposal-tool-snapshot, with Checkout branch ticked. In the Commit window tick everything, including Unversioned Files; message "SNAPSHOT of uncommitted work - local backup only, never push"; press Commit (never Commit and Push). Confirm the commit in the Git window (Alt+9), Log tab.
   5. Branch widget: check out the working branch again. Git, Fetch. Then Git, Update Project (Ctrl+T), Merge.
   6. Git, Merge: choose backup/proposal-tool-snapshot, Modify options, tick --squash, Merge. If a Conflicts window opens: choose Merge for each file; the LEFT pane is the remote's code and the RIGHT pane is my work; keep both sides; never press Accept Yours or Accept Theirs for an existing file.

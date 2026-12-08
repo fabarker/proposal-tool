@@ -12,7 +12,7 @@ Everything the Proposal Tool has put on Poros, as 25 commits in a deliberate ord
 
 The project with the uncommitted work is on your other machine, which I cannot reach. So I did not read its changes directly. I rebuilt them from this repository's own record of the port:
 
-- **The package and the page** are exact. I laid out the files as Poros holds them after the last update you ran (the same check that proves every update): 62 files in the package folder and 14 in the page folder, counting the page's script as the seven files it became in the update that split it.
+- **The package and the page** are exact. I laid out the files as Poros holds them after the last update you ran (the same check that proves every update): 61 files in the package folder and 14 in the page folder, counting the page's script as the seven files it became in the update that split it.
 - **The edits to Poros's own files** come from the porting guide and the notes of each port: the router, the entitlement module, the page route, the header link, the settings and the requirements.
 - **The order** is tested. I rebuilt the package commit by commit and imported every module at each step; all 16 package commits import cleanly on top of the ones before.
 
@@ -35,7 +35,7 @@ No commit message mentions where the code came from, and none carries a sign-off
 | | **The package, in dependency order** | | |
 | [C02](#c02) | Add the scenario package: contract and shared types | 6 | New files, whole |
 | [C03](#c03) | Add the strategic universe and asset estimates | 5 | New files, whole |
-| [C04](#c04) | Add the fee framework and the fee card | 6 | New files, whole |
+| [C04](#c04) | Add the fee framework and the fee card | 5 | New files, whole |
 | [C05](#c05) | Add the product catalogue, implementation types and custodians | 3 | New files, whole |
 | [C06](#c06) | Add the sleeve library | 4 | New files, whole |
 | [C07](#c07) | Add asset class ordering and private markets minimums | 2 | New files, whole |
@@ -53,7 +53,7 @@ No commit message mentions where the code came from, and none carries a sign-off
 | [C18](#c18) | Add an admin gate to pmgEntitlement | 1 | Part of an existing file |
 | [C19](#c19) | Add the Proposal Tool endpoints to the dashboard router | 1 | Part of an existing file |
 | [C20](#c20) | Add Proposal Tool settings to the dashboard defaults | 1 | Only if changed |
-| [C21](#c21) | Add the Proposal Tool's data | 6 | New files, whole |
+| [C21](#c21) | Add the Proposal Tool's data | 7 | New files, whole |
 | [C22](#c22) | Add the house slide template for the proposal deck | 1 | New files, whole |
 | | **The page, the link to it, and who may sign in** | | |
 | [C23](#c23) | Add the Proposal Tool page | 14 | New files, whole |
@@ -168,7 +168,7 @@ assetEstimates.json as the packaged copy.
 
 ### C04 · Add the fee framework and the fee card
 
-*New files, whole · 6 files*
+*New files, whole · 5 files*
 
 **Purpose.** Everything about pricing: the framework, the editable rate card, its command line and the other charges.
 
@@ -178,12 +178,11 @@ assetEstimates.json as the packaged copy.
 
 - `src/cyrus_pmg/pmgService/scenario/fees.py`
 - `src/cyrus_pmg/pmgService/scenario/fees.json`
-- `src/cyrus_pmg/pmgService/scenario/feeRates.csv`
 - `src/cyrus_pmg/pmgService/scenario/feeCard.py`
 - `src/cyrus_pmg/pmgService/scenario/feeTools.py`
 - `src/cyrus_pmg/pmgService/scenario/otherCharges.py`
 
-> **Note.** `fees.json` and `feeRates.csv` were edited on that machine. Commit them as they stand there; **Write seed files** writes the card in force into `feeRates.csv`. The project ignores CSV files, so add it first in the terminal with `git add -f src/cyrus_pmg/pmgService/scenario/feeRates.csv`.
+> **Note.** `fees.json` was edited on that machine. Commit it as it stands there. The rate card itself, `feeRates.csv`, is no longer kept in this folder: it is a seed file and goes in C21 from `resources`. Do not commit an old `feeRates.csv` beside `fees.py`; delete it.
 
 **Commit message**
 
@@ -196,7 +195,9 @@ be maintained from the console, and feeTools gives the same card a
 command line: census, diff, accept and export. otherCharges holds the
 charges a proposal quotes beside its fees.
 
-fees.json and feeRates.csv are the packaged card.
+fees.json is the framework's packaged configuration. The rate card a new
+repository starts from is a seed file, kept with the others in
+resources.
 ```
 
 <a id="c05"></a>
@@ -674,7 +675,7 @@ extracts, the sleeve and register databases and the scenario store.
 
 ### C21 · Add the Proposal Tool's data
 
-*New files, whole · 6 files*
+*New files, whole · 7 files*
 
 **Purpose.** All the data: the precomputed store, the strategic extract, and the seed files a new repository is filled from.
 
@@ -684,12 +685,13 @@ extracts, the sleeve and register databases and the scenario store.
 
 - `var/baked/  (manifest.json, assetEstimates.json and one <CCY>_<Hedging>.json per slice: 18 files)`
 - `saaSource/saaPortfolios.csv`
-- `productSource/products.csv`
-- `sleeveSource/sleeves.csv`
-- `sleeveSource/sleeveRules.csv`
-- `sleeveSource/repositorySettings.json`
+- `resources/feeRates.csv`
+- `resources/products.csv`
+- `resources/sleeves.csv`
+- `resources/sleeveRules.csv`
+- `resources/repositorySettings.json`
 
-**Which parts.** Write the seed files first, with **Write seed files** on the repository's Activity view. The project ignores CSV files, so add the four CSV files in the terminal with `git add -f` before ticking them. Never include a database.
+**Which parts.** Write the seed files first, with **Write seed files** on the repository's Activity view: it writes all five into `resources`. The project ignores CSV files, so add the five CSV files in the terminal with `git add -f` before ticking them. Never include a database, and never an old seed file left in `productSource`, `sleeveSource` or beside `fees.py`.
 
 **Commit message**
 
@@ -699,8 +701,9 @@ Add the Proposal Tool's data
 Add everything a new install needs to start with the data this one has:
 the precomputed portfolio store and the strategic extract it was built
 from, which the service reads and never writes, and the seed files a new
-repository is filled from - the product catalogue, the sleeves and their
-rules, and every setting kept in the console.
+repository is filled from, kept together in resources - the fee card,
+the product catalogue, the sleeves and their rules, and every setting
+kept in the console.
 
 The seed files were written from the repository with Write seed files.
 ```
@@ -832,6 +835,7 @@ These may show up among your changes or unversioned files. None belongs in a com
 | `backup-*` folders, `*.bak*`, `update.py`, `update-report.txt`, `unbundle.py`, `part-NN.txt` | Normally `H:\pt-update`, outside the project | Never commit. If any sits inside the project, exclude it. |
 | PyCharm run configurations with the `SCENARIO_*` settings | `.idea\runConfigurations` or `.run` | Leave out. They hold this machine's paths. If the project already tracks them and one shows as changed, leave that change uncommitted. |
 | The house slide template (`.pptx`) | Where `SCENARIO_DECK_TEMPLATE` points | Your decision. It is the house's own file, not part of the tool. Commit it only if this project is its home. |
+| The old seed files: `products.csv` in `productSource`; `sleeves.csv`, `sleeveRules.csv` and `repositorySettings.json` in `sleeveSource`; `feeRates.csv` beside `fees.py` | Where the seed files were written before they moved to `resources` | Never commit. Delete them once **Write seed files** has written the new ones into `resources`. |
 | `engine.py`, `liveAdapter.py`, `money.py` in the `scenario` folder | Retired modules | They should not be there. If one is, do not commit it; tell me. |
 | An edit to an existing file that no commit describes | For example a local sign-on workaround | Leave it uncommitted and tell me. It is not part of this plan. |
 | `__pycache__`, `*.pyc`, `.idea\workspace.xml`, `.idea\shelf` |   | Never commit. Usually ignored already. |
@@ -858,8 +862,8 @@ Nothing in the project changes in this stage.
 I could not read that machine, so this stage is where the plan meets the real changes. Do not skip it.
 
 - **B1.** In the Commit window, click the eye icon, **Group By › Directory**, and expand **Changes** and **Unversioned Files**.
-- **B2.** Check the two new folders. PyCharm prints the number of files beside each folder: `pmgService\scenario` should show **62 files** (including 5 under `fonts`), and `dashboard\proposalTool` should show **14 files**.
-- **B3.** Check the changed files the project already had. Expect `pmgEntitlement.py`, `dashboardRouter.py` and `dashboardFrontend.py`, and perhaps `index.html`, `dashboard.env.defaults` and a requirements file. Double-click each one to open its diff, and compare what you see with **Which parts** in its commit (C01, C18, C19, C20, C23).
+- **B2.** Check the two new folders. PyCharm prints the number of files beside each folder: `pmgService\scenario` should show **61 files** (including 5 under `fonts`), and `dashboard\proposalTool` should show **14 files**.
+- **B3.** Check the changed files the project already had. Expect `pmgEntitlement.py`, `dashboardRouter.py` and `dashboardFrontend.py`, and perhaps `index.html`, `dashboard.env.defaults` and a requirements file. Double-click each one to open its diff, and compare what you see with **Which parts** in its commit (C01, C18, C19, C20, C24).
 - **B4.** Deal with everything else using the table [What stays out](#what-stays-out). For a file that must never be committed, right-click it and choose **Add to .git/info/exclude** (in some versions it sits under the **Git** submenu). That hides it on this machine only and changes nothing in the shared project.
 - **B5.** If a folder shows fewer files than the plan says, Git is probably ignoring some. In the Project window (<kbd>Alt</kbd>+<kbd>1</kbd>) ignored files are shown in a dull olive colour. Stop here and tell me which ones; they need adding by hand or they will be left out of every commit.
 
@@ -871,7 +875,7 @@ After this stage your work is recorded inside Git as well as in the folder copy.
 
 - **C1.** **Git › New Branch…**. Name it `backup/proposal-tool-snapshot`, leave **Checkout branch** ticked, and click **Create**. Your changes come with you to the new branch.
 - **C2.** In the Commit window tick the top checkbox of **Changes** and of **Unversioned Files**, so that everything is ticked. Type the message `SNAPSHOT of uncommitted work - local backup only, never push` and click **Commit**. Do not use **Commit and Push**. If PyCharm asks whether to add the unversioned files, answer **Add**.
-- **C3.** Verify. Open the Git window (<kbd>Alt</kbd>+<kbd>9</kbd>), **Log** tab. The top commit is the snapshot and carries the label `backup/proposal-tool-snapshot`. Click it: the pane on the right lists its files, with the 61 and the 8 among them. The Commit window is now empty.
+- **C3.** Verify. Open the Git window (<kbd>Alt</kbd>+<kbd>9</kbd>), **Log** tab. The top commit is the snapshot and carries the label `backup/proposal-tool-snapshot`. Click it: the pane on the right lists its files, with the 61 and the 14 among them. The Commit window is now empty.
 - **C4.** This branch is never pushed and never deleted during this job. It is the copy everything else is rebuilt from.
 
 ### Stage D · Bring your branch up to date with the remote
@@ -891,7 +895,7 @@ A squash merge lays the snapshot's changes over the updated branch as ordinary u
 - **E2.** If no dialog appears, there were no conflicts. Go to step 4.
 - **E3.** If the **Conflicts** window opens, select a file and click **Merge…**. Three panes open. **Mind which side is which: the left pane is the remote's up-to-date code, the right pane is your work, and the middle is the result.** First click the toolbar button **Apply non-conflicting changes** (the wand with arrows). Then, for each remaining red block, accept both sides with the **»** and **«** arrows so that the remote's lines and yours both end up in the middle. Click **Apply**. Never use **Accept Yours** or **Accept Theirs** for a file the project already had: either one throws a whole side away. How to decide each file is in the table below.
 - **E4.** Open the Commit window. All of your work is listed again as changes. If the message box holds a prefilled "Squashed commit" text, delete it.
-- **E5.** Check the counts once more: 62 files in `scenario`, 14 in `proposalTool`, and the same changed files as in stage B.
+- **E5.** Check the counts once more: 61 files in `scenario`, 14 in `proposalTool`, and the same changed files as in stage B.
 
 | A conflict in | What it means | How to resolve it |
 | --- | --- | --- |
@@ -913,7 +917,7 @@ A squash merge lays the snapshot's changes over the updated branch as ordinary u
 Repeat these steps for each commit in Part 1, from C01 to C25, in order.
 
 - **F1.** Clear the selection: click the checkbox beside **Changes** until nothing is ticked, and the same for **Unversioned Files**.
-- **F2.** Tick this commit's files, exactly as Part 1 lists them. With the list grouped by directory, the files of one commit sit together. For C22, tick the `proposalTool` folder itself.
+- **F2.** Tick this commit's files, exactly as Part 1 lists them. With the list grouped by directory, the files of one commit sit together. For C23, tick the `proposalTool` folder itself.
 - **F3.** For a commit marked **Part of an existing file**: double-click the file to open its diff. Each changed block has its own checkbox in the margin. Tick only the blocks described under **Which parts**. If the file contains nothing but those blocks, tick the whole file. To take only some lines of a block, select them, right-click, and choose the command that includes the selected lines in the commit (its name varies by version: **Include Selected Lines into Commit** or **Split Chunks and Include Selected Lines into Commit**).
 - **F4.** Copy the commit's message from its block in Part 1 and paste it into the message box, replacing whatever is there. The first line is the subject; the blank line after it matters.
 - **F5.** Check the summary line above the message box: the number of files must equal the commit's file count in Part 1.
@@ -952,7 +956,7 @@ This is a complete, self-contained briefing for an agent such as Claude Opus in 
 - Do stage A step 2 yourself first, the folder copy in Explorer. It costs a minute and is the one safeguard that does not depend on the agent.
 - The briefing never says where the code came from, so nothing about that is sent to the chat service.
 
-The same text, on its own, is in `poros-commit-plan.txt` beside this file. Everything inside the block below is the briefing (809 lines); the copy button at the block's top right takes all of it.
+The same text, on its own, is in `poros-commit-plan.txt` beside this file. Everything inside the block below is the briefing (812 lines); the copy button at the block's top right takes all of it.
 
 ```text
 BRIEF: commit the Proposal Tool work in this repository as a planned series of commits, then push
@@ -1023,7 +1027,7 @@ Record: the branch name (call it WORK), the current HEAD hash (call it BASE), th
 
 Then reconcile what is really there against section 9, and show me the result as three lists:
 
-  A. Every planned file, marked present or missing. Counts to expect: 62 files under src/cyrus_pmg/pmgService/scenario/ (53 Python modules, 4 data files, 5 fonts under fonts/), 14 files under src/cyrus_pmg/dashboard/proposalTool/, and the changed existing files named in C18, C19 and C23.
+  A. Every planned file, marked present or missing. Counts to expect: 61 files under src/cyrus_pmg/pmgService/scenario/ (53 Python modules, 3 data files, 5 fonts under fonts/), 14 files under src/cyrus_pmg/dashboard/proposalTool/, and the changed existing files named in C18, C19 and C24.
   B. Every changed or untracked file that is NOT in the plan.
   C. Every planned file that git IGNORES (it appears only in the --ignored listing, or git check-ignore -v <path> names a rule). An ignored file would silently fall out of the backup and out of the commits.
 
@@ -1253,17 +1257,16 @@ assetEstimates.json as the packaged copy.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
-C04  [whole new files]  6 files
+C04  [whole new files]  5 files
 
 Files:
   src/cyrus_pmg/pmgService/scenario/fees.py
   src/cyrus_pmg/pmgService/scenario/fees.json
-  src/cyrus_pmg/pmgService/scenario/feeRates.csv
   src/cyrus_pmg/pmgService/scenario/feeCard.py
   src/cyrus_pmg/pmgService/scenario/feeTools.py
   src/cyrus_pmg/pmgService/scenario/otherCharges.py
 
-Note: fees.json and feeRates.csv carry local edits. Commit them exactly as they are on disk. The project ignores *.csv, so stage feeRates.csv with git add -f.
+Note: fees.json carries local edits. Commit it exactly as it is on disk. feeRates.csv is not in this commit: it is a seed file in resources (C21). An old feeRates.csv beside fees.py is left out and deleted.
 
 Commit message (use exactly, between the markers):
 <<<MESSAGE
@@ -1275,7 +1278,9 @@ be maintained from the console, and feeTools gives the same card a
 command line: census, diff, accept and export. otherCharges holds the
 charges a proposal quotes beside its fees.
 
-fees.json and feeRates.csv are the packaged card.
+fees.json is the framework's packaged configuration. The rate card a new
+repository starts from is a seed file, kept with the others in
+resources.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
@@ -1602,17 +1607,18 @@ extracts, the sleeve and register databases and the scenario store.
 MESSAGE>>>
 
 ------------------------------------------------------------------------
-C21  [whole new files]  6 files
+C21  [whole new files]  7 files
 
 Files:
   var/baked/  (manifest.json, assetEstimates.json and one <CCY>_<Hedging>.json per slice: 18 files)
   saaSource/saaPortfolios.csv
-  productSource/products.csv
-  sleeveSource/sleeves.csv
-  sleeveSource/sleeveRules.csv
-  sleeveSource/repositorySettings.json
+  resources/feeRates.csv
+  resources/products.csv
+  resources/sleeves.csv
+  resources/sleeveRules.csv
+  resources/repositorySettings.json
 
-Which parts: Write the seed files first (Write seed files, on the repository's Activity view). The project ignores *.csv: stage the four CSV files with git add -f. Never include a database.
+Which parts: Write the seed files first (Write seed files, on the repository's Activity view): all five land in resources/. The project ignores *.csv: stage the five CSV files with git add -f. Never include a database, nor an old seed file left in productSource/, sleeveSource/ or beside fees.py.
 
 Commit message (use exactly, between the markers):
 <<<MESSAGE
@@ -1621,8 +1627,9 @@ Add the Proposal Tool's data
 Add everything a new install needs to start with the data this one has:
 the precomputed portfolio store and the strategic extract it was built
 from, which the service reads and never writes, and the seed files a new
-repository is filled from - the product catalogue, the sleeves and their
-rules, and every setting kept in the console.
+repository is filled from, kept together in resources - the fee card,
+the product catalogue, the sleeves and their rules, and every setting
+kept in the console.
 
 The seed files were written from the repository with Write seed files.
 MESSAGE>>>
@@ -1758,7 +1765,7 @@ Tell me you cannot run git here, then lead me through these steps one at a time.
 
   1. Stop the three run configurations. Copy the whole project folder in Windows Explorer to a new folder beside it.
   2. Commit window (Alt+0), gear icon, Commit Checks: untick Reformat code, Rearrange code, Optimize imports, Cleanup, Analyze code and Check TODO.
-  3. Compare the Changes and Unversioned Files lists with section 9. Expect 62 files in the scenario folder and 14 in the proposalTool folder. For databases and other leftovers: right-click, Add to .git/info/exclude.
+  3. Compare the Changes and Unversioned Files lists with section 9. Expect 61 files in the scenario folder and 14 in the proposalTool folder. For databases and other leftovers: right-click, Add to .git/info/exclude.
   4. Main menu, Git, New Branch: backup/proposal-tool-snapshot, with Checkout branch ticked. In the Commit window tick everything, including Unversioned Files; message "SNAPSHOT of uncommitted work - local backup only, never push"; press Commit (never Commit and Push). Confirm the commit in the Git window (Alt+9), Log tab.
   5. Branch widget: check out the working branch again. Git, Fetch. Then Git, Update Project (Ctrl+T), Merge.
   6. Git, Merge: choose backup/proposal-tool-snapshot, Modify options, tick --squash, Merge. If a Conflicts window opens: choose Merge for each file; the LEFT pane is the remote's code and the RIGHT pane is my work; keep both sides; never press Accept Yours or Accept Theirs for an existing file.
