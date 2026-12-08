@@ -2019,6 +2019,12 @@ thead .ne-hd[aria-pressed="mixed"]{box-shadow:inset 0 -3px 0 #1F5FBF}
 .cat-tag{display:inline-block;margin-left:5px;font-family:var(--f-num);font-size:9.5px;font-weight:700;letter-spacing:.08em;
   text-transform:uppercase;border-radius:8px;padding:0 6px;line-height:15px;vertical-align:1px}
 .cat-tag.mt{color:#6B3FA0;background:#F1EAFA}
+/* listed by listing (D300): a row a listing, a mark on the one held; its
+   class's name in a column of its own, cut to it; and, under the rows
+   drawn so far, how many there are and the way to the rest */
+.cat-tag.hd{color:#176A33;background:#EEF6F0}
+.cat-tbl td.cn{max-width:300px;overflow:hidden;text-overflow:ellipsis}
+.cat-tbl tr.cat-more-r td{padding:14px 16px 18px 56px;color:var(--ink-3);font-size:12px;text-align:left;background:var(--surface)}
 .cat-tbl td.vm::after{content:"\2022";color:var(--accent);font-weight:700;margin-left:3px}
 .cat-lst{appearance:none;background:none;border:0;padding:0 4px 0 0;margin:0;font:inherit;font-size:11px;color:var(--ink-3);
   cursor:pointer;width:16px;text-align:left}

@@ -332,7 +332,7 @@ def test_the_product_card_is_resized_by_its_grip_and_keeps_its_width():
     browser keeps it. The catalogue's keys, which open and close the card on
     Enter, never see the grip's."""
     source = _source()
-    assert "return prdViewHtml(row) + prdSizerHtml(false);" in source
+    assert "return prdViewHtml(catCardRow(row)) + prdSizerHtml(false);" in source
     assert source.count("+ prdSizerHtml(true);") == 2, 'the form, new or edited, has it too'
     assert source.count("catSizeClass(catWidth) + '\"' + catSizeStyle(catWidth)") == 3, 'card, form and grip'
     grips = source[source.index("/* ---- the card's width, dragged (D299)"):]
@@ -537,7 +537,14 @@ function catVisible() { return rows; }
 function catBands() { return [{ key: 'Equity', rows: rows }]; }
 var flat = catCsv();
 cat.group = true;
-console.log(JSON.stringify({ flat: flat.split('\r\n'), grouped: catCsv().split('\r\n') }));
+var grouped = catCsv();
+// listed by listing (D300): a row per listing, told apart by its class
+cat.group = false; cat.listings = true;
+function catListingTag(r) { return r.tag; }
+rows[0].tag = 'GBP Hedged Acc'; rows[1].tag = 'class 2';
+console.log(JSON.stringify({ flat: flat.split('\r\n'), grouped: grouped.split('\r\n'), listed: catCsv().split('\r\n') }));
 """)
     assert out['flat'][:3] == ['"Product ID","Strategy","Cost"', '"gs-one","GS One",0.20', '"gs-two","GS ""Two""",""']
     assert out['grouped'][:2] == ['"Category","Product ID","Strategy","Cost"', '"Equity","gs-one","GS One",0.20']
+    assert out['listed'][:3] == ['"Product ID","Listing","Strategy","Cost"', '"gs-one","GBP Hedged Acc","GS One",0.20',
+                                 '"gs-two","class 2","GS ""Two""",""']

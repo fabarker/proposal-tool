@@ -601,3 +601,211 @@ process.stdout.write(JSON.stringify(out));
     assert got['search'] == ['gef'] and got['isin'] == ['gef']
     assert got['groups'] == [['BGF0011', 'BGF0033'], ['BGF0022'], ['BGF0044']], 'one ISIN is one class'
     assert "key: 'unranked'" not in source and 'data-catview' not in source, 'no Unranked in filter, no View as'
+
+
+def _catalogueHelpers(script):
+    """The catalogue's pure helpers run through node, with *script* after them."""
+    import os
+    import shutil
+    import subprocess
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node not available')
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'generator', 'js', 'repository.js')
+    with open(path, encoding='utf-8') as fh:
+        source = fh.read()
+    helpers = source[source.index('/* catalogue-helpers-begin'):source.index('/* catalogue-helpers-end */')]
+    edited = source[source.index('var CAT_EDITED'):source.index('/* product-editor-helpers-end */')]
+    fixture = r"""
+var L = function (isin, t, i, h, min, cost) { return { isin: isin, sedol: t, cusip: '', code: '', issueCurrency: i, hedging: h,
+  income: 'Accumulating', shareClass: '', classCurrency: h === 100 ? i : 'USD', exposureCurrency: h === 100 ? i : 'USD',
+  domicile: 'IE', productCost: cost, distributionYield: null, minimumInvestment: min, benchmark: '', exchange: 'LSE' }; };
+var gef = { productId: 'gef', name: 'GEF', vehicle: 'ETF', liquidity: 'Daily', category: 'Equity', provider: 'GSAM',
+  listings: [L('IE0000000021', 'BGF0011', 'USD', 0, 3000000, 0.30), L('IE0000000021', 'BGF0033', 'GBP', 0, 3000000, 0.30),
+             L('IE0000000039', 'BGF0022', 'GBP', 100, 1000000, 0.10), L('', 'BGF0044', 'EUR', 100, 3000000, 0.20)] };
+gef.listings[2].className = 'GBP Hedged Acc';
+var sma = { productId: 'sma', name: 'SMA', vehicle: 'SMA', liquidity: 'Daily', category: 'Equity',
+  listings: [L('', '', 'USD', 0, 1000, 0.40), L('', '', 'GBP', 100, 1000, 0.05)] };
+var one = { productId: 'one', name: 'One', vehicle: 'ETF', liquidity: 'Daily', category: 'Equity',
+  listings: [L('', 'BXN0001', 'USD', '', 5000, 0.25)] };
+var products = catEnrich([gef, sma, one], [], 2000000);
+var lines = catListingRows(products, 2000000);
+/* a row by its product and its listing's place, to read by */
+var at = function (r) { return r.one ? r.p.productId + '#' + catListings(r.p).indexOf(r.listing) : r.p.productId; };
+var ids = function (rs) { return rs.map(at); };
+var line = function (name) { return lines.filter(function (r) { return at(r) === name; })[0]; };
+var none = { query: '', filters: {} };
+var out = {};
+"""
+    got = subprocess.run([node, '-e', helpers + edited + fixture + script + '\nprocess.stdout.write(JSON.stringify(out));'],
+                         capture_output=True, text=True, check=True).stdout
+    return json.loads(got), source
+
+
+def test_the_catalogue_listed_by_listing_searches_filters_and_sorts_each_listing():
+    """D300. Listed by listing, every listing of every product is a row of
+    its own, in its product's class order: named by its class (a mandate's
+    code place for an SMA), the held one marked, its own minimum flagged.
+    The search, the facets and their counts and the sort read the row's own
+    listing alone - a product's other listings neither pass it nor count -
+    while the product view still reads every listing of a product. The view
+    is a link, and the file it exports has a row per listing."""
+    got, source = _catalogueHelpers(r"""
+out.rows = lines.map(function (r) {
+  return [at(r), catListingTag(r), r.isHeld, r.tooBig, r.v.ident, r.v.sedol, r.one, Object.keys(r.varies).length];
+});
+out.hedged = ids(catFilter(lines, { query: '', filters: { hedging: ['100%'] } }));
+out.hedgedProducts = ids(catFilter(products, { query: '', filters: { hedging: ['100%'] } }));
+out.gbp = ids(catFilter(lines, { query: '', filters: { issueCurrency: ['GBP'] } }));
+out.isin = ids(catFilter(lines, { query: 'ie0000000021', filters: {} }));
+out.name = ids(catFilter(lines, { query: 'gef', filters: {} }));
+out.sorted = ids(catSort(catFilter(lines, none), { key: 'productCost', dir: 'asc' }));
+out.own = ids(catSort(catFilter(lines, none), null));
+out.counts = catFacets(lines, [{ key: 'hedging', byLevel: true }, { key: 'vehicle' }], none, null);
+out.values = [catValuesOf(lines[0], 'hedging'), catValuesOf(lines[0], 'issueCurrency'), catValuesOf(products[0], 'hedging')];
+out.words = [catCountWords(7, 7, 3, true, false), catCountWords(3, 7, 1, true, false), catCountWords(1, 1, 1, true, true),
+             catCountWords(3, 3, 3, false, false), catCountWords(2, 3, 2, false, false), catCountWords(1, 1, 1, false, true)];
+""")
+    assert got['rows'] == [
+        ['gef#0', 'class 1', True, True, 'IE0000000021', 'BGF0011', True, 0],
+        ['gef#1', 'class 1', False, True, 'IE0000000021', 'BGF0033', True, 0],
+        ['gef#2', 'GBP Hedged Acc', False, False, 'IE0000000039', 'BGF0022', True, 0],
+        ['gef#3', 'class 3', False, True, '—', 'BGF0044', True, 0],
+        ['sma#0', 'code 1', True, False, '—', '', True, 0],
+        ['sma#1', 'code 2', False, False, '—', '', True, 0],
+        ['one#0', 'class 1', True, False, '—', 'BXN0001', True, 0],
+    ], 'a row per listing in class order, each at its own listing, its own minimum flagged'
+    assert got['hedged'] == ['gef#2', 'gef#3', 'sma#1'], 'a facet keeps the listings that say it'
+    assert got['hedgedProducts'] == ['gef', 'sma'], 'the product view still reads any of a product\'s listings'
+    assert got['gbp'] == ['gef#1', 'gef#2', 'sma#1']
+    assert got['isin'] == ['gef#0', 'gef#1'], 'a search for an ISIN keeps its class\'s listings alone'
+    assert got['name'] == ['gef#0', 'gef#1', 'gef#2', 'gef#3'], 'a search for the strategy keeps all its listings'
+    assert got['sorted'] == ['sma#1', 'gef#2', 'gef#3', 'one#0', 'gef#0', 'gef#1', 'sma#0'], 'sorted listing by listing'
+    assert got['own'] == ['gef#0', 'gef#1', 'gef#2', 'gef#3', 'sma#0', 'sma#1', 'one#0']
+    assert {c['value']: c['count'] for c in got['counts']['hedging']} == {'100%': 3, '0%': 3, 'Not stated': 1}
+    assert {c['value']: c['count'] for c in got['counts']['vehicle']} == {'ETF': 5, 'SMA': 2}, 'counts are listings'
+    assert got['values'] == [['0%'], ['USD'], ['0%', '100%']]
+    assert got['words'] == ['7 listings · 3 products', 'Showing 3 of 7 listings · 1 product', '1 withdrawn listing · 1 product',
+                            '3 products', 'Showing 2 of 3', '1 withdrawn product']
+    # the view is a link, and the file it exports leads with the listing's class
+    assert "if (cat.listings) q.set('group', 'listings');" in source
+    assert "cat.listings = q.get('group') === 'listings';" in source
+    assert 'data-catgroup="listings"' in source
+
+
+def test_a_listings_row_keeps_its_name_wherever_it_stands_in_the_order():
+    """D300. A listing's row is named by its product's ID and a short key of
+    what makes the listing the one it is - never its place - so a pin, the
+    cursor and a link still name it after the product's listings are put in
+    another order. The name cannot be read as a product's: a tab divides it,
+    and a product ID cannot hold one. Two listings alike in every value that
+    names them are told apart by their place."""
+    got, _ = _catalogueHelpers(r"""
+var names = {}; lines.forEach(function (r) { names[at(r)] = r.lid; });
+out.lids = lines.map(function (r) { return r.lid; });
+out.keys = catListingKeys(gef);
+/* the same product with its listings turned round */
+var turned = { productId: 'gef', name: 'GEF', vehicle: 'ETF', liquidity: 'Daily', category: 'Equity', provider: 'GSAM',
+               listings: gef.listings.slice().reverse() };
+var again = catListingRows(catEnrich([turned], [], null), null);
+out.kept = gef.listings.map(function (l, i) {
+  return again.filter(function (r) { return r.listing === l; })[0].lid === names['gef#' + i];
+});
+out.twins = catListingKeys({ productId: 't', vehicle: 'ETF', listings: [L('', 'A', 'USD', 0, 1, 1), L('', 'A', 'USD', 0, 1, 1)] });
+out.odd = [catPinProduct('a#b,c'), catPinProduct('a#b' + CAT_LID_SEP + 'k')];
+""")
+    lids = got['lids']
+    assert len(set(lids)) == 7 and all(lid.count('\t') == 1 for lid in lids)
+    assert [lid.split('\t')[0] for lid in lids] == ['gef'] * 4 + ['sma'] * 2 + ['one']
+    assert all(k.replace('.', '').isalnum() for k in got['keys']), 'a key is safe in a link'
+    assert got['kept'] == [True, True, True, True], 'the name follows the listing, not its place'
+    assert got['twins'][1] == got['twins'][0] + '.2'
+    assert got['odd'] == ['a#b,c', 'a#b'], 'only the tab divides a row\'s name'
+
+
+def test_a_tick_is_a_products_or_one_listings_and_compare_reads_each_at_its_own():
+    """D300. A pin names a product - read at the listing a proposal holds -
+    or one listing of it. A product's line is ticked by any pin of the
+    product and takes them all with it; a listing's row by its own pin, or,
+    the held one, by its product's. The tick-all box ticks every row shown,
+    or with all ticked none. Compare reads each pin's own row, so two
+    listings of one product stand side by side and each is marked best on
+    its own; the ticks withdrawn together are their products, once each."""
+    got, source = _catalogueHelpers(r"""
+var g0 = line('gef#0'), g2 = line('gef#2'), s1 = line('sma#1'), gp = products[0];
+var show = function (pins) { return pins.map(function (pin) { var r = catPinnedRows([pin], products, lines)[0]; return r ? at(r) : '?'; }); };
+var pins = catPinsToggled([], g2);
+out.one = [show(pins), catRowPinned(pins, g2), catRowPinned(pins, g0), catRowPinned(pins, gp)];
+pins = catPinsToggled(pins, s1);
+out.two = show(pins);
+out.offProduct = show(catPinsToggled(pins, gp));          /* the product's line takes its listing's pin */
+out.offListing = show(catPinsToggled(pins, g2));
+/* a product's pin ticks its held listing's row, and that row unticks it */
+out.held = [catRowPinned(['gef'], g0), catRowPinned(['gef'], g2), show(catPinsToggled(['gef'], g0)), show(catPinsToggled(['gef'], g2))];
+out.all = show(catPinsAll(pins, lines));
+out.none = show(catPinsAll(catPinsAll(pins, lines), lines));
+out.allProducts = show(catPinsAll([], products));
+out.someProducts = show(catPinsAll(pins, products));     /* two of three ticked: the third joins them */
+out.gone = show(['gef', 'no-such', 'gef' + CAT_LID_SEP + 'zz', g2.lid]);
+out.products = catPinProducts([g2.lid, 'gef', s1.lid, g0.lid]);
+var compared = catPinnedRows([g0.lid, g2.lid, 'sma'], products, lines);
+out.compared = compared.map(at);
+var best = catBest(compared);
+out.best = [best.productCost === g2.lid, best.productCost === catPinOf(compared[1]), catPinOf(compared[2])];
+""")
+    assert got['one'] == [['gef#2'], True, False, True]
+    assert got['two'] == ['gef#2', 'sma#1']
+    assert got['offProduct'] == ['sma#1'] and got['offListing'] == ['sma#1']
+    assert got['held'] == [True, False, [], ['gef', 'gef#2']]
+    assert got['all'] == ['gef#2', 'sma#1', 'gef#0', 'gef#1', 'gef#3', 'sma#0', 'one#0'], 'the ticks stand, the rest join them'
+    assert got['none'] == []
+    assert got['allProducts'] == ['gef', 'sma', 'one']
+    assert got['someProducts'] == ['gef#2', 'sma#1', 'one']
+    assert got['gone'] == ['gef', '?', '?', 'gef#2'], 'a pin whose product or listing has gone names no row'
+    assert got['products'] == ['gef', 'sma']
+    assert got['compared'] == ['gef#0', 'gef#2', 'sma'], 'two listings of one product, and a product at its held listing'
+    assert got['best'] == [True, True, 'sma'], 'the cheaper listing is marked, not its product twice'
+    for wired in ('catPinnedRows(cat.pins, catRows(), catListingLines())', "data-catpin=\"' + esc(catPinOf(row))",
+                  'catPinProducts(cat.pins).map(prdEntry)', 'cat.pins = catPinsAll(cat.pins, catVisible());',
+                  'return prdViewHtml(catCardRow(row))'):
+        assert wired in source, wired
+
+
+def test_the_catalogues_rows_follow_rules_said_once():
+    """D300. What a click, the g key and a change of rows do is said in
+    functions of their own, so the page and this suite read one rule: a
+    click on the open product's row shuts its card - listed by listing only
+    that very listing's, another listing's moving the card's mark; g goes
+    round the three kinds of rows; a change of rows brings the columns those
+    rows start with unless a choice was made; and a draw reaches whole parts
+    of the rows, not counting a shut band's."""
+    got, source = _catalogueHelpers(r"""
+var s = function (o) { var b = { detail: 'gef', cursor: 'gef', cursorListing: 'L1', listings: true }; for (var k in o) b[k] = o[k]; return b; };
+out.click = [catClickShuts(s({}), 'gef', 'L1'), catClickShuts(s({}), 'gef', 'L2'), catClickShuts(s({}), 'sma', 'L9'),
+             catClickShuts(s({ detail: null }), 'gef', 'L1'), catClickShuts(s({ cursor: 'sma' }), 'gef', 'L1'),
+             catClickShuts(s({ listings: false }), 'gef', undefined), catClickShuts(s({ listings: false, detail: 'sma' }), 'gef', undefined)];
+out.round = [catNextRows({ group: true, listings: false }), catNextRows({ group: false, listings: false }),
+             catNextRows({ group: false, listings: true })];
+var start = ['provider', 'className', 'shareClass', 'exchange', 'sedol', 'code'];
+var listed = catHiddenAtStart(true, start);
+out.columns = [listed, catHiddenAtStart(false, start).length,
+               catHiddenAfter(start, false, true, start), catHiddenAfter(listed, true, false, start),
+               catHiddenAfter(['provider'], false, true, start), catHiddenAfter([], true, false, start),
+               catHiddenAfter(start, false, false, start) === start];
+var es = [{ shut: false }, { shut: true }, { shut: true }, { shut: false }];
+out.need = [catDrawNeed(es, 0), catDrawNeed(es, 3), CAT_CHUNK,
+            catDrawNeed(new Array(CAT_CHUNK + 1).fill({ shut: false }), CAT_CHUNK)];
+""")
+    assert got['click'] == [True, False, False, False, False, True, False]
+    assert got['round'] == ['flat', 'listings', 'category']
+    listed, n, toListed, back, chosen, shownAll, same = got['columns']
+    assert listed == ['provider', 'shareClass', 'code'] and n == 6
+    assert toListed == listed and back == ['provider', 'className', 'shareClass', 'exchange', 'sedol', 'code']
+    assert chosen == ['provider'] and shownAll == [] and same, 'a choice of columns is kept'
+    assert got['need'] == [300, 300, 300, 600]
+    for wired in ('var shut = catClickShuts(cat, ds.catrow, lid);', 'catSetRows(catNextRows(cat));',
+                  'cat.hidden = catHiddenAfter(cat.hidden, was, cat.listings, CAT_HIDDEN);',
+                  "catCountWords(n, all, cat.listings ? catShownIds().length : n, cat.listings, cat.withdrawn)",
+                  'entries.slice(0, limit)', "if (el.id === 'catSearch') { cat.query = el.value; catTyped(); return; }",
+                  'catNearEnd(e.target)'):
+        assert wired in source, wired
