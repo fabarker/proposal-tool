@@ -1,11 +1,17 @@
 {
-  "from": "eed268d",
-  "to": "6ab73f2",
+  "from": "6ab73f2",
+  "to": "a147102",
   "write": [
-    "page/static/css/proposalTool.css",
-    "page/static/js/repository.js"
+    "package/__init__.py",
+    "package/fees.py",
+    "package/products.py",
+    "package/seedFiles.py",
+    "package/sleeveRepo.py",
+    "package/sleeves.py"
   ],
-  "delete": [],
+  "delete": [
+    "package/feeRates.csv"
+  ],
   "routerBlock": false,
-  "bytes": 51234
+  "bytes": 50701
 }
