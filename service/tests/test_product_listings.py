@@ -809,3 +809,77 @@ out.need = [catDrawNeed(es, 0), catDrawNeed(es, 3), CAT_CHUNK,
                   'entries.slice(0, limit)', "if (el.id === 'catSearch') { cat.query = el.value; catTyped(); return; }",
                   'catNearEnd(e.target)'):
         assert wired in source, wired
+
+
+def test_every_column_filters_from_its_header():
+    """D301. Every column of the catalogue has its own filter: a column the
+    rail has ticks the rail's own values, so the two agree; a short list of
+    values the rail does not have (asset class, source, exchange, exchange
+    country, benchmark) ticks its own; a name or a code filters by the text
+    it contains; a figure by a lowest and a highest, typed as 0.25, $5m or
+    250k. A product's line passes where one of its listings passes every
+    listing column's filter at once, and shows that listing, as a search
+    does; a listing's row reads its own. A blank figure is never in range."""
+    got, source = _catalogueHelpers(r"""
+gef.assetClass = 'Government'; gef.source = 'Internal'; sma.source = 'External';
+products = catEnrich([gef, sma, one], [], 2000000);
+lines = catListingRows(products, 2000000);
+var st = function (where, filters) { return { query: '', filters: filters || {}, where: where }; };
+var pass = function (rows, where, filters) { return ids(catFilter(rows, st(where, filters))); };
+out.kinds = Object.keys(CAT_COLUMN_FILTERS).map(function (k) { return k + ':' + catColumnKind(k); });
+out.facets = ['vehicle', 'lastEditedAt', 'hedging', 'assetClass', 'benchmark', 'ident', 'productCost'].map(catColumnFacet);
+out.amounts = ['0.25', ' 1,000 ', '$5m', '250k', '1.5bn', '.5', '', 'abc', '5mm', '-0.1'].map(function (t) { var n = catAmount(t); return n === null ? null : isNaN(n) ? 'NaN' : n; });
+out.on = [catWhereOn({ text: ' ' }), catWhereOn({ text: 'x' }), catWhereOn({ min: '', max: '' }), catWhereOn({ min: 'abc', max: '' }), catWhereOn({ min: '', max: '0.2' })];
+out.cheap = pass(lines, { productCost: { min: '', max: '0.2' } });
+out.cheapProducts = pass(products, { productCost: { min: '', max: '0.2' } });
+out.shown = catFilter(products, st({ productCost: { min: '', max: '0.2' } })).map(function (r) { var s = catShownAt(r, st({ productCost: { min: '', max: '0.2' } }), 2000000); return [r.p.productId, s.v.sedol || s.v.productCost, !!s.matched]; });
+/* one listing must pass both at once: none of gef's is GBP-issued and under 0.1 */
+out.together = pass(products, { productCost: { min: '', max: '0.1' }, ident: { text: 'ie0000000021' } });
+out.isin = pass(lines, { ident: { text: '039' } });
+out.name = pass(products, { name: { text: 'ma' } });
+out.blankYield = pass(lines, { distributionYield: { min: '0', max: '' } });
+out.used = pass(products, { used: { min: '1', max: '' } });
+out.min = pass(lines, { minimumInvestment: { min: '2m', max: '' } });
+out.bad = pass(products, { productCost: { min: 'abc', max: '' } });
+out.asset = [catValuesOf(products[0], 'assetClass'), catValuesOf(products[1], 'assetClass'), catValuesOf(products[1], 'source'), catValuesOf(lines[0], 'exchange')];
+out.assetTick = pass(products, {}, { assetClass: ['Not stated'] });
+out.counts = catFacets(lines, [{ key: 'source' }], st({ productCost: { min: '', max: '0.2' } }), null).source;
+out.params = catWhereParams({ ident: { text: ' IE00 ' }, productCost: { min: '', max: '0.2' }, minimumInvestment: { min: 'abc', max: '' }, nope: { text: 'x' } });
+out.back = catWhereFrom(out.params.concat([['w.productCost2', '1~2'], ['f.vehicle', 'ETF'], ['w.ident', '']]));
+out.dropped = catDropHidden({ vehicle: ['ETF'], assetClass: ['Government'], exchange: ['LSE'], edited: ['Last 7 days'] },
+                            { sedol: { text: 'B0' }, productCost: { min: '', max: '1' } },
+                            ['vehicle', 'exchange', 'sedol', 'lastEditedAt'], ['vehicle', 'edited', 'hedging']);
+""")
+    kinds = dict(k.split(':') for k in got['kinds'])
+    import re
+    columns = re.findall(r"\{ key: '(\w+)'", source[source.index('var CAT_COLUMNS = ['):source.index('var CAT_NUMERIC')])
+    assert len(columns) == 30 and sorted(kinds) == sorted(columns), 'every column has a filter'
+    assert [k for k, v in kinds.items() if v == 'text'] == ['name', 'ident', 'className', 'ric', 'cusip', 'sedol', 'code']
+    assert [k for k, v in kinds.items() if v == 'range'] == ['productCost', 'distributionYield', 'net', 'minimumInvestment', 'used']
+    assert got['facets'] == ['vehicle', 'edited', 'hedging', 'assetClass', 'benchmark', None, None]
+    assert got['amounts'] == [0.25, 1000, 5e6, 250e3, 1.5e9, 0.5, None, 'NaN', 'NaN', -0.1]
+    assert got['on'] == [False, True, False, False, True]
+    assert got['cheap'] == ['gef#2', 'gef#3', 'sma#1'], 'TER up to 0.20, 0.20 itself included'
+    assert got['cheapProducts'] == ['gef', 'sma']
+    assert got['shown'] == [['gef', 'BGF0022', True], ['sma', 0.05, True]], 'the line moves to the listing the filter names'
+    assert got['together'] == [], 'one listing must pass every listing column at once'
+    assert got['isin'] == ['gef#2']
+    assert got['name'] == ['sma'], 'a product column reads the product'
+    assert got['blankYield'] == [], 'a blank figure is never in range'
+    assert got['used'] == []
+    assert got['min'] == ['gef#0', 'gef#1', 'gef#3']
+    assert got['bad'] == ['gef', 'sma', 'one'], 'a bound that cannot be read filters nothing'
+    assert got['asset'] == [['Government'], ['Not stated'], ['External'], ['LSE']]
+    assert got['assetTick'] == ['sma', 'one']
+    assert {c['value']: c['count'] for c in got['counts']} == {'Internal': 2, 'External': 1, 'Not stated': 0}, \
+        'a list of values counts what the other filters leave'
+    assert got['params'] == [['w.ident', 'IE00'], ['w.productCost', '~0.2']]
+    assert got['back'] == {'ident': {'text': 'IE00'}, 'productCost': {'min': '', 'max': '0.2'}}
+    assert got['dropped'] == {'filters': {'vehicle': ['ETF'], 'assetClass': ['Government'], 'edited': ['Last 7 days']},
+                              'where': {'productCost': {'min': '', 'max': '1'}}}, \
+        'a column taken away lets go of its own filter; the rail keeps what it shows'
+    for wired in ('catWherePasses(row, state.where)', 'catShownAt(row, cat, mandate)', 'catFiltButtonHtml(c)',
+                  'catWhereParams(cat.where).forEach', 'cat.where = catWhereFrom(pairs);', '+ catFiltPopHtml()',
+                  "cat.query = ''; cat.filters = {}; cat.where = {};", 'catLetGoHidden(); render(); return;',
+                  "if (e.key === 'Escape' && catFiltOpenKey())", '.cat-chipwrap, .cat-fpop'):
+        assert wired in source, wired

@@ -82,6 +82,8 @@ var RULE_LABELS = { currency: 'Currency', riskLevel: 'Risk level', allocationTyp
    view, and every part of it encodes into the URL, so a view is a link. */
 var cat = {
   query: '', filters: {},            /* facet field -> [values] */
+  where: {},                         /* a column's own text or range, by column (D301) */
+  filtFind: '',                      /* the words narrowing a column's list of values */
   bulk: null,                        /* withdrawing the ticked products: { saving, error } (D234) */
   sort: { key: 'productCost', dir: 'asc' }, /* null = the delivery's own order */
   /* column keys taken away by the picker: the fields a fund's class and
@@ -318,8 +320,10 @@ var CAT_CLASS_FIELDS = ['className', 'isin', 'shareClass', 'income', 'hedging', 
                         'minimumInvestment', 'benchmark'];
 var CAT_LISTING_FIELDS = CAT_CLASS_FIELDS.concat(['exchange', 'exchangeCountry', 'ric', 'cusip', 'sedol', 'issueCurrency',
                                                   'code', 'assetClass', 'feeGroup']);
-/* the words a facet gives a class or a listing that says none */
-var CAT_NOT_STATED = { hedging: 1, income: 1, shareClass: 1, domicile: 1, ucits: 1, ukReporting: 1 };
+/* the words a facet gives a class or a listing that says none - and a
+   column's own list of values (D301) */
+var CAT_NOT_STATED = { hedging: 1, income: 1, shareClass: 1, domicile: 1, ucits: 1, ukReporting: 1,
+                       assetClass: 1, source: 1, exchange: 1, exchangeCountry: 1, benchmark: 1 };
 function catJoin(sleeves) {
   /* productId -> { used, categories, books } from the sleeves that hold it */
   var map = {};
@@ -483,6 +487,153 @@ function catListingTag(row) {
   var named = String(row.listing.className || '').trim();
   return named || (row.sma ? 'code ' : 'class ') + (row.classAt + 1);
 }
+/* ---- the columns' own filters (D301) ----
+   Every column filters from its header: by its values, ticked from a list -
+   the rail's own ticks where the rail has the field, so the two always
+   agree - or, for a name or a code, by the text it contains, or, for a
+   figure, from a lowest to a highest. Ticks live with the rail's, in
+   *filters*; the rest in *where*, by column: { text } or { min, max }, as
+   typed. A figure's bound reads 0.25, 1,000, $5m or 250k. */
+var CAT_COLUMN_FILTERS = {
+  name: { kind: 'text' }, ident: { kind: 'text' }, className: { kind: 'text' },
+  provider: { kind: 'values' }, assetClass: { kind: 'values' }, vehicle: { kind: 'values' },
+  income: { kind: 'values' }, shareClass: { kind: 'values' }, style: { kind: 'values' },
+  source: { kind: 'values' }, exposureCurrency: { kind: 'values' }, issueCurrency: { kind: 'values' },
+  hedging: { kind: 'values' }, domicile: { kind: 'values' }, ucits: { kind: 'values' },
+  ukReporting: { kind: 'values' }, exchange: { kind: 'values' }, exchangeCountry: { kind: 'values' },
+  ric: { kind: 'text' }, cusip: { kind: 'text' }, sedol: { kind: 'text' }, code: { kind: 'text' },
+  benchmark: { kind: 'values' }, liquidity: { kind: 'values' },
+  productCost: { kind: 'range', unit: '% p.a.' }, distributionYield: { kind: 'range', unit: '% p.a.' },
+  net: { kind: 'range', unit: '% p.a.' }, minimumInvestment: { kind: 'range', unit: 'dollars: 250k, 5m' },
+  used: { kind: 'range', unit: 'sleeves' },
+  lastEditedAt: { kind: 'values', facet: 'edited' }
+};
+function catColumnKind(key) { return (CAT_COLUMN_FILTERS[key] || {}).kind || null; }
+/* the rail's key a column ticks values under */
+function catColumnFacet(key) {
+  var f = CAT_COLUMN_FILTERS[key];
+  return f && f.kind === 'values' ? (f.facet || key) : null;
+}
+/* a column a listing carries is filtered at the listing; the rest at the product */
+function catColumnAtListing(key) {
+  return key === 'ident' || key === 'net' || CAT_LISTING_FIELDS.indexOf(key) !== -1;
+}
+/* a column's value as its filter reads it: at listing *l*, or the product's own */
+function catColumnValue(row, l, key) {
+  var p = row.p;
+  if (key === 'used') return row.used;
+  if (key === 'name') return p.name;
+  if (!l) return p[key];
+  if (key === 'ident') return l.isin || '';
+  var v = catAt(p, l);
+  if (key === 'net') {
+    return (typeof v.distributionYield === 'number' && typeof v.productCost === 'number') ? v.distributionYield - v.productCost : null;
+  }
+  return v[key];
+}
+/* a bound as typed: null for none, NaN for one that cannot be read */
+function catAmount(text) {
+  var t = String(text == null ? '' : text).trim().toLowerCase().replace(/[$,\s%]/g, '');
+  if (!t) return null;
+  var m = /^(-?(?:\d+\.?\d*|\.\d+))(k|m|bn|b)?$/.exec(t);
+  if (!m) return NaN;
+  var n = parseFloat(m[1]);
+  return m[2] === 'k' ? n * 1e3 : m[2] === 'm' ? n * 1e6 : m[2] ? n * 1e9 : n;
+}
+/* whether a column's text or range says anything: a bound that cannot be
+   read says nothing, and the box says why */
+function catWhereOn(w) {
+  if (!w) return false;
+  if (Object.prototype.hasOwnProperty.call(w, 'text')) return String(w.text || '').trim() !== '';
+  var lo = catAmount(w.min), hi = catAmount(w.max);
+  return (lo !== null && !isNaN(lo)) || (hi !== null && !isNaN(hi));
+}
+/* whether *value* passes: holds the text, or lies between the bounds,
+   both included; a blank never lies between them */
+function catWhereHolds(value, w) {
+  if (Object.prototype.hasOwnProperty.call(w, 'text')) {
+    var t = String(w.text || '').trim().toLowerCase();
+    return !t || String(value == null ? '' : value).toLowerCase().indexOf(t) !== -1;
+  }
+  if (typeof value !== 'number' || !isFinite(value)) return false;
+  var lo = catAmount(w.min), hi = catAmount(w.max);
+  return (lo === null || isNaN(lo) || value >= lo - 1e-9) && (hi === null || isNaN(hi) || value <= hi + 1e-9);
+}
+/* the columns whose text or range is in force, the product's and the listings' */
+function catWhereSplit(where) {
+  var out = { product: [], listing: [] };
+  for (var k in where || {}) if (catColumnKind(k) && catWhereOn(where[k])) out[catColumnAtListing(k) ? 'listing' : 'product'].push(k);
+  return out;
+}
+function catWhereListing(row, l, where, keys) {
+  return keys.every(function (k) { return catWhereHolds(catColumnValue(row, l, k), where[k]); });
+}
+/* whether *row* passes the columns' text and range: its product's columns,
+   and its listing's - for a product's line, one of its listings passing
+   every one of them at once; for a listing's row, its own (D300) */
+function catWherePasses(row, where) {
+  var split = catWhereSplit(where);
+  for (var i = 0; i < split.product.length; i += 1) {
+    if (!catWhereHolds(catColumnValue(row, null, split.product[i]), where[split.product[i]])) return false;
+  }
+  if (!split.listing.length) return true;
+  return (row.one ? [row.listing] : catListings(row.p)).some(function (l) { return catWhereListing(row, l, where, split.listing); });
+}
+/* *row* at the listing the search or a column's filter names, where the
+   listing in view is not one they name: marked as matched, as a search
+   alone has done (D207). A product's line passed by its name, with no
+   listing named, stays where it is. */
+function catShownAt(row, state, mandateSize) {
+  var q = (state.query || '').trim().toLowerCase(), keys = catWhereSplit(state.where).listing;
+  if (row.one || row.count < 2 || (!q && !keys.length)) return row;
+  var ok = function (l) { return catWhereListing(row, l, state.where, keys); };
+  var named = function (l) { return !q || catListingHas(l, q); };
+  if (ok(row.listing) && named(row.listing)) return row;
+  var all = catListings(row.p);
+  var hit = all.filter(function (l) { return ok(l) && named(l); })[0];
+  if (!hit && !ok(row.listing)) hit = all.filter(ok)[0];
+  if (!hit || hit === row.listing) return row;
+  var out = {};
+  for (var k in row) if (Object.prototype.hasOwnProperty.call(row, k)) out[k] = row[k];
+  out.matched = true;
+  return catRowAt(out, hit, mandateSize);
+}
+/* the columns' text and range in a link, w.<column>: the text, or the two
+   bounds about a tilde - and back */
+function catWhereParams(where) {
+  var out = [];
+  Object.keys(where || {}).sort().forEach(function (k) {
+    var w = where[k], kind = catColumnKind(k);
+    if (!catWhereOn(w)) return;
+    if (kind === 'text') out.push(['w.' + k, String(w.text).trim()]);
+    if (kind === 'range') out.push(['w.' + k, String(w.min == null ? '' : w.min).trim() + '~' + String(w.max == null ? '' : w.max).trim()]);
+  });
+  return out;
+}
+function catWhereFrom(pairs) {
+  var out = {};
+  (pairs || []).forEach(function (kv) {
+    if (kv[0].indexOf('w.') !== 0) return;
+    var k = kv[0].slice(2), kind = catColumnKind(k), w = null;
+    if (kind === 'text') w = { text: kv[1] };
+    if (kind === 'range') { var at = kv[1].indexOf('~'); if (at !== -1) w = { min: kv[1].slice(0, at), max: kv[1].slice(at + 1) }; }
+    if (w && catWhereOn(w)) out[k] = w;
+  });
+  return out;
+}
+/* the filters a column out of sight would leave in force: its text or
+   range, and ticks the rail does not show (*railKeys* its fields) - let go
+   when the column is taken away, so no filter works where it cannot be seen */
+function catDropHidden(filters, where, hidden, railKeys) {
+  var f = {}, w = {};
+  Object.keys(filters || {}).forEach(function (k) {
+    var col = Object.keys(CAT_COLUMN_FILTERS).filter(function (c) { return catColumnFacet(c) === k; })[0];
+    if (col && hidden.indexOf(col) !== -1 && railKeys.indexOf(k) === -1) return;
+    f[k] = filters[k];
+  });
+  Object.keys(where || {}).forEach(function (k) { if (hidden.indexOf(k) === -1) w[k] = where[k]; });
+  return { filters: f, where: w };
+}
 /* ---- the ticks (D234, D300) ----
    A pin names a product, by its ID - read at the listing a proposal holds -
    or one listing of it, by that row's name. A product's line is ticked by
@@ -593,13 +744,14 @@ function catValuesOf(row, field) {
   if (CAT_LISTING_FIELDS.indexOf(field) !== -1) {
     var out = [];
     own.forEach(function (l) {
-      var w = (field === 'hedging' ? catHedging(l) : l[field])
+      /* a listing that does not carry the field has its product's, as its cell shows */
+      var w = (field === 'hedging' ? catHedging(l) : l[field] !== undefined ? l[field] : row.p[field])
         || (CAT_NOT_STATED[field] ? 'Not stated' : field === 'issueCurrency' ? 'Not given' : '');
       if (out.indexOf(w) === -1) out.push(w);
     });
     return out;
   }
-  return [row.p[field] || ''];
+  return [row.p[field] || (CAT_NOT_STATED[field] ? 'Not stated' : '')];
 }
 /* whether a listing's ISIN, SEDOL, CUSIP or code holds *q* (D218, D220) */
 function catListingHas(l, q) {
@@ -628,6 +780,8 @@ function catMatched(row, q, mandateSize) {
 function catPasses(row, state, except) {
   var q = (state.query || '').trim().toLowerCase();
   if (!catMatches(row.p, q, row.one ? [row.listing] : null)) return false;
+  /* the columns' own text and range filters (D301) */
+  if (state.where && !catWherePasses(row, state.where)) return false;
   for (var f in state.filters) {
     if (f === except) continue;
     var chosen = state.filters[f];
@@ -2126,6 +2280,7 @@ function catHash() {
   Object.keys(cat.filters).forEach(function (f) {
     if (cat.filters[f] && cat.filters[f].length) q.set('f.' + f, cat.filters[f].join('|'));
   });
+  catWhereParams(cat.where).forEach(function (kv) { q.set(kv[0], kv[1]); });   /* the columns' own (D301) */
   if (!cat.sort) q.set('sort', 'none');
   else if (!(cat.sort.key === 'productCost' && cat.sort.dir === 'asc')) q.set('sort', cat.sort.key + ':' + cat.sort.dir);
   /* the columns away, where they are not the ones away to start with: '-' for none */
@@ -2146,6 +2301,8 @@ function catFromHash(hash) {
   cat.query = q.get('q') || '';
   cat.filters = {};
   q.forEach(function (v, k) { if (k.indexOf('f.') === 0 && v) cat.filters[k.slice(2)] = v.split('|'); });
+  var pairs = []; q.forEach(function (v, k) { pairs.push([k, v]); });
+  cat.where = catWhereFrom(pairs);
   var sort = q.get('sort');
   var known = function (key) { return CAT_COLUMNS.some(function (c) { return c.key === key; }); };
   cat.sort = { key: 'productCost', dir: 'asc' };
@@ -2165,6 +2322,7 @@ function catFromHash(hash) {
   cat.folded = cat.group ? (q.get('fold') || '').split('|').filter(Boolean) : [];
   cat.pins = (q.get('pins') || '').split(',').filter(Boolean);
   cat.compare = q.get('cmp') === '1';
+  catLetGoHidden();
 }
 function arcHash() {
   var q = new URLSearchParams();
@@ -6892,7 +7050,7 @@ function actOpen(area, id) {
     var entry = id ? prdEntry(id) : null;
     switchView('catalogue');
     if (repo.view !== 'catalogue') return;
-    cat.filters = {}; cat.query = ''; cat.compare = false;
+    cat.filters = {}; cat.where = {}; cat.query = ''; cat.compare = false;
     if (entry) { cat.withdrawn = !!entry.withdrawn; forgetJoins(); cat.detail = id; cat.cursor = id; }
     render(); return;
   }
@@ -7432,8 +7590,9 @@ function regFooterHtml() {
 function catVisible() {
   var q = cat.query.trim().toLowerCase(), mandate = catMandate();
   var rows = catFilter(catLines(), cat);
-  /* a listing's row is already at its listing (D300) */
-  if (!cat.listings) rows = rows.map(function (row) { return catMatched(row, q, mandate); });
+  /* a product's line at the listing the search or a column's filter names;
+     a listing's row is already at its listing (D300, D301) */
+  if (!cat.listings) rows = rows.map(function (row) { return catShownAt(row, cat, mandate); });
   return catSort(rows, cat.sort);
 }
 /* the products the rows shown belong to, once each: listed by listing, a
@@ -7480,6 +7639,7 @@ function catCursorAt(entries) {
 function catFiltersInForce() {
   var n = cat.query.trim() ? 1 : 0;
   for (var f in cat.filters) if (cat.filters[f] && cat.filters[f].length) n += 1;
+  for (var w in cat.where) if (catWhereOn(cat.where[w])) n += 1;
   return n;
 }
 /* a minimum, in dollars whatever the currency (D183) */
@@ -7562,6 +7722,7 @@ function catCsvName() {
       bits.push(cat.filters[f].join('-').replace(/[^A-Za-z0-9]+/g, '-'));
     }
   });
+  catWhereParams(cat.where).forEach(function (kv) { bits.push((kv[0].slice(2) + '-' + kv[1]).replace(/[^A-Za-z0-9.]+/g, '-')); });
   bits.push(new Date().toISOString().slice(0, 10));
   return bits.join('_').slice(0, 120) + '.csv';
 }
@@ -7696,18 +7857,153 @@ function catPinAll() {
 function catHeadHtml() {
   return '<tr><th class="pinc">' + (cat.compare ? '' : catPinAllHtml()) + '</th>' + catColumns().map(function (c) {
     var sorted = cat.sort && cat.sort.key === c.key;
-    var cls = (c.num ? 'num' : '') + (sorted ? ' srt' : '');
+    /* the strategy's head stays put over its column, as its cells do (D301) */
+    var cls = (c.num ? 'num' : '') + (c.key === 'name' ? ' nm' : '') + (sorted ? ' srt' : '');
     return '<th' + (cls ? ' class="' + cls.trim() + '"' : '') + ' aria-sort="' + (sorted ? (cat.sort.dir === 'desc' ? 'descending' : 'ascending') : 'none') + '">'
       + '<button type="button" class="cat-sort' + (sorted ? ' on' : '') + (c.derived ? ' drv' : '') + '" data-catsort="' + c.key + '"'
       + (c.derived ? ' title="Derived: distribution yield less product cost"' : '') + '><span class="lb">' + esc(c.label)
       + '</span>'
       + (sorted ? (cat.sort.dir === 'desc' ? ' ▼' : ' ▲') : '') + '</button>'
+      /* the column's own filter (D301) */
+      + catFiltButtonHtml(c)
       /* drag to size the column, double-click for its own width (D238) */
       + '<span class="cat-grip" data-catgrip="' + c.key + '" title="Drag to size ' + esc(c.label) + '; double-click to reset"'
       + ' aria-hidden="true"></span></th>';
   }).join('') + '<th class="go"></th></tr>';
 }
 
+/* ---- a column's own filter, from its header (D301) ---------------------
+   A funnel in every header opens a small menu under it: the column's
+   values to tick, with how many rows each leaves - the rail's ticks, where
+   the rail has the field - or a box for the text it contains, or two for
+   a lowest and a highest figure. It filters as it is typed in or ticked. */
+var CAT_FUNNEL = '<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true" focusable="false">'
+  + '<path d="M.8 1.2h8.4L6 5v3.6L4 7.6V5z" fill="currentColor"/></svg>';
+function catFiltOpenKey() {
+  return cat.openChip && String(cat.openChip).indexOf('filt:') === 0 ? String(cat.openChip).slice(5) : null;
+}
+/* whether a column filters: its ticks, or its text or range */
+function catColumnFiltered(key) {
+  var facet = catColumnFacet(key);
+  if (facet) return !!(cat.filters[facet] && cat.filters[facet].length);
+  return catWhereOn(cat.where[key]);
+}
+function catFiltButtonHtml(c) {
+  if (!catColumnKind(c.key)) return '';
+  var on = catColumnFiltered(c.key), open = catFiltOpenKey() === c.key;
+  return '<button type="button" class="cat-filt' + (on ? ' on' : '') + '" data-catfilt="' + c.key + '" aria-haspopup="dialog"'
+    + ' aria-expanded="' + open + '" aria-label="Filter ' + esc(c.label) + (on ? ', filtered' : '') + '"'
+    + ' title="' + (on ? 'Filtered · ' : 'Filter ') + esc(c.label) + '">' + CAT_FUNNEL + '</button>';
+}
+/* the rail's facet a column ticks, or one of its own */
+function catColumnFacetDef(key) {
+  var facet = catColumnFacet(key);
+  return CAT_FACETS.filter(function (f) { return f.key === facet; })[0]
+    || { key: facet, label: catColumnLabel(key), order: ['Not stated'], last: true };
+}
+function catFiltListHtml(key) {
+  var def = catColumnFacetDef(key), chosen = cat.filters[def.key] || [];
+  var orders = { category: repo.data.categories.concat([NO_CATEGORY]), book: repo.data.variants.concat([UNPLACED]) };
+  var values = catFacets(catLines(), [def], cat, orders)[def.key] || [];
+  var find = cat.filtFind.trim().toLowerCase();
+  var shown = values.filter(function (v) { return !find || String(v.value).toLowerCase().indexOf(find) !== -1 || chosen.indexOf(v.value) !== -1; });
+  if (!shown.length) return '<p class="nt">' + (values.length ? 'No value holds “' + esc(cat.filtFind.trim()) + '”.' : 'No values.') + '</p>';
+  return shown.map(function (v) {
+    var on = chosen.indexOf(v.value) !== -1, off = !on && v.count === 0;
+    return '<label class="cat-fo' + (on ? ' on' : '') + (off ? ' off' : '') + '">'
+      + '<input type="checkbox" data-catfacet="' + esc(def.key) + '" data-catval="' + esc(v.value) + '"'
+      + (on ? ' checked' : '') + (off ? ' disabled' : '') + '>'
+      + '<span class="v" title="' + esc(v.value) + '">' + esc(v.value || '(blank)') + '</span><span class="n">' + v.count + '</span></label>';
+  }).join('');
+}
+function catAmountOk(text) { var n = catAmount(text); return n === null || !isNaN(n); }
+function catFiltPopHtml() {
+  var key = catFiltOpenKey(); if (!key || cat.compare) return '';
+  var c = CAT_COLUMNS.filter(function (x) { return x.key === key; })[0]; if (!c) return '';
+  var kind = catColumnKind(key), spec = CAT_COLUMN_FILTERS[key] || {}, w = cat.where[key] || {};
+  var body = '';
+  if (kind === 'values') {
+    var def = catColumnFacetDef(key);
+    var many = (catFacets(catLines(), [def], cat, null)[def.key] || []).length > 8;
+    var inRail = CAT_FACETS.some(function (f) { return f.key === def.key; });
+    body = (many ? '<input type="search" class="cat-ff" id="catFFind" placeholder="Find a value" autocomplete="off" value="' + esc(cat.filtFind) + '" aria-label="Find a value of ' + esc(c.label) + '">' : '')
+      + '<div class="ls" id="catFList" role="group" aria-label="' + esc(c.label) + ' values">' + catFiltListHtml(key) + '</div>'
+      + (inRail ? '<p class="nt">The same ticks as ' + esc(def.label) + ' on the left.</p>' : '');
+  } else if (kind === 'text') {
+    body = '<label class="cat-fl">Contains<input type="text" class="cat-ff" data-catwhere="' + key + '" data-part="text" autocomplete="off" spellcheck="false"'
+      + ' value="' + esc(w.text || '') + '" placeholder="Any part of it"></label>';
+  } else {
+    var box = function (part, label) {
+      var v = w[part] == null ? '' : String(w[part]);
+      return '<label class="cat-fl">' + label + '<input type="text" inputmode="decimal" class="cat-ff' + (catAmountOk(v) ? '' : ' bad') + '"'
+        + ' data-catwhere="' + key + '" data-part="' + part + '" autocomplete="off" value="' + esc(v) + '"'
+        + (catAmountOk(v) ? '' : ' aria-invalid="true"') + '></label>';
+    };
+    body = '<div class="rg">' + box('min', 'From') + box('max', 'To') + '</div>'
+      + '<p class="nt">' + esc(spec.unit ? 'In ' + spec.unit + (/\.$/.test(spec.unit) ? ' ' : '. ') : '') + 'Either may be left empty; a blank figure is left out.</p>';
+  }
+  return '<div class="cat-fpop" id="catFPop" data-for="' + key + '" role="dialog" aria-label="Filter ' + esc(c.label) + '">'
+    + '<div class="hd" id="catFHead">' + catFiltHeadHtml(key, c) + '</div>'
+    + body + '</div>';
+}
+function catFiltHeadHtml(key, c) {
+  c = c || CAT_COLUMNS.filter(function (x) { return x.key === key; })[0];
+  return '<b>' + esc(c ? c.label : key) + '</b>'
+    + (catColumnFiltered(key) ? '<button type="button" class="cat-clear" data-catfclear="' + key + '">Clear</button>' : '');
+}
+/* the menu under its header, inside the table's box: moved with a scroll
+   of the table, held within the box at its edges, and out of sight while
+   its header is scrolled out of it */
+function catPlacePop() {
+  var pop = document.getElementById('catFPop'); if (!pop) return;
+  var btn = document.querySelector('#catTbl [data-catfilt="' + pop.getAttribute('data-for') + '"]');
+  var wrap = document.getElementById('catTblWrap'), box = pop.parentNode;
+  if (!btn || !wrap || !box) { pop.style.visibility = 'hidden'; return; }
+  var th = btn.closest('th').getBoundingClientRect(), w = wrap.getBoundingClientRect(), o = box.getBoundingClientRect();
+  var b = btn.getBoundingClientRect();
+  if (b.right < w.left || b.left > w.right) { pop.style.visibility = 'hidden'; return; }
+  var width = pop.offsetWidth, left = Math.max(w.left + 4, Math.min(th.left, w.right - width - 4));
+  pop.style.left = Math.round(left - o.left) + 'px';
+  pop.style.top = Math.round(th.bottom - o.top + 2) + 'px';
+  pop.style.maxHeight = Math.max(160, Math.round(o.bottom - th.bottom - 14)) + 'px';
+  pop.style.visibility = '';
+}
+/* a column's menu opened, shut, or cleared; its first box takes the keys */
+function catFiltOpen(key) {
+  cat.openChip = catFiltOpenKey() === key ? null : 'filt:' + key;
+  cat.filtFind = '';
+  render();
+  if (cat.openChip) {
+    /* its header in view first, so the menu stands under it */
+    var head = document.querySelector('#catTbl [data-catfilt="' + key + '"]');
+    if (head && head.scrollIntoView) { head.scrollIntoView({ block: 'nearest', inline: 'nearest' }); catPlacePop(); }
+    var first = document.querySelector('#catFPop .cat-ff') || document.querySelector('#catFPop input:not([disabled])');
+    if (first) first.focus();
+  }
+}
+function catFiltClose(focusHead) {
+  var key = catFiltOpenKey(); if (!key) return;
+  cat.openChip = null; cat.filtFind = '';
+  render();
+  if (focusHead) { var b = document.querySelector('#catTbl [data-catfilt="' + key + '"]'); if (b) b.focus(); }
+}
+function catFiltClear(key) {
+  var facet = catColumnFacet(key);
+  if (facet) delete cat.filters[facet]; else delete cat.where[key];
+  cat.filtFind = '';
+  render();
+  var first = document.querySelector('#catFPop .cat-ff') || document.querySelector('#catFPop input:not([disabled])');
+  if (first) first.focus();
+}
+/* the rail's fields, whose ticks stay in sight there whatever the columns */
+function catRailKeys() { return CAT_FACETS.map(function (f) { return f.key; }); }
+/* a column taken away takes its own filter with it */
+function catLetGoHidden() {
+  var kept = catDropHidden(cat.filters, cat.where, cat.hidden, catRailKeys());
+  cat.filters = kept.filters; cat.where = kept.where;
+  var open = catFiltOpenKey();
+  if (open && cat.hidden.indexOf(open) !== -1) cat.openChip = null;
+}
 /* A line's cells (D207): what the product is from the product, and the
    rest from the listing it shows - the first, the one a proposal holds
    (D214) - where a cell its other listings differ in carries a mark, and
@@ -7741,7 +8037,7 @@ function catCellHtml(row, c, sorted) {
   switch (c.key) {
     case 'ident': return td('tk', esc(v.ident)
       + (row.count > 1 ? '<span class="cat-cnt" title="' + row.count + ' listings">+' + (row.count - 1) + '</span>' : '')
-      + (row.matched ? '<span class="cat-tag mt" title="The listing the search names">matched</span>' : ''));
+      + (row.matched ? '<span class="cat-tag mt" title="The listing the search or a column\u2019s filter names">matched</span>' : ''));
     case 'name': return td('nm', (row.count > 1
         ? '<button type="button" class="cat-lst" data-catlst="' + esc(p.productId) + '" aria-expanded="' + open + '"'
           + ' aria-label="' + (open ? 'Fold ' : 'Open ') + row.count + ' listings of ' + esc(p.name) + '">' + (open ? '▾' : '▸') + '</button>'
@@ -7882,7 +8178,7 @@ function catBodyHtml() {
 /* how many rows a draw puts on the page: a part, and the parts asked for
    since, for as long as the rows and their order stand */
 function catDrawn() {
-  var key = JSON.stringify([cat.query.trim().toLowerCase(), cat.filters, cat.sort, !!cat.group, !!cat.listings, !!cat.withdrawn]);
+  var key = JSON.stringify([cat.query.trim().toLowerCase(), cat.filters, cat.where, cat.sort, !!cat.group, !!cat.listings, !!cat.withdrawn]);
   if (cat.limitFor !== key) { cat.limitFor = key; cat.limit = CAT_CHUNK; }
   return cat.limit;
 }
@@ -8010,7 +8306,7 @@ function catCompareHtml() {
      the one a search names - and a pinned listing at that listing, so two
      listings of one product stand side by side */
   var pinned = catPinnedRows(cat.pins, catRows(), catListingLines())
-    .map(function (row) { return row.one ? row : catMatched(row, q, mandate); });
+    .map(function (row) { return row.one ? row : catShownAt(row, cat, mandate); });
   if (!pinned.length) return '<div class="cat-cmp-empty"><p>Pin two or more products to compare them.</p></div>';
   var best = catBest(pinned);
   var anyListing = pinned.some(function (row) { return row.one; });
@@ -8367,7 +8663,7 @@ async function prdSave() {
       var made = body.product;
       prdStop();
       cat.detail = made.productId; cat.cursor = made.productId;
-      cat.filters = {}; cat.query = '';
+      cat.filters = {}; cat.where = {}; cat.query = '';
       prd.flash = 'Added to the catalogue · version 1';
       prdHistoryForget();
     });
@@ -9391,7 +9687,7 @@ function prdClick(el) {
   }
   if (act === 'withdrawn') {
     if (prdDirty()) { prd.leaving = true; render(); return true; }
-    prdStop(); cat.withdrawn = !cat.withdrawn; cat.detail = null; cat.cursor = null; cat.filters = {}; forgetJoins();
+    prdStop(); cat.withdrawn = !cat.withdrawn; cat.detail = null; cat.cursor = null; cat.filters = {}; cat.where = {}; forgetJoins();
     render(); return true;
   }
   if (act === 'import') { impOpen('products'); return true; }
@@ -9474,6 +9770,7 @@ function catalogueViewHtml() {
   return catToolbarHtml() + catOrphansHtml()
     + '<div class="cat-b">' + catFacetsHtml()
     + (cat.compare ? catCompareHtml() : catTableHtml())
+    + catFiltPopHtml()
     + catDetailHtml()
     + catBulkHtml()
     + '</div>';
@@ -9580,6 +9877,7 @@ function catSetRows(mode) {
   cat.listings = mode === 'listings';
   /* the columns the new rows start with, unless a choice was made */
   cat.hidden = catHiddenAfter(cat.hidden, was, cat.listings, CAT_HIDDEN);
+  catLetGoHidden();
   cat.cursorBand = null; cat.cursorListing = null;
   cat.reveal = true;
   /* a new order: from the top, or - with a row under the cursor - wherever
@@ -9880,7 +10178,7 @@ function render() {
   syncHash();
   if (onOverlays) ovlAfterRender();
   keepDraft();                  /* the local copy follows the draft (F1) */
-  putBack(); catEdge(); svPutBack();
+  putBack(); catEdge(); catPlacePop(); svPutBack();
 
   if (focused) {
     var again = document.getElementById(focused);
@@ -9936,13 +10234,22 @@ function updateCatalogue() {
     table.insertAdjacentHTML('beforeend', catBodyHtml());
     /* the head's tick-all box counts the rows shown (D234) */
     var all = table.querySelector('thead th.pinc'); if (all) all.innerHTML = catPinAllHtml();
+    /* each header's funnel says whether its column filters (D301) */
+    [].slice.call(table.querySelectorAll('thead [data-catfilt]')).forEach(function (b) {
+      var on = catColumnFiltered(b.getAttribute('data-catfilt'));
+      b.classList.toggle('on', on);
+    });
   }
+  /* an open column's list counts again; its boxes are left as typed */
+  var flist = document.getElementById('catFList'), fkey = catFiltOpenKey(), fhead = document.getElementById('catFHead');
+  if (flist && fkey) flist.innerHTML = catFiltListHtml(fkey);
+  if (fhead && fkey) fhead.innerHTML = catFiltHeadHtml(fkey);
   var facets = document.getElementById('catFacets'); if (facets) facets.outerHTML = catFacetsHtml();
   var count = document.getElementById('catCount'); if (count) count.innerHTML = catCountText();
   var foldAll = document.getElementById('catFoldAll'); if (foldAll) foldAll.innerHTML = catFoldAllHtml();
   var tray = document.getElementById('catTray'); if (tray) tray.outerHTML = catTrayHtml();
   syncHash();
-  putBack(); catEdge();
+  putBack(); catEdge(); catPlacePop();
 }
 /* A redraw replaces the boxes that scroll, and a new box starts at its top:
    a pin far down the list, or a facet ticked at the foot of the rail, threw
@@ -15401,7 +15708,7 @@ document.addEventListener('click', function (e) {
     + '[data-catcols],[data-catshowall],[data-catdensity],[data-catclearall],[data-catsort],[data-catcsv],'
     + '[data-catpin],[data-catunpin],[data-catclearpins],[data-catcompare],[data-catdetailclose],[data-catpinall],[data-catbulk],[data-catbulkgo],[data-catbulkno],'
     + '[data-acomove],[data-acocat],[data-acodiscard],[data-acosave],[data-typmove],[data-typrm],[data-typback],[data-typadd],[data-typren],[data-typrengo],[data-typrencancel],[data-typdiscard],[data-typsave],'
-    + '[data-catrow],[data-catopen],[data-catorphans],[data-catgroup],[data-catfold],[data-catfoldall],[data-catlst],[data-catmore],'
+    + '[data-catrow],[data-catopen],[data-catorphans],[data-catgroup],[data-catfold],[data-catfoldall],[data-catlst],[data-catmore],[data-catfilt],[data-catfclear],'
     + '[data-repocopy],[data-reporemove],[data-repoedition],[data-reporuleadd],[data-reporulerm],'
     + '[data-repohistory],[data-reporev],[data-reporevert],'
     + '[data-arcsort],[data-arcrow],[data-arcclear],[data-arcclearsel],[data-arcrestore],[data-arcrestoresel],[data-arcdetailclose],'
@@ -15413,14 +15720,16 @@ document.addEventListener('click', function (e) {
   if (!el) {
     /* a click anywhere else closes an open picker, chip menu or context menu */
     if (repo.picker && !e.target.closest('.repo-menu, #repoSearch')) closePicker();
-    if (cat.openChip && !e.target.closest('.cat-chipwrap')) { cat.openChip = null; render(); }
+    if (cat.openChip && !e.target.closest('.cat-chipwrap, .cat-fpop')) { cat.openChip = null; render(); }
     if (repo.menu && !e.target.closest('.repo-ctx')) { repo.menu = null; render(); }
     /* a click on the table's empty space, or anywhere outside the panel, closes the panel -
        never an open form, which closes by its own Cancel (D165) */
-    if (cat.detail && repo.view === 'catalogue' && !prd.mode && !imp && !e.target.closest('.cat-detail, .prd-sizer, .imp-dlg')) { cat.detail = null; prd.confirm = null; prd.flash = ''; render(); }
+    if (cat.detail && repo.view === 'catalogue' && !prd.mode && !imp && !e.target.closest('.cat-detail, .prd-sizer, .imp-dlg, .cat-fpop')) { cat.detail = null; prd.confirm = null; prd.flash = ''; render(); }
     return;
   }
   var ds = el.dataset;
+  /* a column's menu shuts at a click on anything but itself and its funnel (D301) */
+  if (catFiltOpenKey() && ds.catfilt === undefined && !el.closest('.cat-fpop')) { cat.openChip = null; cat.filtFind = ''; }
   /* only the close button closes it: a click beside the dialog does nothing */
   if (ds.reposcrim !== undefined) return;
   if (ds.repoclose !== undefined) { if (!repo.saving) closeRepository(false); return; }
@@ -15752,6 +16061,8 @@ document.addEventListener('click', function (e) {
   /* the catalogue (D63) */
   if (ds.catcsv !== undefined) { downloadCatalogue(); return; }
   if (ds.catcols !== undefined) { cat.openChip = cat.openChip === 'cols' ? null : 'cols'; render(); return; }
+  if (ds.catfilt !== undefined) { catFiltOpen(ds.catfilt); return; }
+  if (ds.catfclear !== undefined) { catFiltClear(ds.catfclear); return; }
   if (ds.catshowall !== undefined) { cat.hidden = []; render(); return; }
   if (ds.catdensity !== undefined) { cat.density = ds.catdensity === 'comfortable' ? 'comfortable' : 'dense'; render(); return; }
   if (ds.catgroup !== undefined) { catSetRows(ds.catgroup); return; }
@@ -15774,7 +16085,7 @@ document.addEventListener('click', function (e) {
     return;
   }
   if (ds.catfold !== undefined) { catFold(ds.catfold); return; }
-  if (ds.catclearall !== undefined) { cat.query = ''; cat.filters = {}; cat.openChip = null; render(); return; }
+  if (ds.catclearall !== undefined) { cat.query = ''; cat.filters = {}; cat.where = {}; cat.openChip = null; render(); return; }
   if (ds.catsort !== undefined) {
     /* ascending, then descending, then back to the delivery's own order */
     if (!cat.sort || cat.sort.key !== ds.catsort) cat.sort = { key: ds.catsort, dir: 'asc' };
@@ -15839,7 +16150,7 @@ document.addEventListener('change', function (e) {
   if (ds.catcol !== undefined) {
     var hidden = cat.hidden.filter(function (k) { return k !== ds.catcol; });
     if (!e.target.checked) hidden.push(ds.catcol);
-    cat.hidden = hidden; render(); return;
+    cat.hidden = hidden; catLetGoHidden(); render(); return;
   }
   /* the Sleeves table's compare boxes and filters (D156) */
   if (ds.svtick !== undefined) {
@@ -15942,6 +16253,25 @@ document.addEventListener('input', function (e) {
   if (!repo.open) return;
   var el = e.target;
   if (el.id === 'catSearch') { cat.query = el.value; catTyped(); return; }
+  /* a column's text or bound (D301): filters after the same pause; a bound
+     that cannot be read says so, and filters nothing */
+  if (el.dataset && el.dataset.catwhere !== undefined) {
+    var wk = el.dataset.catwhere, part = el.dataset.part;
+    var cur = cat.where[wk] || (part === 'text' ? { text: '' } : { min: '', max: '' });
+    cur[part] = el.value; cat.where[wk] = cur;
+    if (part !== 'text') {
+      var good = catAmountOk(el.value);
+      el.classList.toggle('bad', !good);
+      if (good) el.removeAttribute('aria-invalid'); else el.setAttribute('aria-invalid', 'true');
+    }
+    catTyped(); return;
+  }
+  if (el.id === 'catFFind') {
+    cat.filtFind = el.value;
+    var fl = document.getElementById('catFList'), fk = catFiltOpenKey();
+    if (fl && fk) fl.innerHTML = catFiltListHtml(fk);
+    return;
+  }
   if (el.id === 'arcSearch') { arc.query = el.value; updateArchive(); return; }
   if (el.id === 'actSearch') { act.query = el.value; syncHash(); actRefresh(); return; }
   if (el.id === 'regSearch') { reg.query = el.value; syncHash(); regRefresh(); return; }
@@ -16093,6 +16423,7 @@ document.addEventListener('keydown', function (e) {
     if (e.key === '/' && !inField) {
       e.preventDefault(); var box = document.getElementById('catSearch'); if (box) { box.focus(); box.select(); } return;
     }
+    if (e.key === 'Escape' && catFiltOpenKey()) { e.preventDefault(); e.stopPropagation(); catFiltClose(true); return; }
     if (e.key === 'Escape' && e.target.id === 'catSearch') {
       e.preventDefault(); e.stopPropagation();
       if (cat.query) { cat.query = ''; e.target.value = ''; updateCatalogue(); } else { e.target.blur(); catFocusCursor(); }
@@ -16207,7 +16538,7 @@ document.addEventListener('focusin', function (e) {
    not bubble, and every redraw makes a new box to listen on, so it is caught
    on the way down instead. */
 document.addEventListener('scroll', function (e) {
-  if (repo.open && e.target && e.target.id === 'catTblWrap') { catEdge(); catNearEnd(e.target); }
+  if (repo.open && e.target && e.target.id === 'catTblWrap') { catEdge(); catNearEnd(e.target); catPlacePop(); }
 }, true);
 /* Every band the scroll has passed is held under the header, beneath the one
    on show - and the Tab key still reaches it there. Focus is never left on a
@@ -16249,7 +16580,7 @@ document.addEventListener('scroll', function (e) {
 }, true);
 window.addEventListener('resize', function () {
   ncFitSide();
-  if (repo.open && repo.view === 'catalogue') catEdge();
+  if (repo.open && repo.view === 'catalogue') { catEdge(); catPlacePop(); }
 });
 
 App.addRenderer(renderEntryLinks);

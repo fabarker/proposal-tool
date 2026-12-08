@@ -696,6 +696,8 @@ body.rail-collapsed .rail-admin-btn{width:30px;height:30px}
 /* the header over the bands, and its two pinned corners over the header */
 .cat-tbl thead th{z-index:3}
 .cat-tbl thead th.pinc,.cat-tbl thead th.go{z-index:4}
+/* the strategy's head is pinned beside the tick column, as its cells are (D301) */
+.cat-tbl thead th.nm{left:40px;z-index:4;box-shadow:inset -1px 0 0 var(--line)}
 /* the sorted column, its whole height: found from anywhere in the table,
    not only from its header. Opaque, because the name column is pinned and
    rows pass beneath it. */
@@ -2023,6 +2025,34 @@ thead .ne-hd[aria-pressed="mixed"]{box-shadow:inset 0 -3px 0 #1F5FBF}
    class's name in a column of its own, cut to it; and, under the rows
    drawn so far, how many there are and the way to the rest */
 .cat-tag.hd{color:#176A33;background:#EEF6F0}
+/* a column's own filter (D301): a funnel at its header's right, faint
+   until the header is pointed at, solid blue while it filters; the menu
+   it opens floats under the header, over the rows */
+.cat-tbl thead th .cat-sort{padding-right:26px}
+.cat-filt{position:absolute;right:6px;top:50%;transform:translateY(-50%);appearance:none;border:0;background:none;
+  width:18px;height:18px;padding:0;display:grid;place-items:center;border-radius:3px;color:var(--ink-3);
+  opacity:.3;cursor:pointer;z-index:3;transition:opacity 120ms linear}
+.cat-tbl thead th:hover .cat-filt,.cat-filt:focus-visible,.cat-filt[aria-expanded="true"]{opacity:1}
+.cat-filt:hover,.cat-filt[aria-expanded="true"]{background:var(--line);color:var(--ink)}
+.cat-filt.on{opacity:1;color:#fff;background:#1E4FA3}
+.cat-filt:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.cat-fpop{position:absolute;z-index:7;width:270px;box-sizing:border-box;background:var(--surface);
+  border:1px solid var(--line-strong);border-radius:6px;box-shadow:0 10px 30px rgba(12,24,44,.18);
+  padding:10px 0 10px;display:flex;flex-direction:column;min-height:0}
+.cat-fpop .hd{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:0 14px 8px;
+  font-family:var(--f-num);font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--ink)}
+.cat-fpop .hd .cat-clear{text-transform:none;letter-spacing:0;font-weight:400}
+.cat-fpop .ls{overflow:auto;min-height:0;flex:1 1 auto}
+.cat-fpop .cat-ff{display:block;width:100%;box-sizing:border-box;margin:0;padding:0 8px;height:30px;line-height:28px;font:inherit;font-size:13px;
+  border:1px solid var(--line-strong);border-radius:4px;background:var(--surface);color:var(--ink)}
+.cat-fpop .cat-ff:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:var(--accent)}
+.cat-fpop .cat-ff.bad{border-color:#B42318;outline-color:#B42318}
+.cat-fpop #catFFind{width:calc(100% - 28px);margin:0 14px 6px}
+.cat-fpop .cat-fl{display:grid;gap:4px;padding:0 14px;font-family:var(--f-num);font-size:11px;color:var(--ink-3)}
+.cat-fpop .rg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cat-fpop .rg .cat-fl{padding:0}
+.cat-fpop .rg{padding:0 14px}
+.cat-fpop .nt{margin:8px 14px 0;font-size:11.5px;line-height:1.4;color:var(--ink-3)}
 .cat-tbl td.cn{max-width:300px;overflow:hidden;text-overflow:ellipsis}
 .cat-tbl tr.cat-more-r td{padding:14px 16px 18px 56px;color:var(--ink-3);font-size:12px;text-align:left;background:var(--surface)}
 .cat-tbl td.vm::after{content:"\2022";color:var(--accent);font-weight:700;margin-left:3px}

@@ -318,7 +318,7 @@ def test_an_open_form_or_card_is_not_lost_to_a_stray_move():
     assert "if (repo.view === 'fees' && feeDirty())" in source
     assert "if (!force && prdDirty())" in source and "if (!force && feeDirty())" in source
     assert "if (prd.mode) { if (prdDirty()) { prd.leaving = true;" in source, 'another row waits'
-    assert "!prd.mode && !imp && !e.target.closest('.cat-detail, .prd-sizer, .imp-dlg')" in source, \
+    assert "!prd.mode && !imp && !e.target.closest('.cat-detail, .prd-sizer, .imp-dlg, .cat-fpop')" in source, \
         'a stray click spares a form, and the card\'s grip is not a stray click (D299)'
     # the new dialogs hear Escape before the console's own handler
     assert source.index("if (repo.view === 'catalogue' && prd.mode) {") < source.index('/* ---- events ----')
