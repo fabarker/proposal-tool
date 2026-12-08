@@ -1,11 +1,11 @@
 {
-  "from": "370f085",
-  "to": "ce94356",
+  "from": "ce94356",
+  "to": "018e193",
   "write": [
     "page/static/css/proposalTool.css",
     "page/static/js/repository.js"
   ],
   "delete": [],
   "routerBlock": false,
-  "bytes": 52888
+  "bytes": 61963
 }
