@@ -883,3 +883,25 @@ out.dropped = catDropHidden({ vehicle: ['ETF'], assetClass: ['Government'], exch
                   "cat.query = ''; cat.filters = {}; cat.where = {};", 'catLetGoHidden(); render(); return;',
                   "if (e.key === 'Escape' && catFiltOpenKey())", '.cat-chipwrap, .cat-fpop'):
         assert wired in source, wired
+
+
+def test_a_columns_list_of_values_selects_all_at_once():
+    """D301. A column's menu of values has Select all: every value it lists -
+    or, narrowed by its find box, every one found - ticked at once, keeping
+    the ticks there; with all of them ticked, unticking it takes them off
+    and leaves any other tick. It reads all, some or none."""
+    got, source = _catalogueHelpers(r"""
+out.add = catTickAll(['ETF'], ['SMA', 'ETF', 'LP'], true);
+out.off = catTickAll(['ETF', 'Ltd', 'SMA'], ['SMA', 'ETF', 'LP'], false);
+out.none = catTickAll([], ['A'], false);
+out.states = [catTickedOf(['A', 'B'], ['A', 'B']), catTickedOf(['A'], ['A', 'B']), catTickedOf([], ['A', 'B']),
+              catTickedOf(['C'], ['A', 'B']), catTickedOf(['A'], [])];
+""")
+    assert got['add'] == ['ETF', 'SMA', 'LP'], 'the ticks there keep their place, the rest join them'
+    assert got['off'] == ['Ltd'], 'a tick outside the list stays'
+    assert got['none'] == []
+    assert got['states'] == ['all', 'some', 'none', 'none', 'none']
+    for wired in ('data-catfall="', "(fv.find ? 'Select all found' : 'Select all')",
+                  'catTickAll(fv.chosen, fv.found.map(function (v) { return v.value; }), e.target.checked)',
+                  "box.indeterminate = box.getAttribute('data-mixed') === '1';"):
+        assert wired in source, wired

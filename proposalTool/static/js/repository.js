@@ -621,6 +621,18 @@ function catWhereFrom(pairs) {
   });
   return out;
 }
+/* a column's ticks with every one of *values* added - or, *on* false,
+   taken off - the ticks there already kept in their order (D301) */
+function catTickAll(chosen, values, on) {
+  var out = (chosen || []).filter(function (v) { return on || values.indexOf(v) === -1; });
+  if (on) values.forEach(function (v) { if (out.indexOf(v) === -1) out.push(v); });
+  return out;
+}
+/* how many of *values* are ticked: 'all', 'some' or 'none' */
+function catTickedOf(chosen, values) {
+  var n = values.filter(function (v) { return (chosen || []).indexOf(v) !== -1; }).length;
+  return n && n === values.length ? 'all' : n ? 'some' : 'none';
+}
 /* the filters a column out of sight would leave in force: its text or
    range, and ticks the rail does not show (*railKeys* its fields) - let go
    when the column is taken away, so no filter works where it cannot be seen */
@@ -7901,14 +7913,31 @@ function catColumnFacetDef(key) {
   return CAT_FACETS.filter(function (f) { return f.key === facet; })[0]
     || { key: facet, label: catColumnLabel(key), order: ['Not stated'], last: true };
 }
-function catFiltListHtml(key) {
+/* a column's values as its menu lists them: every one, with what each
+   leaves; those the find box names (*found*); and the ones it shows - the
+   found, and any ticked, so a tick never goes out of sight */
+function catFiltValues(key) {
   var def = catColumnFacetDef(key), chosen = cat.filters[def.key] || [];
   var orders = { category: repo.data.categories.concat([NO_CATEGORY]), book: repo.data.variants.concat([UNPLACED]) };
   var values = catFacets(catLines(), [def], cat, orders)[def.key] || [];
   var find = cat.filtFind.trim().toLowerCase();
-  var shown = values.filter(function (v) { return !find || String(v.value).toLowerCase().indexOf(find) !== -1 || chosen.indexOf(v.value) !== -1; });
-  if (!shown.length) return '<p class="nt">' + (values.length ? 'No value holds “' + esc(cat.filtFind.trim()) + '”.' : 'No values.') + '</p>';
-  return shown.map(function (v) {
+  var found = values.filter(function (v) { return !find || String(v.value).toLowerCase().indexOf(find) !== -1; });
+  var shown = values.filter(function (v) { return found.indexOf(v) !== -1 || chosen.indexOf(v.value) !== -1; });
+  return { def: def, chosen: chosen, values: values, found: found, shown: shown, find: find };
+}
+function catFiltListHtml(key) {
+  var fv = catFiltValues(key), def = fv.def, chosen = fv.chosen, shown = fv.shown;
+  if (!shown.length) return '<p class="nt">' + (fv.values.length ? 'No value holds “' + esc(cat.filtFind.trim()) + '”.' : 'No values.') + '</p>';
+  /* Select all: every value listed - or, narrowed by the find box, every
+     one it found - ticked at once, or with all ticked, none. A dash where
+     some are; the box is set to show it once drawn (catFiltSync). */
+  var names = fv.found.map(function (v) { return v.value; }), state = catTickedOf(chosen, names);
+  var all = names.length > 1 || (fv.find && names.length)
+    ? '<label class="cat-fo all"><input type="checkbox" data-catfall="' + esc(key) + '"' + (state === 'all' ? ' checked' : '')
+      + (state === 'some' ? ' data-mixed="1" aria-checked="mixed"' : '') + '>'
+      + '<span class="v">' + (fv.find ? 'Select all found' : 'Select all') + '</span><span class="n">' + names.length + '</span></label>'
+    : '';
+  return all + shown.map(function (v) {
     var on = chosen.indexOf(v.value) !== -1, off = !on && v.count === 0;
     return '<label class="cat-fo' + (on ? ' on' : '') + (off ? ' off' : '') + '">'
       + '<input type="checkbox" data-catfacet="' + esc(def.key) + '" data-catval="' + esc(v.value) + '"'
@@ -7954,8 +7983,16 @@ function catFiltHeadHtml(key, c) {
 /* the menu under its header, inside the table's box: moved with a scroll
    of the table, held within the box at its edges, and out of sight while
    its header is scrolled out of it */
+/* a Select all box with some of its values ticked shows a dash: a state
+   only the box's own property holds, so it is set once the list is drawn */
+function catFiltSync() {
+  [].slice.call(document.querySelectorAll('#catFPop [data-catfall]')).forEach(function (box) {
+    box.indeterminate = box.getAttribute('data-mixed') === '1';
+  });
+}
 function catPlacePop() {
   var pop = document.getElementById('catFPop'); if (!pop) return;
+  catFiltSync();
   var btn = document.querySelector('#catTbl [data-catfilt="' + pop.getAttribute('data-for') + '"]');
   var wrap = document.getElementById('catTblWrap'), box = pop.parentNode;
   if (!btn || !wrap || !box) { pop.style.visibility = 'hidden'; return; }
@@ -16139,6 +16176,13 @@ document.addEventListener('click', function (e) {
 document.addEventListener('change', function (e) {
   if (!repo.open || !e.target.dataset) return;
   var ds = e.target.dataset;
+  /* a column's Select all (D301): every value it lists, or found, at once */
+  if (ds.catfall !== undefined) {
+    var fv = catFiltValues(ds.catfall);
+    var chosenAll = catTickAll(fv.chosen, fv.found.map(function (v) { return v.value; }), e.target.checked);
+    if (chosenAll.length) cat.filters[fv.def.key] = chosenAll; else delete cat.filters[fv.def.key];
+    updateCatalogue(); return;
+  }
   if (ds.catfacet !== undefined && ds.catval !== undefined) {
     var chosen = (cat.filters[ds.catfacet] || []).slice();
     var at = chosen.indexOf(ds.catval);
@@ -16269,7 +16313,7 @@ document.addEventListener('input', function (e) {
   if (el.id === 'catFFind') {
     cat.filtFind = el.value;
     var fl = document.getElementById('catFList'), fk = catFiltOpenKey();
-    if (fl && fk) fl.innerHTML = catFiltListHtml(fk);
+    if (fl && fk) { fl.innerHTML = catFiltListHtml(fk); catFiltSync(); }
     return;
   }
   if (el.id === 'arcSearch') { arc.query = el.value; updateArchive(); return; }

@@ -4350,6 +4350,7 @@ thead .ne-hd[aria-pressed="mixed"]{box-shadow:inset 0 -3px 0 #1F5FBF}
   font-family:var(--f-num);font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--ink)}
 .cat-fpop .hd .cat-clear{text-transform:none;letter-spacing:0;font-weight:400}
 .cat-fpop .ls{overflow:auto;min-height:0;flex:1 1 auto}
+.cat-fpop .cat-fo.all{font-weight:600;border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:3px}
 .cat-fpop .cat-ff{display:block;width:100%;box-sizing:border-box;margin:0;padding:0 8px;height:30px;line-height:28px;font:inherit;font-size:13px;
   border:1px solid var(--line-strong);border-radius:4px;background:var(--surface);color:var(--ink)}
 .cat-fpop .cat-ff:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:var(--accent)}
