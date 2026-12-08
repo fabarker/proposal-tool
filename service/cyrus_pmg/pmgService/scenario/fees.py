@@ -65,11 +65,13 @@ from numbers import Real
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _CONFIG_PATH = os.path.join(_HERE, 'fees.json')
-_DEFAULT_RATES = os.path.join(_HERE, 'feeRates.csv')
+#: the card a new repository starts from, with the other seed files in the
+#: project folder's resources (D302)
+_DEFAULT_RATES = os.path.join(_HERE, '..', '..', '..', '..', 'resources', 'feeRates.csv')
 
 
 def ratesPath() -> str:
-    """The delivered card: SCENARIO_FEES_SOURCE, else the packaged copy."""
+    """The delivered card: SCENARIO_FEES_SOURCE, else resources/feeRates.csv."""
     return os.path.abspath(os.getenv('SCENARIO_FEES_SOURCE', '') or _DEFAULT_RATES)
 
 

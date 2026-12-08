@@ -146,8 +146,9 @@ from .csvText import unwrapRows
 from .saaKeys import CURRENCIES
 from .types import ValidationError
 
+#: the catalogue a new repository starts from, in the project folder's resources (D302)
 _DEFAULT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        '..', '..', '..', '..', 'productSource', 'products.csv')
+                        '..', '..', '..', '..', 'resources', 'products.csv')
 
 COLUMNS = ['ProductId', 'Strategy', 'AssetClass', 'Style', 'Vehicle', 'Source', 'Liquidity',
            'ExposureCurrency', 'TotalExpenseRatio', 'FeeGroup']

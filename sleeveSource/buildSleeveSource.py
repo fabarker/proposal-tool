@@ -24,9 +24,10 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CSV_PATH = os.path.join(HERE, 'sleeves.csv')
+#: the seed the library is first loaded from, with the other seed files in resources (D302)
+CSV_PATH = os.path.join(HERE, '..', 'resources', 'sleeves.csv')
 XLSX_PATH = os.path.join(HERE, 'sleeves.xlsx')
-PRODUCTS = os.path.join(HERE, '..', 'productSource', 'products.csv')
+PRODUCTS = os.path.join(HERE, '..', 'resources', 'products.csv')
 
 COLUMNS = ['Variant', 'Category', 'Sleeve', 'ProductId', 'Weight']
 

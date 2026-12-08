@@ -40,7 +40,7 @@ def test_unwrap_rows_takes_off_only_a_pair_around_the_whole_row():
 
 
 def test_the_product_catalogue_reads_an_excel_copy_as_it_reads_the_original(tmp_path):
-    source = os.path.join(ROOT, 'productSource', 'products.csv')
+    source = os.path.join(ROOT, 'resources', 'products.csv')
     assert list(products._readRows(_excelCopy(source, tmp_path))) == list(products._readRows(source))
     products._load(_excelCopy(source, tmp_path))        # the header is found: no BadCatalogue
 
@@ -52,7 +52,7 @@ def test_the_strategic_universe_reads_an_excel_copy_as_it_reads_the_original(tmp
 
 
 def test_the_rate_card_reads_an_excel_copy_as_it_reads_the_original(tmp_path):
-    source = os.path.join(SCENARIO, 'feeRates.csv')
+    source = os.path.join(ROOT, 'resources', 'feeRates.csv')
     # a BOM alone used to name the first column '﻿schedule' and fail the
     # column check; the card is not wrapped, so only the BOM is added here
     with open(source, encoding='utf-8') as fh:
@@ -63,7 +63,7 @@ def test_the_rate_card_reads_an_excel_copy_as_it_reads_the_original(tmp_path):
 
 
 def test_the_sleeve_seed_reads_an_excel_copy_as_it_reads_the_original(tmp_path):
-    source = os.path.join(ROOT, 'sleeveSource', 'sleeves.csv')
+    source = os.path.join(ROOT, 'resources', 'sleeves.csv')
     assert sleeveRepo._tableRows(_excelCopy(source, tmp_path)) == sleeveRepo._tableRows(source)
 
 

@@ -6,14 +6,14 @@ them from inside the app. This folder is the tabular form of that library:
 
 | File | What |
 |---|---|
-| `sleeves.csv` | One row per product-in-sleeve: `Variant, Category, Sleeve, ProductId, Weight`. 110 sleeves, 268 rows. |
+| `../resources/sleeves.csv` | One row per product-in-sleeve: `Variant, Category, Sleeve, ProductId, Weight`. 110 sleeves, 268 rows. Kept in `resources` with the other seed files (D302). |
 | `sleeves.xlsx` | The same rows as a workbook. |
 | `buildSleeveSource.py` | Validates `sleeves.csv` against the product catalogue (every product known, none listed twice, weights sum to 1) and writes `sleeves.xlsx`. |
 
 It is used two ways:
 
 * **Seeding.** A sleeve database that does not exist yet is created and
-  filled from `SCENARIO_SLEEVES_SEED` (default: this `sleeves.csv`). Once the
+  filled from `SCENARIO_SLEEVES_SEED` (default: `resources/sleeves.csv`). Once the
   database exists the seed is never read again - the database is the library.
 * **Interchange.** `python3 -m cyrus_pmg.pmgService.scenario.sleeveTools
   --export out.csv` writes the live library in this shape; `--import in.csv`
@@ -21,11 +21,11 @@ It is used two ways:
   between environments, or is reviewed as a table.
 * **Write seed files** (D295). The console's Activity view has a button that
   writes the repository as it stands into the files a new install starts
-  from: `sleeves.csv` and `sleeveRules.csv` here, the catalogue in
-  `productSource/products.csv`, the fee card in the package's `feeRates.csv`,
-  and every other console setting - types, asset class order, notices,
-  conditions, overlays and the rest, with the sleeves switched off - in
-  `repositorySettings.json` here. A new repository reads that file first,
+  from, all five together in the project folder's `resources` (D302):
+  `sleeves.csv`, `sleeveRules.csv`, the catalogue in `products.csv`, the fee
+  card in `feeRates.csv`, and every other console setting - types, asset
+  class order, notices, conditions, overlays and the rest, with the sleeves
+  switched off - in `repositorySettings.json`. A new repository reads that file first,
   once; one already in use never does.
 
 **The names are PMG's; the contents are not.** The sleeve names in every

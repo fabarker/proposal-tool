@@ -1,14 +1,13 @@
 """The seed files: the repository as the files a new install starts from.
 
 The first time the service opens a repository file that does not exist yet,
-it fills it from files kept in the project folder:
+it fills it from files kept together in the project folder's resources (D302):
 
-    feeRates.csv                        the fee card (beside this module)
-    productSource/products.csv          the product catalogue
-    sleeveSource/sleeves.csv            the sleeves, edition by edition
-    sleeveSource/sleeveRules.csv        where each edition applies
-    sleeveSource/repositorySettings.json
-                                        every setting kept in the console -
+    resources/feeRates.csv              the fee card
+    resources/products.csv              the product catalogue
+    resources/sleeves.csv               the sleeves, edition by edition
+    resources/sleeveRules.csv           where each edition applies
+    resources/repositorySettings.json   every setting kept in the console -
                                         the implementation types, the asset
                                         class order, notices, conditions,
                                         overlays, the funding split, mandate

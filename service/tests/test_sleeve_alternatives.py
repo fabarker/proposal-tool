@@ -248,7 +248,7 @@ def test_the_converter_reads_a_below_minimum_column(store, tmp_path):
         'USD,Muni,{ig},Multi-Asset,USD Moderate Full,GSAM Core Municipal SMA,100%,GS US Corporate Bond Fund\n'
         'USD,Muni,{ig},Multi-Asset,USD Conservative Full,GSAM Core Municipal SMA,100%,\n'.format(ig=IG))
     out = tmp_path / 'library.csv'
-    assert conv.main([str(table), os.path.join(HERE, '..', '..', 'productSource', 'products.csv'),
+    assert conv.main([str(table), os.path.join(HERE, '..', '..', 'resources', 'products.csv'),
                       str(out)]) == 0
     with open(out, newline='', encoding='utf-8') as fh:
         rows = list(csv.reader(fh))

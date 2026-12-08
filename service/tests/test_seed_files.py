@@ -64,14 +64,13 @@ def twoStores(tmp_path, monkeypatch):
     sleeveRepo.connection().close()           # seeded from the packaged files
 
     seeds = tmp_path / 'project'
-    (seeds / 'sleeveSource').mkdir(parents=True)
-    (seeds / 'productSource').mkdir()
+    (seeds / 'resources').mkdir(parents=True)
 
     def writeThere():
         monkeypatch.setattr(seedFiles, '_ROOT', str(seeds))
-        monkeypatch.setattr(fees, '_DEFAULT_RATES', str(seeds / 'feeRates.csv'))
-        monkeypatch.setattr(products, '_DEFAULT', str(seeds / 'productSource' / 'products.csv'))
-        monkeypatch.setattr(sleeveRepo, '_DEFAULT_SEED', str(seeds / 'sleeveSource' / 'sleeves.csv'))
+        monkeypatch.setattr(fees, '_DEFAULT_RATES', str(seeds / 'resources' / 'feeRates.csv'))
+        monkeypatch.setattr(products, '_DEFAULT', str(seeds / 'resources' / 'products.csv'))
+        monkeypatch.setattr(sleeveRepo, '_DEFAULT_SEED', str(seeds / 'resources' / 'sleeves.csv'))
         return seedFiles.write()
 
     def openSecond():
@@ -110,8 +109,8 @@ def test_a_new_install_from_the_seed_files_is_the_repository_they_were_written_f
 
     assert [f['what'] for f in written['files']] == ['fee card', 'catalogue', 'sleeves', 'rules', 'settings']
     assert [f['path'] for f in written['files']] == [
-        'feeRates.csv', 'productSource/products.csv', 'sleeveSource/sleeves.csv',
-        'sleeveSource/sleeveRules.csv', 'sleeveSource/repositorySettings.json']
+        'resources/feeRates.csv', 'resources/products.csv', 'resources/sleeves.csv',
+        'resources/sleeveRules.csv', 'resources/repositorySettings.json']
     assert written['switchedOff'] == 1
 
     openSecond()
@@ -124,7 +123,7 @@ def test_the_seed_carries_every_setting_but_the_fee_card_which_has_its_own_file(
     writeThere, _ = twoStores
     exportLock.setLocked(False, user='alice')
     written = writeThere()
-    path = os.path.join(seedFiles._ROOT, 'sleeveSource', 'repositorySettings.json')
+    path = os.path.join(seedFiles._ROOT, 'resources', 'repositorySettings.json')
     body = json.load(open(path, encoding='utf-8'))
     kinds = {s['kind'] for s in body['settings']}
     assert 'feeCard' not in kinds and 'exportLock' in kinds
@@ -138,7 +137,7 @@ def test_a_repository_already_in_use_never_takes_the_settings_file(twoStores, tm
     exportLock.setLocked(True, user='bob')
     # the store in use is opened again with a settings file present: nothing moves
     monkeypatch.setenv('SCENARIO_SETTINGS_SEED',
-                       os.path.join(seedFiles._ROOT, 'sleeveSource', 'repositorySettings.json'))
+                       os.path.join(seedFiles._ROOT, 'resources', 'repositorySettings.json'))
     assert exportLock.describe()['locked'] is True
 
 
@@ -166,3 +165,27 @@ def test_the_button_is_for_admins_and_says_what_it_wrote(twoStores, monkeypatch)
     monkeypatch.setattr(seedFiles, 'write', lambda: calls.append(1) or {'files': [], 'switchedOff': 0})
     assert dashboardRouter.writeSeedFiles(caller=None) == {'seedFiles': {'files': [], 'switchedOff': 0}}
     assert calls == [1]
+
+
+def test_every_seed_file_is_kept_in_the_project_folders_resources(monkeypatch):
+    """D302. The five seed files sit together, flat, in the project folder's
+    resources - beside the deck template on Poros - wherever the package is:
+    the folder is found from the package, four levels up. Each loader reads
+    its own there when no SCENARIO_* variable names another, and Write seed
+    files writes them there."""
+    for name in ('SCENARIO_FEES_SOURCE', 'SCENARIO_PRODUCTS_SOURCE', 'SCENARIO_SLEEVES_SEED',
+                 'SCENARIO_SLEEVES_RULES', 'SCENARIO_SETTINGS_SEED'):
+        monkeypatch.delenv(name, raising=False)
+    root = seedFiles._ROOT
+    rel = lambda path: os.path.relpath(path, root).replace(os.sep, '/')
+    assert [rel(path) for _, path in seedFiles.targets()] == [
+        'resources/feeRates.csv', 'resources/products.csv', 'resources/sleeves.csv',
+        'resources/sleeveRules.csv', 'resources/repositorySettings.json']
+    assert [rel(p) for p in (fees.ratesPath(), products.sourcePath(), sleeveRepo.seedPath(),
+                             sleeveRepo.rulesPath(), seedFiles.settingsPath())] == [
+        'resources/feeRates.csv', 'resources/products.csv', 'resources/sleeves.csv',
+        'resources/sleeveRules.csv', 'resources/repositorySettings.json']
+    for name in ('feeRates.csv', 'products.csv', 'sleeves.csv'):
+        assert os.path.isfile(os.path.join(root, 'resources', name)), name
+    assert not os.path.exists(os.path.join(os.path.dirname(fees.__file__), 'feeRates.csv')), \
+        'the fee card is no longer kept beside the package'

@@ -58,7 +58,8 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CSV_PATH = os.path.join(HERE, 'products.csv')
+#: the seed the catalogue is first loaded from, with the other seed files in resources (D302)
+CSV_PATH = os.path.join(HERE, '..', 'resources', 'products.csv')
 XLSX_PATH = os.path.join(HERE, 'products.xlsx')
 
 COLUMNS = ['ProductId', 'Name', 'Ticker', 'AssetClass', 'Category', 'Style', 'Vehicle',

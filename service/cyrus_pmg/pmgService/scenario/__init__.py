@@ -50,8 +50,9 @@ block, never from here.
     proposalRegister.py   every delivered proposal, kept for ever (D69, D75)
     accountRequests.py    account opening requests against a proposal (D76)
 
-Data files beside the modules: advisors.xlsx, fees.json, feeRates.csv (the
-card the repository is first loaded with when SCENARIO_FEES_SOURCE names no
-other), assetEstimates.json. Everything else the package reads is named by a
-SCENARIO_* variable and delivered as data.
+Data files beside the modules: advisors.xlsx, fees.json, assetEstimates.json.
+The seed files a new repository is filled from - the fee card, the catalogue,
+the sleeves, their rules and the console's settings - are kept together in
+the project folder's resources (seedFiles, D302). Everything else the package
+reads is named by a SCENARIO_* variable and delivered as data.
 """

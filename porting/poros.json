@@ -1,7 +1,8 @@
 {
   "commit": "6ab73f2",
   "hostOwned": [
-    "advisors.xlsx"
+    "advisors.xlsx",
+    "feeRates.csv"
   ],
   "bake": {
     "from": "os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'var', 'baked')",

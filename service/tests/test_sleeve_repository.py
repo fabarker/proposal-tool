@@ -31,8 +31,8 @@ def _caller(kerberos='alice'):
     return accessControl.UserData(kerberos, accessControl._rolesFor(kerberos))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SEED = os.path.join(HERE, '..', '..', 'sleeveSource', 'sleeves.csv')
-CATALOGUE = os.path.join(HERE, '..', '..', 'productSource', 'products.csv')
+SEED = os.path.join(HERE, '..', '..', 'resources', 'sleeves.csv')
+CATALOGUE = os.path.join(HERE, '..', '..', 'resources', 'products.csv')
 
 A_PRODUCT = 'gs-us-corporate-bond-fund'
 ANOTHER = 'ashfield-global-credit-fund'

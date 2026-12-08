@@ -4,7 +4,7 @@ scratch, and the live library exported in the same shape.
 
 Run:  python3 build_sleeve_template.py [--db PATH]
 
-Writes, beside the seed in sleeveSource/:
+Writes, into sleeveSource/:
   sleeve-seed-template.xlsx   empty Sleeves and Rules sheets, ready to fill
   sleeve-seed-library.xlsx    the library in --db (default: the service's
                               var/sleeves.db, opened read-only) as a worked

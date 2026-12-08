@@ -66,8 +66,8 @@ in a live sleeve cannot be withdrawn, so a sleeve breaks this way only when
 the first load of the catalogue lacked a product the library already named.
 
 Seeding. A database that does not exist yet is created and filled from the
-seed extract (SCENARIO_SLEEVES_SEED; the packaged default is the stand-in
-under sleeveSource, today's library written out row by row).
+seed extract (SCENARIO_SLEEVES_SEED; by default resources/sleeves.csv in the
+project folder, today's library written out row by row, D302).
 Once the database exists the seed is never read again. The same table shape
 is the interchange format - exportRows / importRows, driven by sleeveTools.
 The fee card and the catalogue are loaded once the same way, from the files
@@ -133,7 +133,7 @@ VARIANTS = [
 _DEFAULT_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            '..', '..', '..', 'var', 'sleeves.db')
 _DEFAULT_SEED = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                             '..', '..', '..', '..', 'sleeveSource', 'sleeves.csv')
+                             '..', '..', '..', '..', 'resources', 'sleeves.csv')
 
 #: The seed as delivered before editions existed, still accepted unchanged:
 #: every row becomes a fallback edition. SEED_COLUMNS_EDITIONS adds the label.
