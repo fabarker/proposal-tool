@@ -449,6 +449,7 @@ def test_every_repository_route_requires_the_admin_role():
         ('/scenario/repository/sleeves/{sleeveId}/restore', ('POST',)),
         ('/scenario/repository/sleeves/{sleeveId}/revert', ('POST',)),
         ('/scenario/repository/sleeves/{sleeveId}/editions', ('POST',)),
+        ('/scenario/repository/sleeves/{sleeveId}/rename', ('POST',)),      # every edition at once (D313)
         ('/scenario/repository/sleeves/restore', ('POST',)),
         ('/scenario/repository/applicability', ('POST',)),
         ('/scenario/repository/activity', ('GET',)),
