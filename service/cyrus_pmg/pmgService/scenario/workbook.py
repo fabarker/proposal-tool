@@ -588,11 +588,15 @@ def buildImplementationRows(baseResult: dict, sleevesMap: dict,
                 if item.get('belowMinimum')]
 
     # what the sheet's header states under the custom level: the row (or
-    # rows) and the rate each carries, in the card's own order
+    # rows) and the rate each carries, in the card's own order - only the
+    # fee groups this book holds a product of, as the card and the rail list
+    # them (D314); a uniform schedule's one row always stands
     customRates = None
     if custom:
+        held = {item.get('feeGroup') for group in groups for item in group['items']}
         customRates = [(row, fees.customRate(customFees, feeSchedule, row))
-                       for row in fees.customRows(feeSchedule)]
+                       for row in fees.customRows(feeSchedule)
+                       if row is None or row in held]
 
     return {'groups': groups, 'total': total, 'complete': complete,
             # the custom sleeves (D170): whether the book adds to 100%, what it

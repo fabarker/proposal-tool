@@ -3154,12 +3154,15 @@ def test_implementation_model_prices_every_product_by_its_custom_row():
         allIn = item['productCost'] + item['managementFee']
         assert abs(item['wtdFeeBp'] - allIn * item['printedPct']) < 1e-9
     assert abs(model['total']['wtdFeeBp'] - sum(i['wtdFeeBp'] for i in items)) < 1e-9
-    assert dict(model['customRates']) == custom['RDR']
+    # the rows stated are the fee groups the book holds, nothing else (D314)
+    held = {item['feeGroup'] for item in items}
+    assert dict(model['customRates']) == {g: v for g, v in custom['RDR'].items() if g in held}
     # a row left unset leaves its products unpriced, and the total with them
     gone = items[0]['feeGroup']
     partial = {'RDR': {g: v for g, v in custom['RDR'].items() if g != gone}}
     model2 = _customModel('RDR', partial)
     assert model2['unpricedGroups'] == [gone]
+    assert dict(model2['customRates'])[gone] is None
     assert model2['total']['wtdFeeBp'] is None
     assert all(i['managementFee'] is None for g in model2['groups'] for i in g['items']
                if i['feeGroup'] == gone)
@@ -3208,7 +3211,12 @@ def test_workbook_header_states_custom_rates_and_who_entered_them(tmp_path):
     labels = [r[0] for r in rows_[:14]]
     assert rows_[labels.index('Fee Level')][1] == fees.CUSTOM_LEVEL
     stated = {r[0]: r[1] for r in rows_[:14] if r[0] and str(r[0]).startswith('Custom Rate · ')}
-    assert set(stated) == {'Custom Rate · ' + g for g in fees.feeGroups()}
+    # only the fee groups the book holds a product of are stated (D314): a
+    # group with a rate entered and no product here is left out
+    held = {i['feeGroup'] for g in _customModel('RDR', custom)['groups'] for i in g['items']}
+    assert held < set(fees.feeGroups())
+    assert set(stated) == {'Custom Rate · ' + g for g in held}
+    assert 'not set' not in stated.values()
     assert stated['Custom Rate · Passive'] == '{:.2f}%'.format(custom['RDR']['Passive'])
     assert 'Effective Rate' not in labels and 'Account Size Tier' not in labels
     assert rows_[labels.index('Custom Rates Entered By')][1].startswith('alice')

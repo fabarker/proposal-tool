@@ -1876,8 +1876,10 @@ function feePricingNote(tier) {
         ? 'No custom rate yet: every product is unpriced until the card is filled.'
         : 'One custom rate for every product: ' + App.esc(App.num(one, 2, '%')) + '.';
     }
-    var rowsC = customRowsFor(schedule);
-    var set = rowsC.filter(function (r) { return customRate(schedule, r.group) !== null; }).length;
+    /* only the fee groups this book holds, as the card and the rail list them (D314) */
+    var countsC = customProductCounts();
+    var rowsC = customRowsFor(schedule).filter(function (r) { return countsC[r.group]; });
+    var set =rowsC.filter(function (r) { return customRate(schedule, r.group) !== null; }).length;
     return 'Custom rates by fee group: ' + set + ' of ' + rowsC.length + ' set.';
   }
   if (feeIsMarginal()) {
