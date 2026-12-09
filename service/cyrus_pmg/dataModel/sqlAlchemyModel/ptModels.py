@@ -32,7 +32,7 @@ class PMGPTSleeve(LibraryBase):
     """A sleeve in the library: where it is offered (its types and category),
     its name and its edition label. A deleted sleeve stays, stamped; a version
     a save replaced stays too, pointing at the sleeve that replaced it."""
-    __tablename__ = _tbl('sleeves')
+    __tablename__ = _tbl('PMGPTSleeve')
 
     id = Column('id', BigIntegerType, primary_key=True, nullable=False, autoincrement=True,
                 quote=_QUOTE_ID)
@@ -63,13 +63,13 @@ class PMGPTSleeve(LibraryBase):
                         quote=_QUOTE_ID)
 
     __table_args__ = (
-        _index('sleeves_by_home', 'variant', 'category'),
-        _index('sleeves_live', 'deletedAt'),
+        _index('PMGPTSleeve_home', 'variant', 'category'),
+        _index('PMGPTSleeve_live', 'deletedAt'),
         # One live edition per type, category, name and label: a deleted
         # sleeve must not hold its name for ever, so the rule is a partial
         # unique index. A database with no partial index keeps the rule with
         # a trigger instead, and is not given this index.
-        _index('sleeves_live_edition', 'variant', 'category', 'name', 'label', unique=True,
+        _index('PMGPTSleeve_liveEdition', 'variant', 'category', 'name', 'label', unique=True,
                sqlite_where=deletedAt == '', postgresql_where=deletedAt == ''),
         {'schema': SCHEMA},
     )
@@ -79,10 +79,10 @@ class PMGPTSleeve(LibraryBase):
 class PMGPTSleeveProduct(LibraryBase):
     """A product a sleeve holds, its weight, and the product held instead
     where the amount reaching it is below its minimum."""
-    __tablename__ = _tbl('sleeveProducts')
+    __tablename__ = _tbl('PMGPTSleeveProduct')
     __table_args__ = {'schema': SCHEMA}
 
-    sleeveId = Column('sleeveId', BigIntegerType, ForeignKey(_fk('sleeves', 'id'), ondelete='CASCADE'),
+    sleeveId = Column('sleeveId', BigIntegerType, ForeignKey(_fk('PMGPTSleeve', 'id'), ondelete='CASCADE'),
                       primary_key=True, nullable=False, quote=_QUOTE_ID)
     position = Column('position', Integer, nullable=False, quote=_QUOTE_ID)
     productId = Column('productId', String(80), primary_key=True, nullable=False, quote=_QUOTE_ID)
@@ -94,10 +94,10 @@ class PMGPTSleeveProduct(LibraryBase):
 @auto_repr
 class PMGPTSleeveRule(LibraryBase):
     """One rule saying which portfolios an edition of a sleeve is for."""
-    __tablename__ = _tbl('sleeveRules')
+    __tablename__ = _tbl('PMGPTSleeveRule')
     __table_args__ = {'schema': SCHEMA}
 
-    sleeveId = Column('sleeveId', BigIntegerType, ForeignKey(_fk('sleeves', 'id'), ondelete='CASCADE'),
+    sleeveId = Column('sleeveId', BigIntegerType, ForeignKey(_fk('PMGPTSleeve', 'id'), ondelete='CASCADE'),
                       primary_key=True, nullable=False, quote=_QUOTE_ID)
     position = Column('position', Integer, primary_key=True, nullable=False, quote=_QUOTE_ID)
     currency = Column('currency', Blank(255), nullable=False, default='', server_default='',
@@ -114,7 +114,7 @@ class PMGPTSleeveRule(LibraryBase):
 class PMGPTSleeveHistory(LibraryBase):
     """A revision of a sleeve: what it held and who made it so. Kept for a
     sleeve that has since changed or gone, so it names no sleeve by key."""
-    __tablename__ = _tbl('sleeveHistory')
+    __tablename__ = _tbl('PMGPTSleeveHistory')
 
     id = Column('id', BigIntegerType, primary_key=True, nullable=False, autoincrement=True,
                 quote=_QUOTE_ID)
@@ -135,7 +135,7 @@ class PMGPTSleeveHistory(LibraryBase):
 
     __table_args__ = (
         UniqueConstraint('sleeveId', 'revision'),
-        _index('history_by_sleeve', 'sleeveId', 'revision'),
+        _index('PMGPTSleeveHistory_sleeve', 'sleeveId', 'revision'),
         {'schema': SCHEMA},
     )
 
@@ -144,7 +144,7 @@ class PMGPTSleeveHistory(LibraryBase):
 class PMGPTSleeveSwitch(LibraryBase):
     """A sleeve switched off or on, or moved between types: on the record,
     and not a revision of the sleeve."""
-    __tablename__ = _tbl('sleeveSwitches')
+    __tablename__ = _tbl('PMGPTSleeveSwitch')
 
     id = Column('id', BigIntegerType, primary_key=True, nullable=False, autoincrement=True,
                 quote=_QUOTE_ID)
@@ -161,7 +161,7 @@ class PMGPTSleeveSwitch(LibraryBase):
                     quote=_QUOTE_ID)
 
     __table_args__ = (
-        _index('sleeve_switches_at', 'at'),
+        _index('PMGPTSleeveSwitch_at', 'at'),
         {'schema': SCHEMA},
     )
 
@@ -173,7 +173,7 @@ class PMGPTProduct(LibraryBase):
     """A product in the catalogue. Its listings - share classes, each with
     its own - are JSON; ``currencies`` and ``mandates`` are what listings
     replaced, kept as they were and no longer read."""
-    __tablename__ = _tbl('products')
+    __tablename__ = _tbl('PMGPTProduct')
 
     productId = Column('productId', String(80), primary_key=True, nullable=False, quote=_QUOTE_ID)
     position = Column('position', Integer, nullable=False, quote=_QUOTE_ID)
@@ -224,7 +224,7 @@ class PMGPTProduct(LibraryBase):
                          quote=_QUOTE_ID)
 
     __table_args__ = (
-        _index('products_live', 'withdrawnAt'),
+        _index('PMGPTProduct_live', 'withdrawnAt'),
         {'schema': SCHEMA},
     )
 
@@ -232,7 +232,7 @@ class PMGPTProduct(LibraryBase):
 @auto_repr
 class PMGPTProductHistory(LibraryBase):
     """A version of a product, whole, as JSON."""
-    __tablename__ = _tbl('productHistory')
+    __tablename__ = _tbl('PMGPTProductHistory')
 
     id = Column('id', BigIntegerType, primary_key=True, nullable=False, autoincrement=True,
                 quote=_QUOTE_ID)
@@ -249,7 +249,7 @@ class PMGPTProductHistory(LibraryBase):
 
     __table_args__ = (
         UniqueConstraint('productId', 'revision'),
-        _index('product_history_at', 'at'),
+        _index('PMGPTProductHistory_at', 'at'),
         {'schema': SCHEMA},
     )
 
@@ -261,7 +261,7 @@ class PMGPTPolicy(LibraryBase):
     """A setting in force: its kind, the scope it is for, and its body as
     JSON. The fee card, the overlay rules and each admin screen keep theirs
     here."""
-    __tablename__ = _tbl('policies')
+    __tablename__ = _tbl('PMGPTPolicy')
     __table_args__ = {'schema': SCHEMA}
 
     kind = Column('kind', String(40), primary_key=True, nullable=False, quote=_QUOTE_ID)
@@ -276,7 +276,7 @@ class PMGPTPolicy(LibraryBase):
 @auto_repr
 class PMGPTPolicyHistory(LibraryBase):
     """Every revision of every setting, in the order they were made."""
-    __tablename__ = _tbl('policyHistory')
+    __tablename__ = _tbl('PMGPTPolicyHistory')
 
     id = Column('id', BigIntegerType, primary_key=True, nullable=False, autoincrement=True,
                 quote=_QUOTE_ID)
@@ -300,7 +300,7 @@ class PMGPTPolicyHistory(LibraryBase):
 class PMGPTRepositoryMeta(LibraryBase):
     """What the repository records about itself, by key: its schema version,
     what it was first filled from and when, the catalogue's version."""
-    __tablename__ = _tbl('meta')
+    __tablename__ = _tbl('PMGPTRepositoryMeta')
     __table_args__ = {'schema': SCHEMA}
 
     key = Column('key', String(64), primary_key=True, nullable=False, quote=_QUOTE_ID)
@@ -314,7 +314,7 @@ class PMGPTProposal(RegisterBase):
     """A delivered proposal: what it was built from, the pictures of what it
     allocated and implemented, and the files themselves. The files are read
     only when asked for, so listing proposals leaves them where they are."""
-    __tablename__ = _tbl('proposals')
+    __tablename__ = _tbl('PMGPTProposal')
 
     proposalId = Column('proposalId', String(32), primary_key=True, nullable=False, quote=_QUOTE_ID)
     scenarioId = Column('scenarioId', String(32), nullable=False, quote=_QUOTE_ID)
@@ -363,12 +363,12 @@ class PMGPTProposal(RegisterBase):
 
     __table_args__ = (
         UniqueConstraint('scenarioId', 'sequence'),
-        _index('p_at', exportedAt.desc()),
-        _index('p_by', 'exportedBy', exportedAt.desc()),
-        _index('p_pwa', 'primaryPwa', exportedAt.desc()),
-        _index('p_ccy', 'currency', exportedAt.desc()),
-        _index('p_var', 'variant', exportedAt.desc()),
-        _index('p_sc', 'scenarioId', 'sequence'),
+        _index('PMGPTProposal_at', exportedAt.desc()),
+        _index('PMGPTProposal_by', 'exportedBy', exportedAt.desc()),
+        _index('PMGPTProposal_pwa', 'primaryPwa', exportedAt.desc()),
+        _index('PMGPTProposal_ccy', 'currency', exportedAt.desc()),
+        _index('PMGPTProposal_var', 'variant', exportedAt.desc()),
+        _index('PMGPTProposal_sc', 'scenarioId', 'sequence'),
         {'schema': SCHEMA},
     )
 
@@ -378,9 +378,9 @@ class PMGPTProposalSleeve(RegisterBase):
     """The sleeve a proposal held in a category, pinned to the revision it
     was delivered with - or, for a custom sleeve, what it held. A proposal's
     sleeves are read in ``rowOrder``, the order they were recorded in."""
-    __tablename__ = _tbl('proposalSleeves')
+    __tablename__ = _tbl('PMGPTProposalSleeve')
 
-    proposalId = Column('proposalId', String(32), ForeignKey(_fk('proposals', 'proposalId')),
+    proposalId = Column('proposalId', String(32), ForeignKey(_fk('PMGPTProposal', 'proposalId')),
                         primary_key=True, nullable=False, quote=_QUOTE_ID)
     category = Column('category', String(100), primary_key=True, nullable=False, quote=_QUOTE_ID)
     sleeveId = Column('sleeveId', BigIntegerType, nullable=True, quote=_QUOTE_ID)
@@ -391,7 +391,7 @@ class PMGPTProposalSleeve(RegisterBase):
                       quote=_QUOTE_ID)
 
     __table_args__ = (
-        _index('ps_sleeve', 'sleeveId'),
+        _index('PMGPTProposalSleeve_sleeve', 'sleeveId'),
         {'schema': SCHEMA},
     )
 
@@ -401,10 +401,10 @@ class PMGPTAccountRequest(RegisterBase):
     """A request to open the account a delivered proposal is for. The
     columns from ``bookingCentre`` to ``notes`` are what an earlier form
     asked, kept on the requests recorded then."""
-    __tablename__ = _tbl('accountRequests')
+    __tablename__ = _tbl('PMGPTAccountRequest')
 
     requestId = Column('requestId', String(32), primary_key=True, nullable=False, quote=_QUOTE_ID)
-    proposalId = Column('proposalId', String(32), ForeignKey(_fk('proposals', 'proposalId')),
+    proposalId = Column('proposalId', String(32), ForeignKey(_fk('PMGPTProposal', 'proposalId')),
                         nullable=False, quote=_QUOTE_ID)
     submittedAt = Column('submittedAt', String(32), nullable=False, quote=_QUOTE_ID)
     submittedBy = Column('submittedBy', String(64), nullable=False, quote=_QUOTE_ID)
@@ -438,8 +438,8 @@ class PMGPTAccountRequest(RegisterBase):
     smaDetails = Column('smaDetails', Text, nullable=True, quote=_QUOTE_ID)
 
     __table_args__ = (
-        _index('ar_proposal', 'proposalId', 'submittedAt'),
-        _index('ar_at', submittedAt.desc()),
+        _index('PMGPTAccountRequest_proposal', 'proposalId', 'submittedAt'),
+        _index('PMGPTAccountRequest_at', submittedAt.desc()),
         {'schema': SCHEMA},
     )
 
@@ -447,7 +447,7 @@ class PMGPTAccountRequest(RegisterBase):
 @auto_repr
 class PMGPTRegisterMeta(RegisterBase):
     """What the register records about itself, by key."""
-    __tablename__ = _tbl('meta')
+    __tablename__ = _tbl('PMGPTRegisterMeta')
     __table_args__ = {'schema': SCHEMA}
 
     key = Column('key', String(64), primary_key=True, nullable=False, quote=_QUOTE_ID)

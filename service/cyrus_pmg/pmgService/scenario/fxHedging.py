@@ -18,9 +18,9 @@ move. These are words for the client, not the analytics' own ratios (the
 bake's per-asset figures hedge private assets where this says they are not).
 
 Storage: a table saved while the repository could edit it stays in force,
-in the ``policies`` table (policyStore) under the kind 'fxHedging' and the
+in the ``PMGPTPolicy`` table (policyStore) under the kind 'fxHedging' and the
 one scope '*': {ratios: {policy: {group: pct}}}, its saves in
-``policyHistory``. Where none was saved the table above is in force, at
+``PMGPTPolicyHistory``. Where none was saved the table above is in force, at
 revision 0.
 """
 

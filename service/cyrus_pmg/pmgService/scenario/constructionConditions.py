@@ -36,7 +36,7 @@ and an earlier revision can be put back. A condition is Active or Disabled,
 and may be removed; a condition's id, and an answer's within it, is never
 given to another.
 
-Storage. The ``policies`` and ``policyHistory`` tables (sleeveRepo, schema 4),
+Storage. The ``PMGPTPolicy`` and ``PMGPTPolicyHistory`` tables (policyStore),
 under the kind 'constructionConditions' and the one scope '*'. Until the
 first save the list is empty, at revision 0, and nothing is written: a read
 never writes.

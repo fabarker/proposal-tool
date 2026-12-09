@@ -13,14 +13,14 @@ resolves the list exactly as the files do.
 import json
 import os
 import shutil
-import sqlite3
 import subprocess
 
 import pytest
 import storeTools
 
 from cyrus_pmg.pmgService import dashboardRouter
-from cyrus_pmg.pmgService.scenario import (dbSession, overlayRules, proposalRegister, rules, sleeveRepo,
+from cyrus_pmg.pmgService.scenario import (dbSession, overlayRules, policyStore, proposalRegister, rules,
+                                           sleeveRepo,
                                            universe)
 from cyrus_pmg.pmgService.scenario.types import PortfolioKey, ValidationError
 from cyrus_pmg.pmgService.scenario.workbook import buildImplementationRows
@@ -147,7 +147,7 @@ def test_a_schema_5_file_is_brought_to_6_and_seeded(store):
                                "DELETE FROM policyHistory WHERE kind = 'overlay'")
     assert overlayRules.current()['rules'] == rules.baselineOverlays()
     version = sleeveRepo.describe()['schemaVersion']
-    assert version == sleeveRepo.SCHEMA_VERSION == 18         # the catalogue's (D165), the switch (D169), the product's category (D178), shared sleeves (D179), the tickers by currency (D180), the issue currency (D184), the SMA mandates (D197), the benchmark (D204), the listings (D207), the three levels (D218)
+    assert version == sleeveRepo.SCHEMA_VERSION == 19         # the catalogue's (D165), the switch (D169), the product's category (D178), shared sleeves (D179), the tickers by currency (D180), the issue currency (D184), the SMA mandates (D197), the benchmark (D204), the listings (D207), the three levels (D218)
 
 
 # ------------------------------------------------------------ the engine ---
@@ -456,7 +456,7 @@ def test_the_register_records_the_rules_a_proposal_was_built_with(store, monkeyp
     overlayRules.save('*', _house() + [_gold(sources=EQUITY_ONLY)], 'later', 'alice')
     assert proposalRegister.getProposal(entry['proposalId'])['overlays']['revision'] == 1
     version = proposalRegister.describe()['schemaVersion']
-    assert version == proposalRegister.SCHEMA_VERSION == 16   # the construction conditions answered (D264), the versions (D165, D166), custom sleeves (D170), custom portfolios (D171), the other charges (D177), the entity (D193), the marketing warnings (D196), the hedge fund notice (D198), the notices (D199), the benchmark (D211), the sleeves' order (D305)
+    assert version == proposalRegister.SCHEMA_VERSION == 17   # the construction conditions answered (D264), the versions (D165, D166), custom sleeves (D170), custom portfolios (D171), the other charges (D177), the entity (D193), the marketing warnings (D196), the hedge fund notice (D198), the notices (D199), the benchmark (D211), the sleeves' order (D305), the tables' names (D308)
 
 
 def test_the_schema_serves_the_list_in_force_for_the_type(store):
@@ -767,19 +767,17 @@ def test_premium_first_says_the_move_caused_it(store):
 
 
 def test_the_cache_sees_every_commit(store):
-    """(K) The read cache keys on SQLite's file change counter as well as the
-    file's stat, and a local write drops it: a write through another
-    connection is seen by the next read, whatever the file's mtime says."""
+    """(K) The read cache is kept against the library's change stamp, which
+    every change writes as it begins: a save made elsewhere - another
+    worker's session, which this process's cache is never told of - is seen
+    by the next read, and a local write drops the cache."""
     ttf, svp = _house()
+    assert overlayRules.current()['rules'][1]['size'] == 7.5
     first = dbSession.changeStamp()
-    raw = sqlite3.connect(sleeveRepo.dbPath())
-    body = json.dumps([ttf, dict(svp, size=5.0)])
-    with raw:
-        raw.execute("UPDATE policies SET body = ?, revision = 2 WHERE kind = 'overlay' AND scope = '*'",
-                    (body,))
-    raw.close()
-    second = dbSession.changeStamp()
-    assert second[-1] == first[-1] + 1, 'the change counter moved'
+    with dbSession.transaction('library') as session:
+        policyStore.write(session, overlayRules.KIND, '*', json.dumps([ttf, dict(svp, size=5.0)]), 'updated',
+                          'saved elsewhere', 'bob', '2026-12-08T10:00:00')
+    assert dbSession.changeStamp() != first, 'the stamp moved'
     assert overlayRules.current()['rules'][1]['size'] == 5.0
     overlayRules.save('*', [ttf, svp], 'back', 'alice')
     assert overlayRules._readCache is None or overlayRules.current()['rules'][1]['size'] == 7.5

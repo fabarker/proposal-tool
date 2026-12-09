@@ -582,7 +582,7 @@ def test_a_store_from_before_the_levels_is_moved_on_its_first_open(store):
     assert early['vehicle'] == ('ETF' if 'ETF' in fundName else 'Mutual Fund') and early['ucits'] == 'Yes'
     assert any(r['productId'] == pid for r in products.describeSource()['levelsReport'])
     # the move
-    assert sleeveRepo.describe()['schemaVersion'] == 18
+    assert sleeveRepo.describe()['schemaVersion'] == 19
     stored = storeTools.productRow(pid)
     listed = json.loads(stored['listings'])
     assert (listed[0]['isin'], listed[0]['sedol'], listed[0]['income'], listed[0]['shareClass']) == (

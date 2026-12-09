@@ -30,7 +30,7 @@ when, and the register keeps the confirmation, with the words ticked and the
 wording's revision, beside a proposal that holds a hedge fund. Until the
 admin words it, the desk's own wording is in force.
 
-Storage. The ``policies`` and ``policyHistory`` tables (sleeveRepo, schema 4),
+Storage. The ``PMGPTPolicy`` and ``PMGPTPolicyHistory`` tables (policyStore),
 under the kind 'marketing' and the one scope '*'. Until the first save both
 lists are empty, at revision 0, and nothing is written: a read never writes.
 """

@@ -1,35 +1,42 @@
 """The sleeve repository - the library, in the tool's own database (D57).
 
-Sleeves used to be tables in sleeves.py. They are now rows in a SQLite file
-the service owns and writes, built and maintained by an admin from inside the
-app. Five tables:
+Sleeves used to be tables in sleeves.py. They are now rows in a store the
+service owns and writes - a SQLite file of its own unless it is told of
+another database (dbSession) - built and maintained by an admin from inside
+the app. Five tables, each a class in ptModels.py:
 
-    sleeves         id, variant, category, name, label, note, provenance,
-                    deletion - unique on (variant, category, name, label)
-                    among the LIVE ones; variant names every type the
-                    sleeve is offered under (D179)
-    sleeveProducts  sleeveId, position, productId, weight   (weight a fraction),
-                    alternative (held below the product's minimum, D192)
-    sleeveRules     sleeveId, position, currency, riskLevel, allocationType -
-                    which strategic portfolios this row is for (D89)
-    sleeveHistory   one append-only row per revision: the whole sleeve as it
-                    stood after that action, with who did it and when
-    meta            schema version and the seed stamp
+    PMGPTSleeve          id, variant, category, name, label, note,
+                         provenance, deletion - unique on (variant,
+                         category, name, label) among the LIVE ones;
+                         variant names every type the sleeve is offered
+                         under (D179)
+    PMGPTSleeveProduct   sleeveId, position, productId, weight (weight a
+                         fraction), alternative (held below the product's
+                         minimum, D192)
+    PMGPTSleeveRule      sleeveId, position, currency, riskLevel,
+                         allocationType - which strategic portfolios this
+                         row is for (D89)
+    PMGPTSleeveHistory   one append-only row per revision: the whole sleeve
+                         as it stood after that action, with who did it and
+                         when
+    PMGPTRepositoryMeta  schema version and the seed stamp
 
 and, since schema revision 4, the repository's other settings (D148):
 
-    policies        kind, scope, body - one setting in force per scope; the
-                    private-markets funding split (fundingSplit.py),
-                    from revision 6 the overlay rules (overlayRules.py, D155)
-                    and from revision 7 the fee card (feeCard.py, D166)
-    policyHistory   one append-only row per revision of a setting
+    PMGPTPolicy          kind, scope, body - one setting in force per scope;
+                         the private-markets funding split (fundingSplit.py),
+                         from revision 6 the overlay rules (overlayRules.py,
+                         D155) and from revision 7 the fee card (feeCard.py,
+                         D166)
+    PMGPTPolicyHistory   one append-only row per revision of a setting
 
 and, since schema revision 7, the product catalogue itself (products.py,
 D165), which an admin now maintains here rather than receiving as a file:
 
-    products        one row per product, live or withdrawn
-    productHistory  one append-only row per revision: the whole product as
-                    it stood after that action, with who did it and when
+    PMGPTProduct         one row per product, live or withdrawn
+    PMGPTProductHistory  one append-only row per revision: the whole product
+                         as it stood after that action, with who did it and
+                         when
 
 Editions (D89). A row is an EDITION of a sleeve name. A name a PWA picks may
 have several: a fallback with no rules, which applies wherever nothing else
@@ -107,7 +114,6 @@ import csv
 import datetime
 import json
 import os
-import threading
 
 from sqlalchemy import and_, func, literal, or_
 from sqlalchemy.orm import aliased
@@ -183,8 +189,9 @@ WEIGHT_TOLERANCE = 1e-6
 #: mandate (D204); 17 a product has listings, each ranked by base currency,
 #: in place of its values by currency and its SMA mandates (D207); 18 a
 #: fund's listings carry its share classes - each listing the class's
-#: values and its own - and a product its provider (D218).
-SCHEMA_VERSION = 18
+#: values and its own - and a product its provider (D218); 19 the tables
+#: take their PMGPT names (D308).
+SCHEMA_VERSION = 19
 
 #: how a sleeve offered under several types stores them (D179), and the word
 #: a file may use for every type
@@ -373,67 +380,7 @@ def categories() -> list:
     return grouped
 
 
-# ------------------------------------------------------------ the stamp ---
-
-#: POSIX: one handle per file, held open for reading the header (fileStamp)
-_stampHandles = {}
-_stampOrder = []
-_stampLock = threading.Lock()
-_STAMP_HANDLES = 16
-
-
-def _header(path, inode) -> bytes:
-    """The first 28 bytes of *path*, without closing a handle on it while the
-    process may hold SQLite's locks on the file. On POSIX, closing ANY
-    descriptor of a file releases every lock the process holds on it - the
-    read here is asked for inside a write transaction (a save checks the
-    catalogue) - so the file is read through a handle kept open, by offset.
-    Windows locks per handle, and has no pread: it reads as it always has."""
-    if not hasattr(os, 'pread') or os.name != 'posix':
-        with open(path, 'rb') as handle:
-            return handle.read(28)
-    with _stampLock:
-        held = _stampHandles.get(path)
-        if held is None or held[0] != inode:
-            if held is not None:
-                _closeQuietly(held[1])
-            fd = os.open(path, os.O_RDONLY)
-            _stampHandles[path] = (inode, fd)
-            if path in _stampOrder:
-                _stampOrder.remove(path)
-            _stampOrder.append(path)
-            while len(_stampOrder) > _STAMP_HANDLES:
-                gone = _stampHandles.pop(_stampOrder.pop(0), None)
-                if gone is not None:
-                    _closeQuietly(gone[1])
-        return os.pread(_stampHandles[path][1], 28, 0)
-
-
-def _closeQuietly(fd) -> None:
-    try:
-        os.close(fd)
-    except OSError:
-        pass
-
-
-def fileStamp(path=None):
-    """What identifies one state of the repository's file: its identity, size
-    and modification time, and SQLite's own file change counter (header
-    offset 24), which every committed write increments - the counter is what
-    a coarse or cached modification time on a network share cannot hide.
-    None when there is no file. The settings, the catalogue and the fee card
-    are each kept in memory against it and re-read when it moves, so a read
-    on the hot path costs a stat (D155, D165). The header is read without
-    dropping the process's locks on the file (_header, D193)."""
-    path = path or dbPath()
-    try:
-        st = os.stat(path)
-        header = _header(path, st.st_ino)
-    except OSError:
-        return None
-    counter = int.from_bytes(header[24:28], 'big') if len(header) >= 28 else -1
-    return (path, st.st_ino, st.st_size, st.st_mtime_ns, counter)
-
+# ------------------------------------------------- filling a new library ---
 
 def seed() -> None:
     """Fill an empty library from the seed - once, whatever else is starting.

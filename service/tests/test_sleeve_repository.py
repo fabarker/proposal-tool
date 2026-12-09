@@ -1737,11 +1737,11 @@ def test_reading_the_file_stamp_inside_a_write_keeps_its_lock(tmp_path, monkeypa
     try:
         assert not _otherProcessCanWrite(path), 'the write lock is held'
         for _ in range(3):
-            assert sleeveRepo.fileStamp(str(path)) is not None
+            assert dbSession._fileState(str(path)) is not None
         assert not _otherProcessCanWrite(path), 'reading the stamp kept it'
         # the way it was read before: open, read, close - and the lock is gone
-        monkeypatch.setattr(sleeveRepo.os, 'name', 'nt')
-        sleeveRepo.fileStamp(str(path))
+        monkeypatch.setattr(dbSession.os, 'name', 'nt')
+        dbSession._fileState(str(path))
         assert _otherProcessCanWrite(path)
     finally:
         conn.rollback()

@@ -150,7 +150,7 @@ def test_an_older_register_brought_up_to_date_is_what_the_classes_build(tmp_path
     assert sorted(classes) == sorted(upgraded) and len(classes) == 4
     for table in upgraded:
         assert classes[table] == upgraded[table], table
-    assert proposalRegister.describe()['schemaVersion'] == proposalRegister.SCHEMA_VERSION == 16
+    assert proposalRegister.describe()['schemaVersion'] == proposalRegister.SCHEMA_VERSION == 17
     with dbSession.transaction('register', write=False) as session:
         assert [p.sleeveName for p in proposalRegister._pins(session, 'pr_a')] == ['One', 'Three', 'Five']
         assert [p.sleeveName for p in proposalRegister._pins(session, 'pr_b')] == ['Two', 'Four']
@@ -192,7 +192,7 @@ def test_every_class_compiles_for_postgresql_with_its_names_quoted():
         assert '"deletedAt"' in ddl or '"exportedAt"' in ddl      # mixed case is kept by quoting
     library = _postgres(ptModelBase.LibraryBase)
     # the one-live-edition rule goes with the tables, as a partial unique index
-    assert 'CREATE UNIQUE INDEX "sleeves_live_edition"' in library and 'WHERE "deletedAt" = \'\'' in library
+    assert 'CREATE UNIQUE INDEX "PMGPTSleeve_liveEdition"' in library and 'WHERE "deletedAt" = \'\'' in library
 
 
 _UNQUOTED = """
@@ -341,9 +341,10 @@ def test_a_lone_space_reads_back_as_the_empty_string_from_every_blank_column():
 def test_a_space_stored_in_place_of_an_empty_stamp_leaves_the_sleeve_live(tmp_path):
     path = _made(ptModelBase.LibraryBase, tmp_path / 'spaced.db')
     conn = sqlite3.connect(path)
-    conn.execute("INSERT INTO sleeves (variant, category, name, label, note, createdBy, createdAt, "
+    conn.execute('INSERT INTO "{}" (variant, category, name, label, note, createdBy, createdAt, '
                  "updatedBy, updatedAt, deletedBy, deletedAt, firstCreatedAt, disabledBy, disabledAt) "
-                 "VALUES ('T', 'C', 'N', ' ', ' ', 'a', '2026', 'a', '2026', ' ', ' ', ' ', ' ', ' ')")
+                 "VALUES ('T', 'C', 'N', ' ', ' ', 'a', '2026', 'a', '2026', ' ', ' ', ' ', ' ', ' ')".format(
+                     ptModels.PMGPTSleeve.__tablename__))
     conn.commit()
     conn.close()
     session = dbSession._maker(path)()
@@ -366,7 +367,7 @@ def test_a_change_moves_the_stamp_and_a_read_does_not():
     with dbSession.transaction('library'):
         pass
     first, stamp = _token(), dbSession.changeStamp()
-    assert first and stamp is not None
+    assert first and stamp == first, 'the stamp is the token the change wrote'
     with dbSession.transaction('library', write=False):
         pass
     assert _token() == first and dbSession.changeStamp() == stamp
@@ -436,13 +437,35 @@ def test_reading_makes_nothing_and_says_so_when_there_is_no_store(tmp_path, monk
         monkeypatch.undo()
 
 
-def test_reading_cannot_write(tmp_path):
-    dbSession.ensureSchema('library')
+def test_reading_takes_a_store_as_it_stands(tmp_path, monkeypatch):
+    """``reading`` makes nothing ready: a library an earlier version left is
+    read as it is - its tables not there under today's names, which the
+    reads kept in memory take as *read it the full way* - and left as it
+    was. The full way brings it up to date."""
     from sqlalchemy.exc import SQLAlchemyError
-    with dbSession.reading('library') as session:
-        assert session.query(ptModels.PMGPTPolicy).count() >= 1
-        with pytest.raises(SQLAlchemyError):
-            dbSession.setMeta(session, ptModels.PMGPTRepositoryMeta, 'scratch', 'x')
+    old = tmp_path / 'old.db'
+    conn = sqlite3.connect(str(old))
+    conn.executescript(dbUpgrades._SLEEVES_TABLE.format(name='sleeves'))
+    conn.executescript(dbUpgrades._LIBRARY_SCRIPT)
+    conn.execute("INSERT INTO meta VALUES ('schemaVersion', '18')")
+    conn.commit()
+    conn.close()
+    before = _shape(old)
+    monkeypatch.setenv('SCENARIO_SLEEVES_DB', str(old))
+    monkeypatch.setenv('SCENARIO_SLEEVES_SEED', str(tmp_path / 'absent.csv'))
+    try:
+        with dbSession.reading('library') as session:
+            with pytest.raises(SQLAlchemyError):
+                session.query(ptModels.PMGPTPolicy).count()
+        assert _shape(old) == before and dbSession.changeStamp() is None
+        assert sleeveRepo.describe()['schemaVersion'] == sleeveRepo.SCHEMA_VERSION
+        with dbSession.reading('library') as session:
+            assert session.query(ptModels.PMGPTPolicy).count() >= 1
+        assert dbSession.changeStamp()
+    finally:
+        monkeypatch.undo()
+        from cyrus_pmg.pmgService.scenario import implementationTypes
+        implementationTypes.sync(force=True)
 
 
 def test_a_row_leaves_its_session_as_plain_values_without_its_files():
@@ -473,6 +496,141 @@ def test_a_new_store_is_made_and_filled_by_its_first_session(tmp_path, monkeypat
         with dbSession.transaction('register', write=False) as session:
             assert session.query(ptModels.PMGPTProposal).count() == 0
             assert dbSession.metaValue(session, ptModels.PMGPTRegisterMeta, 'schemaVersion')
+    finally:
+        monkeypatch.undo()
+        from cyrus_pmg.pmgService.scenario import implementationTypes
+        implementationTypes.sync(force=True)
+
+
+# ------------------------------------------- every kind of change, one stamp ---
+
+def test_every_kind_of_change_moves_the_stamp(tmp_path, monkeypatch):
+    """What is kept in memory is kept against the library's change stamp, so
+    a change that did not move it would be a change a cache never saw. One
+    change of each kind - a switch, a list of rules, a split, a notice, a
+    type, the fee card, a product, a sleeve made, saved, switched off, shared,
+    archived and put back, a file of sleeves - and after each the stamp is
+    one it has never been. (That each takes the write lock is asked of the
+    whole suite, in conftest.)"""
+    import copy
+    from cyrus_pmg.pmgService.scenario import (customAccess, exportLock, feeCard, fundingSplit,
+                                               implementationTypes, notices, overlayRules, products)
+    monkeypatch.setenv('SCENARIO_SLEEVES_DB', str(tmp_path / 'sleeves.db'))
+    monkeypatch.setenv('SCENARIO_REGISTER_DB', str(tmp_path / 'proposals.db'))
+    products.reload()
+    try:
+        seen = [dbSession.changeStamp()]
+
+        def moved(what):
+            now = dbSession.changeStamp()
+            assert now and now not in seen, what
+            seen.append(now)
+
+        sleeveRepo.listAll()
+        moved('a new library, made and filled')
+        exportLock.setLocked(not exportLock.describe()['locked'], user='alice')
+        moved('the export lock')
+        customAccess.setPwas(not customAccess.describe()['pwas'], user='alice')
+        moved('the custom workflows switch')
+        house = overlayRules.current()['rules']
+        overlayRules.save('*', [house[0], dict(house[1], size=5.0)], 'smaller', 'alice')
+        moved('the overlay rules')
+        split = fundingSplit.describe()['house']['destinations']
+        fundingSplit.save('PMG ESG', split, 'its own', 'alice')
+        moved('a funding split')
+        fundingSplit.removeOverride('PMG ESG', 'back on the default', 'alice')
+        moved('a funding split taken away')
+        notices.save({'notices': [dict(n, active=not n.get('active', True)) for n in notices.current()['notices']]},
+                     '', user='alice')
+        moved('the notices')
+        types = implementationTypes.describe()
+        implementationTypes.save(types['types'] + [{'name': 'Stamp Test', 'allocations': list(
+            types['types'][0]['allocations'])}], base=types['revision'], user='alice')
+        moved('the implementation types')
+        card = copy.deepcopy(feeCard.describe()['card'])
+        card['rates']['RDR']['Passive']['T1']['PMG Ceiling'] += 0.01
+        feeCard.save(card, 'a rate', user='alice', base=1)
+        moved('the fee card')
+        held = {row['productId'] for e in sleeveRepo.listAll() for row in e['products']}
+        free = next(p['productId'] for p in products.all() if p['productId'] not in held)
+        products.update(free, dict(products.get(free), productCost=0.99), user='alice', note='dearer')
+        moved('a product')
+        products.withdraw(free, user='alice')
+        moved('a product withdrawn')
+        products.restore(free, user='alice')
+        moved('a product put back')
+        some = [{'productId': p, 'weight': 0.5} for p in sorted(held)[:2]]
+        made = sleeveRepo.createSleeve('PMG ESG', 'Public Equity', 'Stamp Test', some, user='alice')
+        moved('a sleeve made')
+        saved = sleeveRepo.updateSleeve(made['id'], 'Stamp Test Two', some[::-1], user='alice')
+        moved('a sleeve saved')
+        sleeveRepo.setOffered(made['id'], False, user='alice')
+        moved('a sleeve switched off')
+        sleeveRepo.offerUnder(made['id'], 'PMG Standard', user='alice')
+        moved('a sleeve shared')
+        sleeveRepo.deleteSleeve(made['id'], user='alice')
+        moved('a sleeve archived')
+        sleeveRepo.restoreSleeve(made['id'], user='alice')
+        moved('a sleeve put back')
+        sleeveRepo.importRows([('PMG ESG', 'Public Equity', 'From A File', '', some[0]['productId'], 1.0, '')],
+                              user='alice')
+        moved('a file of sleeves')
+        assert saved['revisions'] == 2 and len(seen) == len(set(seen))
+    finally:
+        monkeypatch.undo()
+        products.reload()
+        from cyrus_pmg.pmgService.scenario import implementationTypes as types_
+        types_.sync(force=True)
+
+
+def test_workers_that_race_the_renaming_leave_one_set_of_tables(tmp_path, monkeypatch):
+    """Workers start together on a library an earlier version left. One
+    gives the tables their names; another, a step behind, still works on the
+    old ones. Whatever it finds - the old tables gone under it, or made
+    again empty by its own script - the library ends with its tables once,
+    under their names, and every row where it was."""
+    old = tmp_path / 'old.db'
+    conn = sqlite3.connect(str(old))
+    conn.executescript(dbUpgrades._SLEEVES_TABLE.format(name='sleeves'))
+    conn.executescript(dbUpgrades._LIBRARY_SCRIPT)
+    conn.execute("INSERT INTO meta VALUES ('schemaVersion', '18')")
+    conn.execute("INSERT INTO meta VALUES ('seededAt', 'then')")
+    conn.execute("INSERT INTO sleeves (variant, category, name, createdAt, updatedAt) "
+                 "VALUES ('PMG ESG', 'Public Equity', 'Kept', 'then', 'then')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv('SCENARIO_SLEEVES_DB', str(old))
+    monkeypatch.setenv('SCENARIO_SLEEVES_SEED', str(tmp_path / 'absent.csv'))
+    try:
+        # the first worker, whole
+        dbUpgrades.library(str(old))
+        named = {r[0] for r in sqlite3.connect(str(old)).execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert 'PMGPTSleeve' in named and 'sleeves' not in named
+        # a worker a step behind made the old tables again, empty: its script ran after the renaming
+        conn = sqlite3.connect(str(old))
+        conn.executescript(dbUpgrades._SLEEVES_TABLE.format(name='sleeves'))
+        conn.executescript(dbUpgrades._LIBRARY_SCRIPT)
+        conn.commit()
+        conn.close()
+        dbUpgrades.library(str(old))
+        conn = sqlite3.connect(str(old))
+        named = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        conn.close()
+        assert not named & {name for name, _ in dbUpgrades._LIBRARY_NAMES}, 'none left under an old name'
+        # a worker whose steps find the old tables gone under them: nothing left for it to do
+        def gone():
+            raise sqlite3.OperationalError('no such table: sleeves')
+        dbUpgrades._underOldNames(sqlite3.connect(str(old)), dbUpgrades._LIBRARY_NAMES, gone)
+        fresh = sqlite3.connect(str(tmp_path / 'other.db'))
+        fresh.execute('CREATE TABLE sleeves (id INTEGER PRIMARY KEY)')
+        with pytest.raises(sqlite3.OperationalError):                 # a real failure is still one
+            dbUpgrades._underOldNames(fresh, dbUpgrades._LIBRARY_NAMES, gone)
+        fresh.close()
+        # and the library reads as it was
+        held = sleeveRepo.describe()
+        assert held['schemaVersion'] == sleeveRepo.SCHEMA_VERSION and held['sleeves'] == 1
+        assert [e['name'] for e in sleeveRepo.listAll()] == ['Kept']
+        assert _shape(old) == _shape(_made(ptModelBase.LibraryBase, tmp_path / 'classes.db'))
     finally:
         monkeypatch.undo()
         from cyrus_pmg.pmgService.scenario import implementationTypes

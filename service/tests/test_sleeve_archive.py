@@ -104,7 +104,7 @@ def test_a_version_four_store_gains_the_stamps_from_its_history(tmp_path, monkey
           for rev, action, at in ((1, 'created', '2026-01-01T00:00:00Z'), (2, 'updated', '2026-02-01T00:00:00Z'),
                                   (3, 'deleted', '2026-02-10T00:00:00Z'), (4, 'restored', '2026-03-01T00:00:00Z'))])
 
-    assert sleeveRepo.describe()['schemaVersion'] == 18         # the overlays' (D155), the catalogue's (D165), the switch (D169), the product's category (D178), shared sleeves (D179), the tickers by currency (D180), the issue currency (D184), the SMA mandates (D197), the benchmark (D204), the listings (D207), the three levels (D218)
+    assert sleeveRepo.describe()['schemaVersion'] == 19         # the overlays' (D155), the catalogue's (D165), the switch (D169), the product's category (D178), shared sleeves (D179), the tickers by currency (D180), the issue currency (D184), the SMA mandates (D197), the benchmark (D204), the listings (D207), the three levels (D218)
     old = sleeveRepo.getSleeve(3)
     assert old['firstCreatedAt'] == '2026-01-01T00:00:00Z'
     assert old['createdAt'] == '2026-02-01T00:00:00Z', 'the last save that changed it, not the restore'

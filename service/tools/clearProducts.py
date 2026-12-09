@@ -26,12 +26,18 @@ if not os.path.isfile(path):
 
 conn = sqlite3.connect(path)
 tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-if not {'products', 'productHistory', 'sleeveProducts'} <= tables:
+# the catalogue's tables, under the names the store has them by: its own
+# since the service first started on the code that names them so
+if {'PMGPTProduct', 'PMGPTProductHistory', 'PMGPTSleeveProduct'} <= tables:
+    PRODUCTS, HISTORY = 'PMGPTProduct', 'PMGPTProductHistory'
+elif {'products', 'productHistory', 'sleeveProducts'} <= tables:
+    PRODUCTS, HISTORY = 'products', 'productHistory'
+else:
     sys.exit('{} is not the sleeve store.'.format(path))
 
-live = conn.execute("SELECT COUNT(*) FROM products WHERE withdrawnAt = ''").fetchone()[0]
-withdrawn = conn.execute("SELECT COUNT(*) FROM products WHERE withdrawnAt != ''").fetchone()[0]
-history = conn.execute('SELECT COUNT(*) FROM productHistory').fetchone()[0]
+live = conn.execute('SELECT COUNT(*) FROM "{}" WHERE withdrawnAt = \'\''.format(PRODUCTS)).fetchone()[0]
+withdrawn = conn.execute('SELECT COUNT(*) FROM "{}" WHERE withdrawnAt != \'\''.format(PRODUCTS)).fetchone()[0]
+history = conn.execute('SELECT COUNT(*) FROM "{}"'.format(HISTORY)).fetchone()[0]
 print('{}\n  {} live product(s), {} withdrawn, {} history row(s)'.format(
     path, live, withdrawn, history))
 if not (live or withdrawn or history):
@@ -45,8 +51,8 @@ shutil.copy2(path, backup)
 
 conn = sqlite3.connect(path)
 with conn:
-    conn.execute('DELETE FROM products')
-    conn.execute('DELETE FROM productHistory')
+    conn.execute('DELETE FROM "{}"'.format(PRODUCTS))
+    conn.execute('DELETE FROM "{}"'.format(HISTORY))
 conn.close()
 print('Cleared. The store before this is kept as {}'.format(backup))
 print('Next: import the product file with the sleeve tool (--products-import), then start isgPMGService.')

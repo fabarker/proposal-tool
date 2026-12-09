@@ -192,12 +192,17 @@ def _schemaVersion(path):
     uri = 'file:{}?mode=ro'.format(path.replace('\\', '/'))
     conn = sqlite3.connect(uri, uri=True)
     try:
-        version = conn.execute("SELECT value FROM meta WHERE key = 'schemaVersion'").fetchone()
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        # each table under the name the file has it by: its own since the
+        # service first started on the code that names the tables so
+        meta = next((t for t in ('PMGPTRepositoryMeta', 'PMGPTRegisterMeta', 'meta') if t in tables), 'meta')
+        version = conn.execute('SELECT value FROM "{}" WHERE key = \'schemaVersion\''.format(meta)).fetchone()
         counts = {}
-        for table in ('sleeves', 'proposals', 'accountRequests', 'policies'):
-            if table in tables:
-                counts[table] = conn.execute('SELECT COUNT(*) FROM "{}"'.format(table)).fetchone()[0]
+        for table, since in (('sleeves', 'PMGPTSleeve'), ('proposals', 'PMGPTProposal'),
+                             ('accountRequests', 'PMGPTAccountRequest'), ('policies', 'PMGPTPolicy')):
+            held = since if since in tables else table
+            if held in tables:
+                counts[table] = conn.execute('SELECT COUNT(*) FROM "{}"'.format(held)).fetchone()[0]
         return {'version': version[0] if version else None, 'counts': counts}
     except sqlite3.Error as exc:
         return {'error': str(exc)}

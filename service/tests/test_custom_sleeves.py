@@ -11,7 +11,9 @@ import subprocess
 import zipfile
 
 import pytest
+import storeTools
 
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTProposal, PMGPTProposalSleeve
 from cyrus_pmg.pmgService import dashboardRouter
 from cyrus_pmg.pmgService.scenario import (customSleeves, dbSession, feeCard, pptWriter, products,
                                            proposalRegister, repositoryFeed, rules, sleeveRepo,
@@ -416,11 +418,8 @@ def test_a_register_from_before_custom_sleeves_gains_the_columns(store):
                  'PRIMARY KEY (proposalId, category))')
     conn.commit()
     conn.close()
-    dbSession.ensureSchema('register')
-    opened = sqlite3.connect(path)
-    pins = {r[1] for r in opened.execute('PRAGMA table_info(proposalSleeves)')}
-    columns = {r[1] for r in opened.execute('PRAGMA table_info(proposals)')}
-    opened.close()
+    pins = storeTools.columnsOf(PMGPTProposalSleeve, 'register')
+    columns = storeTools.columnsOf(PMGPTProposal, 'register')
     assert 'custom' in pins and 'departs' in columns
 
 

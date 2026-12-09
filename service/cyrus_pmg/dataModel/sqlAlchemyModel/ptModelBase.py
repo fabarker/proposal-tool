@@ -10,7 +10,22 @@ decorated class, the table's name through ``_tbl``, the schema in
 The tables have a declarative base of their own, and two of them: where the
 tool keeps its own SQLite files the library's ten tables are one file and
 the register's four another, and each file is given only its own.
+
+Where the tables are kept in a database of someone else's, three settings in
+the environment say how that database is reached and how it writes names.
+Each is a module path and a name, ``package.module:name`` - the name of a
+value, or of a function (or class) that is called for it:
+
+    SCENARIO_DB_QUOTE    whether identifiers are quoted
+    SCENARIO_DB_SCHEMA   the schema the tables are in
+    SCENARIO_DB_SESSION  the session factory (read by dbSession)
+
+Unset, the tables are the tool's own SQLite files: names quoted, no schema.
+The quoting and the schema are fixed as the classes are declared.
 """
+
+import importlib
+import os
 
 from sqlalchemy import BigInteger, Integer, String, Text, Unicode, UnicodeText
 from sqlalchemy.types import TypeDecorator
@@ -20,12 +35,30 @@ try:
 except ImportError:                                   # SQLAlchemy 1.3
     from sqlalchemy.ext.declarative import declarative_base
 
+def fromSetting(setting, default=None):
+    """What the environment setting *setting* names, as
+    ``package.module:name`` - the name dotted where it is an attribute's,
+    and called where it is a function or a class. *default* where the
+    setting is not set."""
+    value = os.environ.get(setting, '').strip()
+    if not value:
+        return default
+    path, _, name = value.partition(':')
+    if not path or not name:
+        raise ValueError('{} must be a module path and a name, written package.module:name; '
+                         'it is {!r}.'.format(setting, value))
+    found = importlib.import_module(path)
+    for part in name.split('.'):
+        found = getattr(found, part)
+    return found() if callable(found) else found
+
+
 #: whether identifiers are quoted. Quoted, a name keeps the case it is
 #: written in; unquoted, a table's name is written lower-case.
-_QUOTE_ID = True
+_QUOTE_ID = bool(fromSetting('SCENARIO_DB_QUOTE', True))
 
 #: the schema the tables are in, or None for the database's own
-SCHEMA = None
+SCHEMA = fromSetting('SCENARIO_DB_SCHEMA') or None
 
 #: the sleeve library, the catalogue and the settings beside them
 LibraryBase = declarative_base()

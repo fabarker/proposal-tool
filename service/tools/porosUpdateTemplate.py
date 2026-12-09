@@ -417,13 +417,30 @@ def sourcePaths(src):
     return out, problems
 
 
+#: the tables asked about here, and the names they take once the service
+#: has started on the code that names them so; a file has one or the other
+_NAMED_SINCE = {'sleeves': 'PMGPTSleeve', 'proposals': 'PMGPTProposal', 'policyHistory': 'PMGPTPolicyHistory',
+                'meta': ('PMGPTRepositoryMeta', 'PMGPTRegisterMeta')}
+
+
+def _table(conn, name):
+    """The table *name* as this file has it: under that name, or the one
+    it has taken since."""
+    held = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if name in held:
+        return name
+    since = _NAMED_SINCE.get(name, ())
+    return next((n for n in ((since,) if isinstance(since, str) else since) if n in held), name)
+
+
 def dbState(path, table):
     if not os.path.isfile(path):
         return None
     conn = sqlite3.connect('file:{}?mode=ro'.format(path.replace('\\', '/')), uri=True)
     try:
-        version = conn.execute("SELECT value FROM meta WHERE key = 'schemaVersion'").fetchone()
-        rows = conn.execute('SELECT COUNT(*) FROM "{}"'.format(table)).fetchone()[0]
+        version = conn.execute('SELECT value FROM "{}" WHERE key = \'schemaVersion\''.format(
+            _table(conn, 'meta'))).fetchone()
+        rows = conn.execute('SELECT COUNT(*) FROM "{}"'.format(_table(conn, table))).fetchone()[0]
         return {'version': version[0] if version else '?', 'rows': rows}
     except sqlite3.Error as exc:
         return {'error': str(exc)}
@@ -434,8 +451,8 @@ def dbState(path, table):
 def _notesToReword(path):
     conn = sqlite3.connect('file:{}?mode=ro'.format(path.replace('\\', '/')), uri=True)
     try:
-        return conn.execute('SELECT COUNT(*) FROM policyHistory WHERE note IN ({})'.format(
-            ', '.join('?' * len(NOTES))), [old for old, _ in NOTES]).fetchone()[0]
+        return conn.execute('SELECT COUNT(*) FROM "{}" WHERE note IN ({})'.format(
+            _table(conn, 'policyHistory'), ', '.join('?' * len(NOTES))), [old for old, _ in NOTES]).fetchone()[0]
     except sqlite3.Error:
         return 0
     finally:
@@ -445,7 +462,8 @@ def _notesToReword(path):
 def _rewordNotes(path):
     conn = sqlite3.connect(path)
     try:
-        done = sum(conn.execute('UPDATE policyHistory SET note = ? WHERE note = ?', (new, old)).rowcount
+        table = _table(conn, 'policyHistory')
+        done = sum(conn.execute('UPDATE "{}" SET note = ? WHERE note = ?'.format(table), (new, old)).rowcount
                    for old, new in NOTES)
         conn.commit()
         return done

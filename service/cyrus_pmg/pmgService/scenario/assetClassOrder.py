@@ -18,7 +18,7 @@ Europe, the UK, Japan, Asia, emerging markets), then name. An asset class that t
 the order was saved goes at the end of its category's, in the seed's order,
 until it is placed. Nothing is written by a read.
 
-Storage: the ``policies`` and ``policyHistory`` tables (sleeveRepo) under the
+Storage: the ``PMGPTPolicy`` and ``PMGPTPolicyHistory`` tables (policyStore) under the
 kind 'assetClassOrder' and the one scope '*', the body {category: [asset
 class, ...]}. Every save is a revision with who, when and a note.
 """

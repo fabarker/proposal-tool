@@ -5,8 +5,8 @@ and, under a grouped schedule, every fee group, at every account-size tier
 and every level. The card was delivered as a long CSV at SCENARIO_FEES_SOURCE
 and read once at start (D55). It is now a setting in the repository's file
 (sleeveRepo, schema 7), kept the way the overlay rules and the funding split
-are (D148, D155): the version in force in ``policies`` under the kind
-'feeCard', and every version on the record in ``policyHistory``, each with
+are (D148, D155): the version in force in ``PMGPTPolicy`` under the kind
+'feeCard', and every version on the record in ``PMGPTPolicyHistory``, each with
 who saved it, when, and why.
 
 Seeding. The first open after the upgrade loads the card from the file it

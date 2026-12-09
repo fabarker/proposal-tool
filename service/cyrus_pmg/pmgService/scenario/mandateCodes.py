@@ -42,7 +42,7 @@ row naming more winning - is still read, each row a group, the ones naming
 more first. Every change is a revision with who, when, an optional note and
 what moved, and an earlier revision can be put back.
 
-Storage. The ``policies`` and ``policyHistory`` tables (sleeveRepo, schema 4)
+Storage. The ``PMGPTPolicy`` and ``PMGPTPolicyHistory`` tables (policyStore)
 under the kind 'mandateCodes' and the one scope '*', the groups in order. A
 revision from before groups holds each portfolio's code under its key - an
 older one still [code, benchmark] (D211) - and reads as groups giving each

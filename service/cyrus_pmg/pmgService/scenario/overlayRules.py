@@ -38,7 +38,7 @@ A rule whose category has no sleeve under a type is saved with a WARNING:
 it carries its weight with no product until one is created, which is what
 the tool has always done for an automatic category without a sleeve.
 
-Storage. The ``policies`` and ``policyHistory`` tables fundingSplit
+Storage. The ``PMGPTPolicy`` and ``PMGPTPolicyHistory`` tables fundingSplit
 introduced (sleeveRepo, schema 4), under the kind 'overlay': the list in
 force per scope, and one append-only row per revision. What changed between
 two revisions - a rule added, removed or edited field by field, the order,

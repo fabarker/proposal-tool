@@ -14,7 +14,7 @@ note, and an earlier revision can be put back.
 A request records each restriction it chose as it read at Submit - its id,
 name and description - so a later rename does not rewrite what was asked.
 
-Storage. The ``policies`` and ``policyHistory`` tables (sleeveRepo, schema 4),
+Storage. The ``PMGPTPolicy`` and ``PMGPTPolicyHistory`` tables (policyStore),
 under the kind 'restrictions' and the one scope '*'. Until the first save
 the list is the five the desk started with, at revision 0 - and nothing is
 written: a read never writes.

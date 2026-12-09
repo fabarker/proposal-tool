@@ -9,8 +9,8 @@ PWA sees neither "Build a custom sleeve…" nor "Custom", and cannot put either
 in force. Something an admin built stays on its proposal, shown to a PWA as it
 is; changing it is an admin's.
 
-The switch is a policy kind in the repository's ``policies`` table, one
-scope, every change a revision in ``policyHistory`` shown in the Activity tab.
+The switch is a policy kind in the repository's ``PMGPTPolicy`` table, one
+scope, every change a revision in ``PMGPTPolicyHistory`` shown in the Activity tab.
 """
 
 from __future__ import annotations

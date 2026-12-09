@@ -8,7 +8,6 @@ import csv
 import json
 import shutil
 import subprocess
-import sqlite3
 
 import pytest
 import storeTools
@@ -272,14 +271,13 @@ def test_an_earlier_version_is_put_back_as_a_new_one(store):
 
 
 def test_a_write_from_another_process_is_read_at_once(store):
-    """The cache is the file's: a write that did not pass through this
-    process - another worker's - moves the file, and the next read sees it."""
+    """The cache is kept against the library's change stamp: a write that
+    did not pass through the catalogue here - another worker's session,
+    which this process's cache is never told of - moves the stamp, and the
+    next read sees it."""
     pid = _unplaced()
     assert products.get(pid)['name'] != 'Renamed elsewhere'
-    conn = sqlite3.connect(sleeveRepo.dbPath())
-    conn.execute("UPDATE products SET name = 'Renamed elsewhere' WHERE productId = ?", (pid,))
-    conn.commit()
-    conn.close()
+    storeTools.storeProduct(pid, name='Renamed elsewhere')
     assert products.get(pid)['name'] == 'Renamed elsewhere'
 
 

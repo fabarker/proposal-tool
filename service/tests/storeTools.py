@@ -10,9 +10,11 @@ with SQL of its own - that is what an older file is.
 import json
 import sqlite3
 
+import sqlalchemy
+
 from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import (PMGPTPolicy, PMGPTProduct, PMGPTRepositoryMeta,
                                                           PMGPTSleeve, PMGPTSleeveRule)
-from cyrus_pmg.pmgService.scenario import dbSession, policyStore, proposalRegister, sleeveRepo
+from cyrus_pmg.pmgService.scenario import dbSession, dbUpgrades, policyStore, proposalRegister, sleeveRepo
 
 
 def restart() -> None:
@@ -54,26 +56,38 @@ def meta(key, default=None):
 
 def libraryAsLeftBy(version, *statements) -> None:
     """Turn the library into the file version *version* of the tool left:
-    *statements* run on it as they are, its version set back, and the file
-    forgotten, so the next operation brings it up to date as a new start
-    does."""
-    _asLeftBy(sleeveRepo.dbPath(), version, statements)
+    its tables under the names they had then, *statements* run on it as they
+    are, its version set back, and the file forgotten, so the next operation
+    brings it up to date as a new start does."""
+    _asLeftBy(sleeveRepo.dbPath(), version, statements, dbUpgrades._LIBRARY_NAMES, dbUpgrades.LIBRARY_NAMED)
 
 
 def registerAsLeftBy(version, *statements) -> None:
     """The same for the register."""
-    _asLeftBy(proposalRegister.dbPath(), version, statements)
+    _asLeftBy(proposalRegister.dbPath(), version, statements, dbUpgrades._REGISTER_NAMES,
+              dbUpgrades.REGISTER_NAMED)
 
 
-def _asLeftBy(path, version, statements) -> None:
+def _asLeftBy(path, version, statements, names, named) -> None:
     conn = sqlite3.connect(path)
     try:
+        if version < named:
+            # before the tables took their names (D308): back under the old
+            # ones, without the indexes the classes made
+            held = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for old, new in names:
+                if new in held:
+                    conn.execute('ALTER TABLE "{}" RENAME TO "{}"'.format(new, old))
+            for (index,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index' "
+                                         "AND name LIKE 'PMGPT%'").fetchall():
+                conn.execute('DROP INDEX "{}"'.format(index))
         for statement in statements:
             if isinstance(statement, str):
                 conn.executescript(statement) if ';' in statement else conn.execute(statement)
             else:
                 conn.execute(*statement)
-        conn.execute("UPDATE meta SET value = ? WHERE key = 'schemaVersion'", (str(version),))
+        meta = 'meta' if version < named else names[-1][1]
+        conn.execute('UPDATE "{}" SET value = ? WHERE key = ?'.format(meta), (str(version), 'schemaVersion'))
         conn.commit()
     finally:
         conn.close()
@@ -121,7 +135,22 @@ def storeRules(sleeveId, **columns) -> None:
                 setattr(row, key, value)
 
 
-def count(model, **where) -> int:
-    """How many rows of *model* the library holds, with *where* true."""
-    with dbSession.transaction('library', write=False) as session:
+def count(model, store='library', **where) -> int:
+    """How many rows of *model* its store holds, with *where* true."""
+    with dbSession.transaction(store, write=False) as session:
         return session.query(model).filter_by(**where).count()
+
+
+def columnsOf(model, store='library') -> list:
+    """The columns the table of *model* has in its store, in the store's
+    own order - what is there, not what the class says."""
+    with dbSession.transaction(store, write=False) as session:
+        return [c['name'] for c in sqlalchemy.inspect(session.connection()).get_columns(model.__tablename__)]
+
+
+def tablesOf(store='library') -> set:
+    """Every table and index *store* holds, by name."""
+    with dbSession.transaction(store, write=False) as session:
+        found = sqlalchemy.inspect(session.connection())
+        names = set(found.get_table_names())
+        return names | {i['name'] for name in names for i in found.get_indexes(name)}

@@ -28,8 +28,8 @@ by all 112 private-markets books, and not Hedge Funds, held by 56. The private
 categories themselves and the two automatic categories are never destinations.
 
 Storage. Two tables in the repository's own file (sleeveRepo, schema
-revision 4): ``policies`` holds the split in force per scope, and
-``policyHistory`` one append-only row per revision - the split in full, the
+revision 4): ``PMGPTPolicy`` holds the split in force per scope, and
+``PMGPTPolicyHistory`` one append-only row per revision - the split in full, the
 note, who and when. A restore adds a revision; nothing is rewritten. The
 default split is seeded, once, the first time anything reads it: a *baseline*
 revision recording D136's thirds, so an upgrade changes no figure.

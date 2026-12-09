@@ -12,8 +12,8 @@ are delivered open: no sheet protection, no password, not marked final, every
 cell and every slide editable.
 
 One switch, an admin's, in the Repository's header. It is a policy kind in
-the repository's ``policies`` table, one scope, every change a revision in
-``policyHistory`` shown in the Activity tab. It is read when a proposal is
+the repository's ``PMGPTPolicy`` table, one scope, every change a revision in
+``PMGPTPolicyHistory`` shown in the Activity tab. It is read when a proposal is
 built, so it decides the files downloaded from then on; files already
 delivered are as they were.
 """

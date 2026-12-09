@@ -234,7 +234,7 @@ def test_the_record_shows_each_switch_under_each_type(store):
 def test_a_ninth_store_gains_the_switch_detail_in_place(store):
     sleeveRepo.describe()
     storeTools.libraryAsLeftBy(9, 'ALTER TABLE sleeveSwitches DROP COLUMN detail')
-    assert sleeveRepo.describe()['schemaVersion'] == 18
+    assert sleeveRepo.describe()['schemaVersion'] == 19
     made = _shared(variants=[MA, ESG])
     sleeveRepo.withdrawFrom(made['id'], ESG)
     with dbSession.transaction('library', write=False) as session:

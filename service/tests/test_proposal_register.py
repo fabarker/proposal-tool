@@ -13,6 +13,7 @@ import re
 import sqlite3
 
 import pytest
+import storeTools
 from openpyxl import load_workbook
 from sqlalchemy.exc import IntegrityError
 
@@ -590,13 +591,10 @@ def test_a_register_from_before_decks_gains_the_columns_and_keeps_its_rows():
     previous = os.environ.get('SCENARIO_REGISTER_DB')
     os.environ['SCENARIO_REGISTER_DB'] = path
     try:
-        dbSession.ensureSchema('register')
-        opened = sqlite3.connect(path)
-        columns = {r[1] for r in opened.execute('PRAGMA table_info(proposals)')}
-        opened.close()
+        columns = set(storeTools.columnsOf(PMGPTProposal, 'register'))
         version = str(proposalRegister.describe()['schemaVersion'])
         assert {'deck', 'deckName', 'deckSha', 'deckBytes', 'fundingSplit', 'overlays'} <= columns
-        assert version == str(proposalRegister.SCHEMA_VERSION) == '16'     # D148, D155, D165, D170, D171, D177, D193, D196, D198, D199, D211, D264, D305
+        assert version == str(proposalRegister.SCHEMA_VERSION) == '17'     # D148, D155, D165, D170, D171, D177, D193, D196, D198, D199, D211, D264, D305, D308
         assert proposalRegister.deck('pr_00000000abcd') is None, 'an old row keeps its NULLs'
         assert proposalRegister.workbook('pr_00000000abcd')['name'] == 'old.xlsx'
     finally:

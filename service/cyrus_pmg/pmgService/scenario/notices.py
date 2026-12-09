@@ -21,7 +21,7 @@ The admin keeps them in the console's Notices tab, as tiles. Every change is
 a revision of the whole list, with who, when and an optional note, and an
 earlier revision can be put back.
 
-Storage. The ``policies`` and ``policyHistory`` tables (sleeveRepo, schema 4),
+Storage. The ``PMGPTPolicy`` and ``PMGPTPolicyHistory`` tables (policyStore),
 under the kind 'notices' and the one scope '*'. Until the first save the list
 is the one the earlier lists make (D196, D198): the hedge fund notice, and
 each marketing warning as a notice about its categories, at revision 0 -

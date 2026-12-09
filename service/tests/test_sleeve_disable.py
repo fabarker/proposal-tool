@@ -154,7 +154,7 @@ def test_a_version_seven_store_gains_the_switch_in_place(store):
     storeTools.libraryAsLeftBy(7, 'ALTER TABLE sleeves DROP COLUMN disabledAt',
                                'ALTER TABLE sleeves DROP COLUMN disabledBy', 'DROP TABLE sleeveSwitches')
     count = len(sleeveRepo.listAll())
-    assert sleeveRepo.describe()['schemaVersion'] == sleeveRepo.SCHEMA_VERSION == 18
+    assert sleeveRepo.describe()['schemaVersion'] == sleeveRepo.SCHEMA_VERSION == 19
     assert len(sleeveRepo.listAll()) == count and not any(e['disabled'] for e in sleeveRepo.listAll())
     sleeveRepo.setOffered(_sleeve('ETFs Only')['id'], False, user='alice')
     assert 'ETFs Only' not in _names()

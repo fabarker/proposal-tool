@@ -102,26 +102,104 @@ def _tables(conn) -> set:
     return {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
 
 
+# ------------------------------------------------------- the PMGPT names ---
+
+#: each table's name before version 19 of the library and 17 of the
+#: register, and the name it has had since (D308); a store's meta table last
+_LIBRARY_NAMES = (('sleeves', 'PMGPTSleeve'), ('sleeveProducts', 'PMGPTSleeveProduct'),
+                  ('sleeveRules', 'PMGPTSleeveRule'), ('sleeveHistory', 'PMGPTSleeveHistory'),
+                  ('sleeveSwitches', 'PMGPTSleeveSwitch'), ('products', 'PMGPTProduct'),
+                  ('productHistory', 'PMGPTProductHistory'), ('policies', 'PMGPTPolicy'),
+                  ('policyHistory', 'PMGPTPolicyHistory'), ('meta', 'PMGPTRepositoryMeta'))
+_REGISTER_NAMES = (('proposals', 'PMGPTProposal'), ('proposalSleeves', 'PMGPTProposalSleeve'),
+                   ('accountRequests', 'PMGPTAccountRequest'), ('meta', 'PMGPTRegisterMeta'))
+#: the indexes the tables had under their old names: the classes make them
+#: again, under the new
+_LIBRARY_INDEXES = ('sleeves_by_home', 'sleeves_live', 'sleeves_live_edition', 'sleeves_live_name',
+                    'history_by_sleeve', 'sleeve_switches_at', 'products_live', 'product_history_at')
+_REGISTER_INDEXES = ('p_at', 'p_by', 'p_pwa', 'p_ccy', 'p_var', 'p_sc', 'ps_sleeve', 'ar_proposal', 'ar_at')
+#: the versions the names came with
+LIBRARY_NAMED, REGISTER_NAMED = 19, 17
+
+
+def _renamed(conn, names) -> bool:
+    """Whether a table of the store already has its PMGPT name."""
+    held = _tables(conn)
+    return any(new in held for _, new in names)
+
+
+def _underOldNames(conn, names, work) -> None:
+    """Run *work* - the steps written for a store's tables under the names
+    they had - on a store that still has them so. Workers start together:
+    where another has given the tables their names already, or gives them
+    while this one works, there is nothing left for these steps to do."""
+    if _renamed(conn, names):
+        return
+    try:
+        work()
+    except sqlite3.OperationalError:
+        conn.rollback()
+        if not _renamed(conn, names):
+            raise
+
+
+def _rename(conn, names, indexes, version) -> None:
+    """Give a store's tables their PMGPT names (D308), in one transaction:
+    each table renamed - SQLite carries its rows, its keys and every foreign
+    key that names it - the indexes it had dropped, for the classes to make
+    again under their new names, and the version moved. Asked again holding
+    the file's write lock, so workers starting together rename once; a table
+    one of them made again under its old name meanwhile, with nothing in
+    it, is taken away."""
+    if not any(old in _tables(conn) for old, _ in names):
+        return
+    conn.commit()
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        held = _tables(conn)
+        for old, new in names:
+            if old in held and new not in held:
+                conn.execute('ALTER TABLE "{}" RENAME TO "{}"'.format(old, new))
+        # children before what they refer to: the list names parents first
+        for old, new in reversed(names):
+            if old in held and new in held and conn.execute(
+                    'SELECT 1 FROM "{}" LIMIT 1'.format(old)).fetchone() is None:
+                conn.execute('DROP TABLE "{}"'.format(old))
+        for index in indexes:
+            conn.execute('DROP INDEX IF EXISTS "{}"'.format(index))
+        meta = names[-1][1]
+        if meta in _tables(conn):
+            conn.execute('UPDATE "{}" SET value = ? WHERE key = ?'.format(meta), (str(version), 'schemaVersion'))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
 def _columns(conn, table) -> set:
     return {row[1] for row in conn.execute('PRAGMA table_info({})'.format(table))}
 
 
 def register(path) -> None:
-    """Bring the tables the register at *path* has up to today's. Nothing
-    to do where there is no file yet."""
+    """Bring the tables the register at *path* has up to today's, then to
+    the names they have now. Nothing to do where there is no file yet."""
     if not os.path.isfile(path):
         return
     conn = sqlite3.connect(path, timeout=10)
     conn.row_factory = sqlite3.Row
     try:
-        held = _tables(conn)
-        if 'proposals' in held:
-            _proposals(conn)
-        if 'proposalSleeves' in held:
-            _proposalSleeves(conn)
-        if 'accountRequests' in held:
-            _accountRequests(conn)
-        conn.commit()
+        def older():
+            held = _tables(conn)
+            if 'proposals' in held:
+                _proposals(conn)
+            if 'proposalSleeves' in held:
+                _proposalSleeves(conn)
+            if 'accountRequests' in held:
+                _accountRequests(conn)
+            conn.commit()
+
+        _underOldNames(conn, _REGISTER_NAMES, older)
+        _rename(conn, _REGISTER_NAMES, _REGISTER_INDEXES, REGISTER_NAMED)
     finally:
         conn.close()
 
@@ -251,17 +329,21 @@ def _now() -> str:
 
 def library(path) -> None:
     """Bring the tables the library at *path* has up to the last version a
-    script made. Nothing to do where there is no file, or no library in it
-    yet."""
+    script made, then to the names they have now. Nothing to do where there
+    is no file, or no library in it yet."""
     if not os.path.isfile(path):
         return
     conn = sqlite3.connect(path, timeout=10)
     conn.row_factory = sqlite3.Row
     try:
-        if _tableExists(conn, 'sleeves'):
-            _libraryTables(conn)
-            conn.executescript(_LIBRARY_SCRIPT)
-        conn.commit()
+        def older():
+            if _tableExists(conn, 'sleeves'):
+                _libraryTables(conn)
+                conn.executescript(_LIBRARY_SCRIPT)
+            conn.commit()
+
+        _underOldNames(conn, _LIBRARY_NAMES, older)
+        _rename(conn, _LIBRARY_NAMES, _LIBRARY_INDEXES, LIBRARY_NAMED)
     finally:
         conn.close()
 

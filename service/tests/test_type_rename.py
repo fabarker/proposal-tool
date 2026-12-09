@@ -59,6 +59,7 @@ def test_a_store_kept_under_the_old_name_is_renamed_once_when_opened(tmp_path, m
     monkeypatch.setenv('SCENARIO_SLEEVES_DB', str(old))
     session = dbSession._factory('library').getSession()
     try:
+        dbSession._claimWrite(session, 'library')
         assert renames.renameStored(session, LibraryBase, PMGPTRepositoryMeta) >= held + 1
         assert renames.renameStored(session, LibraryBase, PMGPTRepositoryMeta) == 0
         session.commit()

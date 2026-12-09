@@ -30,7 +30,7 @@ percent, the two adding to 100 (D278): the Defining the Mandate slide draws
 it as a doughnut beside the benchmark's name. Given one, the other is the
 rest of 100; a row without one has none to draw.
 
-Storage. The ``policies`` and ``policyHistory`` tables (sleeveRepo, schema 4)
+Storage. The ``PMGPTPolicy`` and ``PMGPTPolicyHistory`` tables (policyStore)
 under the kind 'portfolioBenchmarks' and the one scope '*', as {rows:
 [{currency, risk, hedging, benchmark, mnemonic, bonds, equity}]} in the
 table's order; a row stored before the split reads with none. A

@@ -42,7 +42,7 @@ entities.CUSTODY_TYPES - are filled in place
 from what is saved, whenever the repository's file has moved (``sync``,
 called as the file is opened), so every worker follows a change.
 
-Storage: the ``policies`` and ``policyHistory`` tables (policyStore) under the
+Storage: the ``PMGPTPolicy`` and ``PMGPTPolicyHistory`` tables (policyStore) under the
 kind 'implementationTypes' and the one scope '*': {types: [...], renamed:
 {old: new}}, the types in order.
 Until the first save the types are the four that were in the code, at

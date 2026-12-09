@@ -41,3 +41,35 @@ def _isolatedSleeveStore(tmp_path_factory):
         os.environ.pop('SCENARIO_REGISTER_DB', None)
     else:
         os.environ['SCENARIO_REGISTER_DB'] = previousRegister
+
+
+@pytest.fixture(scope='session', autouse=True)
+def _everyChangeTakesTheLock():
+    """Every write to a store takes its lock (D303, D308), whatever makes
+    it: through the whole session, a statement that changes a row of the
+    library or the register must come from a transaction that took the
+    store's write lock first - ``dbSession.transaction`` - which is what
+    queues two saves and what moves the library's change stamp. A write
+    that slipped past it, in any module, fails the test that made it."""
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+    from cyrus_pmg.pmgService.scenario import dbSession
+
+    claim = dbSession._claimWrite
+
+    def claiming(session, store):
+        session.connection().info['claimed'] = store
+        claim(session, store)
+
+    def check(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip()[:6].upper() not in ('INSERT', 'UPDATE', 'DELETE'):
+            return
+        ours = {maker.kw['bind'] for maker in list(dbSession._makers.values())}
+        if conn.engine in ours and not conn.info.get('claimed'):
+            raise AssertionError('a store was changed outside dbSession.transaction: ' + statement[:160])
+
+    dbSession._claimWrite = claiming
+    event.listen(Engine, 'before_cursor_execute', check)
+    yield
+    event.remove(Engine, 'before_cursor_execute', check)
+    dbSession._claimWrite = claim

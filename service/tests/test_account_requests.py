@@ -9,9 +9,9 @@ Download Excel does, ``_caller`` is the identity a router dependency hands in.
 
 import json
 import re
-import sqlite3
 
 import pytest
+import storeTools
 import sqlalchemy
 from starlette.requests import Request
 
@@ -318,9 +318,9 @@ def test_a_table_from_before_the_current_fields_keeps_every_request(tmp_path, mo
     monkeypatch.setenv('SCENARIO_REGISTER_DB', str(tmp_path / 'before.db'))
     entry, _, _ = _deliver()
     uid = entry['proposalId']
-    conn = sqlite3.connect(str(tmp_path / 'before.db'))
-    conn.executescript("""
-        DROP TABLE accountRequests;
+    storeTools.registerAsLeftBy(
+        15,
+        """DROP TABLE accountRequests;
         CREATE TABLE accountRequests (
             requestId TEXT PRIMARY KEY, proposalId TEXT NOT NULL REFERENCES proposals(proposalId),
             submittedAt TEXT NOT NULL, submittedBy TEXT NOT NULL, clientName TEXT NOT NULL,
@@ -328,14 +328,10 @@ def test_a_table_from_before_the_current_fields_keeps_every_request(tmp_path, mo
             fundingAmount REAL NOT NULL, fundingSource TEXT NOT NULL, fundingDate TEXT NOT NULL,
             kycReference TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '');
         CREATE INDEX ar_proposal ON accountRequests (proposalId, submittedAt);
-        CREATE INDEX ar_at ON accountRequests (submittedAt DESC);""")
-    conn.execute('INSERT INTO accountRequests VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                 ('ar_0123456789ab', uid, '2026-09-18T14:05:00', 'jmercer', 'Ashworth', 'Trust',
-                  'London', 'Spain', 25e6, 'Wire', '2026-09-30', 'KYC-1', 'Two tranches.'))
-    conn.commit()
-    conn.close()
-    # as the next start finds it
-    dbSession.ensureSchema('register', again=True)
+        CREATE INDEX ar_at ON accountRequests (submittedAt DESC);""",
+        ('INSERT INTO accountRequests VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+         ('ar_0123456789ab', uid, '2026-09-18T14:05:00', 'jmercer', 'Ashworth', 'Trust',
+          'London', 'Spain', 25e6, 'Wire', '2026-09-30', 'KYC-1', 'Two tranches.')))
 
     [r] = accountRequests.forProposal(uid)
     assert r['requestId'] == 'ar_0123456789ab' and r['submittedBy'] == 'jmercer'
@@ -353,16 +349,16 @@ def test_a_table_from_before_the_current_fields_keeps_every_request(tmp_path, mo
                                                 caller=_caller('alice'))['request']
     assert [x['requestId'] for x in accountRequests.listRequests()] == [made['requestId'],
                                                                          'ar_0123456789ab']
-    conn = sqlite3.connect(str(tmp_path / 'before.db'))
-    try:
-        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
-        assert 'accountRequestsBefore' not in names and {'ar_proposal', 'ar_at'} <= names
-        held = [r[1] for r in conn.execute('PRAGMA table_info(accountRequests)')]
-        assert 'clientName' not in held and 'mandateName' in held
-        fk = conn.execute('PRAGMA foreign_key_list(accountRequests)').fetchall()
-        assert [(row[2], row[3], row[4]) for row in fk] == [('proposals', 'proposalId', 'proposalId')]
-    finally:
-        conn.close()
+    names = storeTools.tablesOf('register')
+    requests = PMGPTAccountRequest.__tablename__
+    assert 'accountRequestsBefore' not in names and 'accountRequests' not in names
+    assert {requests, 'PMGPTAccountRequest_proposal', 'PMGPTAccountRequest_at'} <= names
+    held = storeTools.columnsOf(PMGPTAccountRequest, 'register')
+    assert 'clientName' not in held and 'mandateName' in held
+    with dbSession.transaction('register', write=False) as session:
+        assert [(key['referred_table'], key['constrained_columns'], key['referred_columns'])
+                for key in sqlalchemy.inspect(session.connection()).get_foreign_keys(requests)] == [
+                    (PMGPTProposal.__tablename__, ['proposalId'], ['proposalId'])]
 
 
 def test_a_table_from_before_the_offering_entity_is_given_its_columns_in_place(tmp_path, monkeypatch):
@@ -373,20 +369,14 @@ def test_a_table_from_before_the_offering_entity_is_given_its_columns_in_place(t
     monkeypatch.setenv('SCENARIO_REGISTER_DB', str(tmp_path / 'before.db'))
     entry, _, _ = _deliver()
     uid = entry['proposalId']
-    conn = sqlite3.connect(str(tmp_path / 'before.db'))
     schema = dbUpgrades._ACCOUNT_REQUESTS.replace(' IF NOT EXISTS', '')
     cut = schema.index(',\n    -- asked since the form took the offering entity')
-    conn.executescript('DROP TABLE accountRequests;' + schema[:cut] + '\n);' + dbUpgrades._REQUEST_INDEXES)
-    held = [r[1] for r in conn.execute('PRAGMA table_info(accountRequests)')]
-    assert not set(held) & set(accountRequests.SINCE), 'the table as it stood before'
-    conn.execute('INSERT INTO accountRequests (requestId, proposalId, submittedAt, submittedBy, '
-                 'mandateName, accountType, taxDomicile, custodyPlatform) VALUES (?,?,?,?,?,?,?,?)',
-                 ('ar_0123456789ab', uid, '2026-10-01T09:00:00', 'jmercer', 'Ashworth', 'Trust',
-                  'Spain', 'GSI'))
-    conn.commit()
-    conn.close()
-    # as the next start finds it
-    dbSession.ensureSchema('register', again=True)
+    storeTools.registerAsLeftBy(
+        15,
+        'DROP TABLE accountRequests;' + schema[:cut] + '\n);' + dbUpgrades._REQUEST_INDEXES,
+        ('INSERT INTO accountRequests (requestId, proposalId, submittedAt, submittedBy, '
+         'mandateName, accountType, taxDomicile, custodyPlatform) VALUES (?,?,?,?,?,?,?,?)',
+         ('ar_0123456789ab', uid, '2026-10-01T09:00:00', 'jmercer', 'Ashworth', 'Trust', 'Spain', 'GSI')))
 
     [r] = accountRequests.forProposal(uid)
     assert r['requestId'] == 'ar_0123456789ab' and r['mandateName'] == 'Ashworth'
@@ -395,13 +385,9 @@ def test_a_table_from_before_the_offering_entity_is_given_its_columns_in_place(t
     made = dashboardRouter.createAccountRequest(_payload(other['proposalId']),
                                                 caller=_caller('alice'))['request']
     assert made['offeringEntity'] == 'GSBE' and made['allocationInfo']['riskProfile'] == 'Moderate'
-    conn = sqlite3.connect(str(tmp_path / 'before.db'))
-    try:
-        held = [r[1] for r in conn.execute('PRAGMA table_info(accountRequests)')]
-        assert held[-len(accountRequests.SINCE):] == list(accountRequests.SINCE)
-        assert conn.execute('SELECT COUNT(*) FROM accountRequests').fetchone()[0] == 2
-    finally:
-        conn.close()
+    held = storeTools.columnsOf(PMGPTAccountRequest, 'register')
+    assert held[-len(accountRequests.SINCE):] == list(accountRequests.SINCE)
+    assert storeTools.count(PMGPTAccountRequest, 'register') == 2
 
 
 def test_the_allocation_info_of_a_custom_portfolio_and_of_the_edge_cases():

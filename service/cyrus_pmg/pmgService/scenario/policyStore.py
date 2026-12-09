@@ -2,8 +2,8 @@
 
 Each admin screen - the funding split, the overlay rules, the fee card, the
 implementation types, the notices and the rest - keeps what is in force as
-one row of ``policies``: its kind, the scope it is for, and its body as JSON.
-Every change is a revision in ``policyHistory``, numbered within its kind
+one row of ``PMGPTPolicy``: its kind, the scope it is for, and its body as JSON.
+Every change is a revision in ``PMGPTPolicyHistory``, numbered within its kind
 and scope, and nothing there is ever rewritten. What each kind's body means
 is its own module's business; reading a row, listing its revisions and
 writing the next one is the same for all of them, and is here.
@@ -50,7 +50,8 @@ def revision(session, kind, scope, number):
 
 def top(session, kind, scope) -> int:
     """The number of the latest revision of a setting; 0 before its first."""
-    found = session.query(func.max(PMGPTPolicyHistory.revision)).filter_by(kind=kind, scope=scope).scalar()
+    held = PMGPTPolicyHistory
+    found = session.query(func.max(held.revision)).filter(held.kind == kind, held.scope == scope).scalar()
     return found or 0
 
 

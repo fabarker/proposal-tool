@@ -40,7 +40,7 @@ value at a time on screen. Every change is a revision with who,
 when, an optional note and what moved, and an earlier revision can be put
 back.
 
-Storage. The ``policies`` and ``policyHistory`` tables (sleeveRepo, schema 4)
+Storage. The ``PMGPTPolicy`` and ``PMGPTPolicyHistory`` tables (policyStore)
 under the kind 'privateMarkets' and the one scope '*', as {aps: {cell: $m},
 other: {cell: $m}}. A revision from before the two sets, a list of products,
 reads as APS for the APS product and, cell by cell, the highest of the other
