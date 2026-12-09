@@ -57,16 +57,19 @@ def _archive(*ids):
 
 # ---- the vocabulary and the counts ----------------------------------------------
 
-def test_the_vocabulary_is_three_fields_from_the_universe():
+def test_the_vocabulary_is_four_fields_from_the_universe():
     vocab = sleeveRules.vocabulary()
     # and the custodian / entity, the scenario's rather than the portfolio's (D193)
-    assert list(vocab) == ['currency', 'riskLevel', 'allocationType', 'entity'] == list(sleeveRules.FIELDS)
+    assert list(vocab) == ['currency', 'riskLevel', 'allocationType', 'excludeRealAssets',
+                           'entity'] == list(sleeveRules.FIELDS)
     assert vocab['entity'] == ['gsi', 'gsbz', 'gslu']
     assert vocab['currency'] == ['USD', 'GBP', 'CHF', 'EUR']
     assert vocab['riskLevel'][0] == 'LowVol' and vocab['riskLevel'][-1] == 'All Equity'
     assert vocab['allocationType'] == ['Full', 'Core', 'ex-Alts', 'ex-HFs', 'NA']
-    # hedging and the real-assets exclusion are deliberately not fields
-    for gone in ('hedging', 'excludeRealAssets'):
+    # the Exclude Real Assets switch, ticked or not (D312)
+    assert vocab['excludeRealAssets'] == ['Yes', 'No']
+    # hedging is deliberately not a field
+    for gone in ('hedging',):
         assert gone not in vocab
         with pytest.raises(ValidationError) as exc:
             sleeveRules.normalise([{gone: ['x']}])
@@ -274,7 +277,7 @@ def test_an_overlap_that_arrives_after_the_fact_withholds_the_name_and_flags_bot
 
 def test_the_old_seed_loads_unchanged_as_fallbacks():
     store = sleeveRepo.describe()
-    assert store['schemaVersion'] == sleeveRepo.SCHEMA_VERSION == 19     # D152, D155, D165, D169, D178, D179, D180, D184, D197, D204, D207, D218
+    assert store['schemaVersion'] == sleeveRepo.SCHEMA_VERSION == 20     # D152, D155, D165, D169, D178, D179, D180, D184, D197, D204, D207, D218
     entries = sleeveRepo.listAll()
     assert len(entries) == 102 and all(e['fallback'] for e in entries)
     assert sleeveRepo.census()['editions'] == 0
@@ -322,9 +325,9 @@ def test_a_delivery_with_editions_and_rules_round_trips(tmp_path, monkeypatch):
     assert sorted((e['label'], e['applies']) for e in sleeveRepo.listAll(V)) == [
         ('', None), ('EUR Mod / GBP Full', 20), ('GBP', 29)]
     assert sorted(sleeveRepo.exportRuleRows()) == sorted([
-        (V, C, 'Bonds', 'EUR Mod / GBP Full', 'EUR', 'Moderate', '', ''),
-        (V, C, 'Bonds', 'EUR Mod / GBP Full', 'GBP', '', 'Full', ''),
-        (V, C, 'Bonds', 'GBP', 'GBP', '', 'Core|ex-Alts|ex-HFs|NA', '')])
+        (V, C, 'Bonds', 'EUR Mod / GBP Full', 'EUR', 'Moderate', '', '', ''),
+        (V, C, 'Bonds', 'EUR Mod / GBP Full', 'GBP', '', 'Full', '', ''),
+        (V, C, 'Bonds', 'GBP', 'GBP', '', 'Core|ex-Alts|ex-HFs|NA', '', '')])
 
 
 def test_a_delivery_that_overlaps_or_names_the_unknown_is_refused_whole(tmp_path, monkeypatch):
@@ -392,7 +395,7 @@ def test_a_version_two_store_migrates_in_place_and_its_sleeves_become_fallbacks(
     monkeypatch.setenv('SCENARIO_SLEEVES_SEED', str(tmp_path / 'absent.csv'))
 
     store = sleeveRepo.describe()
-    assert store['schemaVersion'] == 19 and store['sleeves'] == 1      # to 19 in one open (D152, D155, D165, D169, D178, D179, D180, D184, D192, D193, D197, D204, D207, D218)
+    assert store['schemaVersion'] == 20 and store['sleeves'] == 1      # to 20 in one open (D152, D155, D165, D169, D178, D179, D180, D184, D192, D193, D197, D204, D207, D218)
     with dbSession.transaction('library', write=False) as session:
         found = sqlalchemy.inspect(session.connection())
         named = lambda model: model.__tablename__
@@ -411,7 +414,7 @@ def test_a_version_two_store_migrates_in_place_and_its_sleeves_become_fallbacks(
     # and the migrated store takes an edition like any other
     made = sleeveRepo.addEdition(7, 'GBP', [{'currency': 'GBP'}], _products(), user='desk')
     assert made['applies'] == 43
-    assert sleeveRepo.describe()['schemaVersion'] == 19, 'opening again is a no-op'
+    assert sleeveRepo.describe()['schemaVersion'] == 20, 'opening again is a no-op'
 
 
 # ---- the endpoints ---------------------------------------------------------------
@@ -440,7 +443,7 @@ def test_the_console_payload_and_the_two_new_endpoints(monkeypatch):
     monkeypatch.setenv('PMG_ADMIN_KERBEROS', 'alice')
     body = dashboardRouter.getRepository(caller=_caller('alice'))
     assert body['ruleVocabulary'] == sleeveRules.vocabulary()
-    assert body['ruleFields'] == ['currency', 'riskLevel', 'allocationType', 'entity']
+    assert body['ruleFields'] == ['currency', 'riskLevel', 'allocationType', 'excludeRealAssets', 'entity']
     # the New edition form counts, lists and maps portfolios itself (D158)
     assert body['strategicPortfolios'] == universe.keyStrs() and len(body['strategicPortfolios']) == len(universe.keys())
     assert body['ruleLabels']['riskLevel']['ConsMod'] == 'Conservative-Moderate'
@@ -592,3 +595,133 @@ def test_an_edition_label_is_one_label_whatever_its_spacing_or_capitals():
         _archive(other['id'])
     finally:
         _archive(first['id'])
+
+
+# ---- the Exclude Real Assets switch (D312) -----------------------------------------
+
+USD_MOD_FULL_XRA = PortfolioKey('USD', 'Moderate', 'Full', True)
+USD_ALL_EQUITY = PortfolioKey('USD', 'All Equity', None, None)
+
+
+def test_a_rule_may_name_whether_real_assets_are_excluded():
+    """The switch is a fourth field of the portfolio: Yes where it is ticked,
+    No where it is not - and an all-equity book, which has none, reads No.
+    A file or a form may say it in other words; anything else is refused."""
+    ticked = sleeveRules.normalise([{'currency': ['USD'], 'excludeRealAssets': ['ticked']}])
+    assert ticked == [{'currency': ['USD'], 'excludeRealAssets': ['Yes']}]
+    assert sleeveRules.normalise([{'excludeRealAssets': 'no|YES'}]) == [{'excludeRealAssets': ['Yes', 'No']}]
+    assert sleeveRules.matches(ticked, USD_MOD_FULL_XRA) and not sleeveRules.matches(ticked, USD_MOD_FULL)
+    plain = sleeveRules.normalise([{'excludeRealAssets': ['No']}])
+    assert sleeveRules.matches(plain, USD_MOD_FULL) and sleeveRules.matches(plain, USD_ALL_EQUITY)
+    assert not sleeveRules.matches(plain, USD_MOD_FULL_XRA)
+    # the set it names is every ex-RAs portfolio in the universe, and only those
+    named = sleeveRules.applicability(sleeveRules.normalise([{'excludeRealAssets': ['Yes']}]))
+    assert named and all(k.endswith('|1') for k in named)
+    assert len(named) == sum(1 for k in universe.keys() if k.excludeRealAssets)
+    assert sleeveRules.valueLabels()['excludeRealAssets'] == {'Yes': 'Ticked', 'No': 'Not ticked'}
+    assert sleeveRules.describe(ticked) == 'currency USD; excludeRealAssets Yes'
+    with pytest.raises(ValidationError, match="Exclude Real Assets is Yes or No, not 'maybe'"):
+        sleeveRules.normalise([{'excludeRealAssets': ['maybe']}])
+
+
+def test_an_edition_for_ex_ras_portfolios_is_served_to_them_alone():
+    fallback = sleeveRepo.createSleeve(V, C, 'Real Assets Aware', _products(), user='desk')
+    edition = sleeveRepo.createSleeve(V, C, 'Real Assets Aware', _products((A_PRODUCT, 1.0)), user='desk',
+                                      label='ex-RAs', rules=[{'excludeRealAssets': ['Yes']}])
+    try:
+        assert edition['rules'] == [{'excludeRealAssets': ['Yes']}]
+
+        def served(key):
+            return [s['id'] for s in sleeves.listSleeves(C, V, key) if s['name'] == 'Real Assets Aware']
+        assert served(USD_MOD_FULL_XRA) == [edition['id']]
+        assert served(USD_MOD_FULL) == [fallback['id']]
+        assert served(GBP_MOD_FULL) == [fallback['id']]
+        # stored in its own column, and written to the rules file in its own
+        with dbSession.transaction('library', write=False) as session:
+            assert session.query(PMGPTSleeveRule.excludeRealAssets).filter_by(
+                sleeveId=edition['id']).scalar() == 'Yes'
+        row = [r for r in sleeveRepo.exportRuleRows() if r[2] == 'Real Assets Aware']
+        assert row == [(V, C, 'Real Assets Aware', 'ex-RAs', '', '', '', '', 'Yes')]
+    finally:
+        _archive(edition['id'], fallback['id'])
+
+
+def test_the_rules_file_reads_the_switch_with_or_without_the_entity_column(tmp_path):
+    both = tmp_path / 'both.csv'
+    with open(both, 'w', newline='') as fh:
+        w = csv.writer(fh)
+        w.writerow(sleeveRepo.RULE_HEADER)
+        w.writerow([V, C, 'Bonds', 'ex-RAs', 'USD', '', '', '', 'Yes'])
+    alone = tmp_path / 'alone.csv'
+    with open(alone, 'w', newline='') as fh:
+        w = csv.writer(fh)
+        w.writerow(sleeveRepo.RULE_COLUMNS + [sleeveRepo.EXCLUDE_RA_COLUMN])
+        w.writerow([V, C, 'Bonds', 'ex-RAs', 'USD', '', '', 'no'])
+    older = tmp_path / 'older.csv'
+    with open(older, 'w', newline='') as fh:
+        w = csv.writer(fh)
+        w.writerow(sleeveRepo.RULE_COLUMNS + [sleeveRepo.ENTITY_COLUMN])
+        w.writerow([V, C, 'Bonds', 'GSI', '', '', '', 'GSI'])
+    read = [next(sleeveRepo.readRuleRows(str(p))) for p in (both, alone, older)]
+    assert [(r['currency'], r['excludeRealAssets'], r['entity']) for r in read] == [
+        (['USD'], ['Yes'], []), (['USD'], ['no'], []), ([], [], ['GSI'])]
+
+
+def test_a_library_at_version_19_is_given_the_column_and_keeps_its_rules():
+    edition = None
+    fallback = sleeveRepo.createSleeve(V, C, 'Kept Through', _products(), user='desk')
+    try:
+        edition = sleeveRepo.createSleeve(V, C, 'Kept Through', _products((A_PRODUCT, 1.0)), user='desk',
+                                          label='GBP', rules=[{'currency': ['GBP']}])
+        storeTools.libraryAsLeftBy(19, 'ALTER TABLE "PMGPTSleeveRule" DROP COLUMN "excludeRealAssets"')
+        conn = sqlite3.connect(sleeveRepo.dbPath())
+        try:
+            assert 'excludeRealAssets' not in [r[1] for r in conn.execute('PRAGMA table_info("PMGPTSleeveRule")')]
+        finally:
+            conn.close()
+        assert sleeveRepo.describe()['schemaVersion'] == 20
+        assert 'excludeRealAssets' in storeTools.columnsOf(PMGPTSleeveRule)
+        again = next(e for e in sleeveRepo.listAll(V) if e['id'] == edition['id'])
+        assert again['rules'] == [{'currency': ['GBP']}]
+        assert [s['id'] for s in sleeves.listSleeves(C, V, GBP_MOD_FULL) if s['name'] == 'Kept Through'] == [
+            edition['id']]
+    finally:
+        _archive(*[s['id'] for s in (edition, fallback) if s])
+
+
+def test_the_console_counts_paints_and_words_the_switch():
+    """The console reads the switch off a portfolio's key as the server
+    does, draws it on the grid as one choice for every cell, and says it."""
+    import shutil
+    import subprocess
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node not available')
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, '..', '..', 'generator', 'js', 'repository.js'), encoding='utf-8') as fh:
+        js = fh.read()
+    helpers = js[js.index('/* sleeve-view-helpers-begin'):js.index('/* sleeve-view-helpers-end */')]
+    keys = sleeveRules.portfolioKeys()
+    script = helpers + '''
+var keys = %s, vocab = %s;
+var ticked = [{ currency: ['USD'], excludeRealAssets: ['Yes'] }];
+var grid = edGridOf(ticked, vocab);
+console.log(JSON.stringify({
+  mine: edApplies(ticked, keys),
+  plain: edApplies([{ excludeRealAssets: ['No'] }], keys).length,
+  grid: grid,
+  back: edRulesOf(grid, vocab),
+  cells: edCells(keys, ticked, [], vocab, null, ['Yes'])['USD|Moderate'],
+  allCells: edCells(keys, ticked, [], vocab, null, null)['USD|Moderate'],
+  mixed: edGridOf([{ currency: ['USD'], excludeRealAssets: ['Yes'] }, { currency: ['GBP'] }], vocab).ok,
+  words: edRuleWords(ticked[0], {})
+}));
+''' % (json.dumps(keys), json.dumps(sleeveRules.vocabulary()))
+    got = json.loads(subprocess.run([node, '-e', script], capture_output=True, text=True, check=True).stdout)
+    server = sleeveRules.applicability(sleeveRules.normalise([{'currency': ['USD'], 'excludeRealAssets': ['Yes']}]))
+    assert got['mine'] == server and got['mine']
+    assert got['plain'] == len(sleeveRules.applicability([{'excludeRealAssets': ['No']}]))
+    assert got['grid']['exra'] == ['Yes'] and got['back'] == [{'currency': ['USD'], 'excludeRealAssets': ['Yes']}]
+    assert got['cells']['n'] == got['cells']['mine'] > 0 and got['allCells']['n'] > got['cells']['n']
+    assert got['mixed'] is False, 'one choice for every cell, as the allocations'
+    assert got['words'] == 'USD portfolios at any risk level, any allocation, Exclude Real Assets ticked'

@@ -128,7 +128,7 @@ def _contents() -> list:
          _csvText([sleeveRepo.SEED_COLUMNS_EDITIONS + [sleeveRepo.ALTERNATIVE_COLUMN]] + sleeves),
          len({r[:4] for r in sleeves})),
         ('rules', paths['rules'],
-         _csvText([sleeveRepo.RULE_COLUMNS + [sleeveRepo.ENTITY_COLUMN]] + rules), len(rules)),
+         _csvText([sleeveRepo.RULE_HEADER] + rules), len(rules)),
         ('settings', paths['settings'],
          json.dumps(settings, indent=1, ensure_ascii=False) + '\n', len(settings['settings'])),
     ]

@@ -73,10 +73,12 @@ var fund = {
   historyBusy: false
 };
 
-/* the three fields an edition's rules may constrain (D89), in the order
-   the builder shows them, and the words it shows them under */
-var RULE_FIELDS = ['currency', 'riskLevel', 'allocationType', 'entity'];
-var RULE_LABELS = { currency: 'Currency', riskLevel: 'Risk level', allocationType: 'Allocation', entity: 'Custodian' };
+/* the fields an edition's rules may constrain (D89), in the order the
+   builder shows them, and the words it shows them under: the allocation's
+   Exclude Real Assets switch among them (D312) */
+var RULE_FIELDS = ['currency', 'riskLevel', 'allocationType', 'excludeRealAssets', 'entity'];
+var RULE_LABELS = { currency: 'Currency', riskLevel: 'Risk level', allocationType: 'Allocation',
+                    excludeRealAssets: 'Exclude Real Assets', entity: 'Custodian' };
 
 /* The catalogue view's own state (D63). It survives a switch to the other
    view, and every part of it encodes into the URL, so a view is a link. */
@@ -4137,7 +4139,7 @@ function svAddRows(rows, ids) {
    portfolio keys, "USD|Moderate|Full|0" or "USD|All Equity|NA|NA", so the
    form can count, list and map portfolios as the desk ticks. The server
    still decides at save. */
-var ED_FIELDS = ['currency', 'riskLevel', 'allocationType'];
+var ED_FIELDS = ['currency', 'riskLevel', 'allocationType', 'excludeRealAssets'];
 /* every field a rule may name: the portfolio's three and the custodian /
    entity, which is the scenario's (D193). A portfolio is counted when a rule
    names it at some entity; two editions clash only where they also share an
@@ -4145,7 +4147,10 @@ var ED_FIELDS = ['currency', 'riskLevel', 'allocationType'];
 var ED_ALL = ED_FIELDS.concat(['entity']);
 function edFields(key) {
   var p = String(key).split('|');
-  return { key: String(key), currency: p[0], riskLevel: p[1], allocationType: !p[2] || p[2] === 'NA' ? 'NA' : p[2], exRA: p[3] === '1' };
+  /* the switch reads Yes where it is ticked, No where not - and No for an
+     all-equity book, which has none (D312) */
+  return { key: String(key), currency: p[0], riskLevel: p[1], allocationType: !p[2] || p[2] === 'NA' ? 'NA' : p[2], exRA: p[3] === '1',
+           excludeRealAssets: p[3] === '1' ? 'Yes' : 'No' };
 }
 /* a rule that names nothing matches nothing here: the server refuses it, and
    counting it as "every portfolio" would only mislead while it is half made */
@@ -4198,9 +4203,11 @@ function edOrList(values) {
 function edRuleWords(r, labels) {
   var lab = function (f) { return (r[f] || []).map(function (v) { return edValueLabel(f, v, labels); }); };
   var cur = lab('currency'), risk = lab('riskLevel'), alloc = lab('allocationType'), ent = lab('entity');
+  var ra = r.excludeRealAssets || [];
   return (cur.length ? edOrList(cur) + ' portfolios' : 'Portfolios in any currency')
     + (risk.length ? ' at ' + edOrList(risk) + ' risk' : ' at any risk level')
     + (alloc.length ? ', ' + edOrList(alloc) + (alloc.length === 1 && alloc[0] === 'All equity' ? '' : ' allocation' + (alloc.length === 1 ? '' : 's')) : ', any allocation')
+    + (ra.length === 1 ? (ra[0] === 'Yes' ? ', Exclude Real Assets ticked' : ', Exclude Real Assets not ticked') : '')
     + (ent.length ? ', held at ' + edOrList(ent) : '');
 }
 function edRulesWords(rules, labels) {
@@ -4239,19 +4246,23 @@ function edCoverCells(rules, vocab) {
 }
 function edGridOf(rules, vocab) {
   var live = (rules || []).filter(edRuleLive);
-  if (!live.length) return { ok: true, alloc: null, entity: null, cells: {} };
+  if (!live.length) return { ok: true, alloc: null, exra: null, entity: null, cells: {} };
   var alloc = edField(live[0], 'allocationType', vocab);
+  var exra = edField(live[0], 'excludeRealAssets', vocab);
   var entity = edField(live[0], 'entity', vocab);
   for (var i = 1; i < live.length; i++) {
     if (!edSameList(edField(live[i], 'allocationType', vocab), alloc)) {
       return { ok: false, why: 'Rule ' + (i + 1) + ' is for different allocations from rule 1, and the grid shows one allocation choice for all its cells.' };
     }
+    if (!edSameList(edField(live[i], 'excludeRealAssets', vocab), exra)) {
+      return { ok: false, why: 'Rule ' + (i + 1) + ' says something different about Exclude Real Assets from rule 1, and the grid shows one choice for all its cells.' };
+    }
     if (!edSameList(edField(live[i], 'entity', vocab), entity)) {
       return { ok: false, why: 'Rule ' + (i + 1) + ' is for different custodians from rule 1, and the grid shows one choice of custodians for all its cells.' };
     }
   }
-  return { ok: true, alloc: alloc.length ? alloc : null, entity: entity.length ? entity : null,
-           cells: edCoverCells(live, vocab) };
+  return { ok: true, alloc: alloc.length ? alloc : null, exra: exra.length ? exra : null,
+           entity: entity.length ? entity : null, cells: edCoverCells(live, vocab) };
 }
 /* rules the grid cannot draw, made drawable: the cells they reach, under
    every allocation; null when they reach nothing (nothing to start from) */
@@ -4265,8 +4276,10 @@ function edResetGrid(rules, vocab) {
    allowing every value is left out, as the server leaves it */
 function edRulesOf(grid, vocab) {
   var curs = vocab.currency || [], risks = vocab.riskLevel || [], allocs = vocab.allocationType || [];
-  var ents = vocab.entity || [];
+  var ents = vocab.entity || [], ras = vocab.excludeRealAssets || [];
   var on = function (c, r) { return !!grid.cells[c + '|' + r]; };
+  var exra = grid.exra && grid.exra.length && grid.exra.length < ras.length
+    ? ras.filter(function (v) { return grid.exra.indexOf(v) !== -1; }) : null;
   var alloc = grid.alloc && grid.alloc.length && grid.alloc.length < allocs.length
     ? allocs.filter(function (v) { return grid.alloc.indexOf(v) !== -1; }) : null;
   var entity = grid.entity && grid.entity.length && grid.entity.length < ents.length
@@ -4298,8 +4311,9 @@ function edRulesOf(grid, vocab) {
        allocations ticked, so the rule is not empty and the count says why it
        cannot stand */
     if (alloc) out.allocationType = alloc.slice();
+    if (exra) out.excludeRealAssets = exra.slice();
     if (entity) out.entity = entity.slice();
-    else if (!alloc && !out.currency && !out.riskLevel) out.allocationType = allocs.slice();
+    else if (!alloc && !exra && !out.currency && !out.riskLevel) out.allocationType = allocs.slice();
     return out;
   });
 }
@@ -4317,7 +4331,7 @@ function edDupRule(rules, vocab) {
 }
 /* each cell of the grid under its allocation choice: how many portfolios it
    holds, how many this edition takes, and which other editions claim them */
-function edCells(keys, rules, sibs, vocab, alloc) {
+function edCells(keys, rules, sibs, vocab, alloc, exra) {
   var out = {};
   (vocab.currency || []).forEach(function (c) {
     (vocab.riskLevel || []).forEach(function (r) { out[c + '|' + r] = { n: 0, mine: 0, claimed: [], clash: 0 }; });
@@ -4325,6 +4339,7 @@ function edCells(keys, rules, sibs, vocab, alloc) {
   (keys || []).forEach(function (k) {
     var f = edFields(k);
     if (alloc && alloc.length && alloc.indexOf(f.allocationType) === -1) return;
+    if (exra && exra.length && exra.indexOf(f.excludeRealAssets) === -1) return;
     var cell = out[f.currency + '|' + f.riskLevel]; if (!cell) return;
     cell.n += 1;
     var mine = edMatch(rules, f);
@@ -5002,7 +5017,7 @@ function ncStartDefault() {
 function ncReset() {
   nc.srcq = ''; nc.allV = false; nc.ask = null; nc.lost = ''; nc.keptNote = ''; nc.addedNote = false;
   nc.tried = false; nc.dlg = null; nc.touched = false;
-  nc.which = false; nc.alloc = null; nc.entity = null; nc.gridAt = null; nc.undo = null; nc.clashAll = false;   /* the New edition form's (D158) */
+  nc.which = false; nc.alloc = null; nc.exra = null; nc.entity = null; nc.gridAt = null; nc.undo = null; nc.clashAll = false;   /* the New edition form's (D158) */
 }
 function ncOpen() { return !!(repo.draft && repo.draft.create); }
 function ncProducts() {
@@ -5694,7 +5709,7 @@ function neCount(d) {
 }
 function neGrid(d) {
   var g = edGridOf(d.rules, neVocab());
-  if (g.ok && !neLive(d).length) { g.alloc = nc.alloc || null; g.entity = nc.entity || null; }
+  if (g.ok && !neLive(d).length) { g.alloc = nc.alloc || null; g.exra = nc.exra || null; g.entity = nc.entity || null; }
   return g;
 }
 /* who keeps what today, in words: "the fallback (129) or the GBP edition (43)" */
@@ -5815,6 +5830,16 @@ function neGridHtml(d) {
         var on = picked.indexOf(a) !== -1;
         return '<button type="button" class="ne-achip' + (on ? ' on' : '') + '" data-nealloc="' + esc(a) + '" aria-pressed="' + on + '">' + esc(edValueLabel('allocationType', a, labels)) + '</button>';
       }).join('') + '</span></div>';
+  /* whether every cell is for allocations with Exclude Real Assets ticked,
+     not ticked, or either (D312) */
+  var ras = vocab.excludeRealAssets || [], pickedR = g.exra || ras;
+  if (ras.length) {
+    allocBtns += '<div class="ne-allocs"><span class="nc-lab" id="neRaL">Exclude Real Assets</span><span class="ne-achips" role="group" aria-labelledby="neRaL">'
+      + ras.map(function (v) {
+          var on = pickedR.indexOf(v) !== -1;
+          return '<button type="button" class="ne-achip' + (on ? ' on' : '') + '" data-neexra="' + esc(v) + '" aria-pressed="' + on + '">' + esc(edValueLabel('excludeRealAssets', v, labels)) + '</button>';
+        }).join('') + '</span></div>';
+  }
   /* the custodians every cell is for (D193): all of them is any; offered only
      for a sleeve under PMG ESG (D195) */
   var ents = vocab.entity || [], pickedE = g.entity || ents;
@@ -5825,7 +5850,7 @@ function neGridHtml(d) {
           return '<button type="button" class="ne-achip' + (on ? ' on' : '') + '" data-neentity="' + esc(e) + '" aria-pressed="' + on + '">' + esc(edValueLabel('entity', e, labels)) + '</button>';
         }).join('') + '</span></div>';
   }
-  var cells = edCells(neKeys(), neLive(d), neSibs(d), vocab, g.alloc);
+  var cells = edCells(neKeys(), neLive(d), neSibs(d), vocab, g.alloc, g.exra);
   var curs = vocab.currency || [], risks = vocab.riskLevel || [];
   var pressed = function (keys) {
     var n = keys.filter(function (k) { return g.cells[k]; }).length;
@@ -6050,6 +6075,7 @@ function neSetGrid(g, focusSel) {
   var d = repo.draft; if (!d) return;
   var any = Object.keys(g.cells).length;
   nc.alloc = g.alloc || null;
+  nc.exra = g.exra || null;
   nc.entity = g.entity || null;
   nc.undo = null;
   d.rules = any ? edRulesOf(g, neVocab()) : [];
@@ -6061,13 +6087,13 @@ function neToggleCells(keys, on) {
   var d = repo.draft, g = neGrid(d); if (!g.ok) return null;
   var cells = {}; Object.keys(g.cells).forEach(function (k) { cells[k] = 1; });
   keys.forEach(function (k) { if (on) cells[k] = 1; else delete cells[k]; });
-  return { alloc: g.alloc, entity: g.entity, cells: cells };
+  return { alloc: g.alloc, exra: g.exra, entity: g.entity, cells: cells };
 }
 function neCellClick(key) {
   var d = repo.draft, g = neGrid(d); if (!g.ok) return;
   var at = '[data-negcell="' + svCssEscape(key) + '"]';
   if (!g.cells[key]) {
-    var cell = edCells(neKeys(), neLive(d), neSibs(d), neVocab(), g.alloc)[key];
+    var cell = edCells(neKeys(), neLive(d), neSibs(d), neVocab(), g.alloc, g.exra)[key];
     if (cell && !cell.n) { App.announce('polite', 'No strategic portfolio is in that cell under the allocations chosen.'); return; }
   }
   var next = neToggleCells([key], !g.cells[key]); if (next) neSetGrid(next, at);
@@ -6090,7 +6116,19 @@ function neAllocClick(a) {
     picked.splice(at, 1);
   } else picked.push(a);
   picked = allocs.filter(function (x) { return picked.indexOf(x) !== -1; });
-  neSetGrid({ alloc: picked.length === allocs.length ? null : picked, entity: g.entity, cells: g.cells }, '[data-nealloc="' + svCssEscape(a) + '"]');
+  neSetGrid({ alloc: picked.length === allocs.length ? null : picked, exra: g.exra, entity: g.entity, cells: g.cells }, '[data-nealloc="' + svCssEscape(a) + '"]');
+}
+/* ticked, not ticked, or both - which is either (D312) */
+function neExraClick(v) {
+  var d = repo.draft, g = neGrid(d), ras = neVocab().excludeRealAssets || []; if (!g.ok) return;
+  var picked = (g.exra || ras).slice();
+  var at = picked.indexOf(v);
+  if (at !== -1) {
+    if (picked.length === 1) { App.announce('polite', 'Keep Ticked, Not ticked, or both.'); return; }
+    picked.splice(at, 1);
+  } else picked.push(v);
+  picked = ras.filter(function (x) { return picked.indexOf(x) !== -1; });
+  neSetGrid({ alloc: g.alloc, exra: picked.length === ras.length ? null : picked, entity: g.entity, cells: g.cells }, '[data-neexra="' + svCssEscape(v) + '"]');
 }
 function neEntityClick(e) {
   var d = repo.draft, g = neGrid(d), ents = neVocab().entity || []; if (!g.ok) return;
@@ -6101,7 +6139,7 @@ function neEntityClick(e) {
     picked.splice(at, 1);
   } else picked.push(e);
   picked = ents.filter(function (x) { return picked.indexOf(x) !== -1; });
-  neSetGrid({ alloc: g.alloc, entity: picked.length === ents.length ? null : picked, cells: g.cells }, '[data-neentity="' + svCssEscape(e) + '"]');
+  neSetGrid({ alloc: g.alloc, exra: g.exra, entity: picked.length === ents.length ? null : picked, cells: g.cells }, '[data-neentity="' + svCssEscape(e) + '"]');
 }
 /* rules the grid cannot draw become the cells they reach, under every
    allocation - only when the desk asks, and undoably */
@@ -6109,7 +6147,7 @@ function neGridReset() {
   var d = repo.draft; if (!d) return;
   var g = edResetGrid(neLive(d), neVocab()); if (!g) return;
   var before = copyRules(d.rules), was = neCount(d);
-  nc.alloc = null; nc.entity = null;
+  nc.alloc = null; nc.exra = null; nc.entity = null;
   d.rules = edRulesOf(g, neVocab());
   nc.undo = before;                       /* set before the redraw, so Undo is there to take focus */
   markDirty(); repo.fieldError = null;
@@ -15739,7 +15777,7 @@ document.addEventListener('click', function (e) {
     + '[data-reponew],[data-repoadd],[data-reporm],[data-repomove],[data-svmove],[data-svorder],[data-repopick],[data-repochoose],[data-reposave],'
     + '[data-ncstart],[data-nccat],[data-ncsrc],[data-nckeepmine],[data-ncreplace],[data-ncadd],[data-ncspread],[data-nccreate],[data-nccancel],'
     + '[data-ncdlgclose],[data-ncdlgscrim],[data-ncusename],[data-ncdscope],[data-ncdclear],[data-ncdsort],[data-ncdrow],[data-ncdadd],'
-    + '[data-nemode],[data-negcell],[data-negcol],[data-negrow],[data-nealloc],[data-neentity],[data-negridreset],[data-negridundo],[data-repoappliesall],[data-neclashall],[data-newhich],[data-necreate],[data-necancel],'
+    + '[data-nemode],[data-negcell],[data-negcol],[data-negrow],[data-nealloc],[data-neexra],[data-neentity],[data-negridreset],[data-negridundo],[data-repoappliesall],[data-neclashall],[data-newhich],[data-necreate],[data-necancel],'
     + '[data-repodelete],[data-repocanceldelete],[data-repokeep],[data-repodiscard],'
     + '[data-repokeptrestore],[data-repokeptdrop],'
     + '[data-catcols],[data-catshowall],[data-catdensity],[data-catclearall],[data-catsort],[data-catcsv],'
@@ -15949,6 +15987,7 @@ document.addEventListener('click', function (e) {
   if (ds.negcol !== undefined) { neLineClick('currency', ds.negcol); return; }
   if (ds.negrow !== undefined) { neLineClick('riskLevel', ds.negrow); return; }
   if (ds.nealloc !== undefined) { neAllocClick(ds.nealloc); return; }
+  if (ds.neexra !== undefined) { neExraClick(ds.neexra); return; }
   if (ds.neentity !== undefined) { neEntityClick(ds.neentity); return; }
   if (ds.negridreset !== undefined) { neGridReset(); return; }
   if (ds.negridundo !== undefined) { neGridUndo(); return; }

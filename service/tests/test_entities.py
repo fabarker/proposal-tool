@@ -127,8 +127,8 @@ def test_the_rules_file_carries_an_entity_column(store, tmp_path):
     out = tmp_path / 'lib.csv'
     assert sleeveTools.main(['--export', str(out)]) == 0
     rules_file = (tmp_path / 'lib.rules.csv').read_text().splitlines()
-    assert rules_file[0].endswith(',Entity')
-    assert any(line.endswith(',GSLU') and 'File Custodian' in line for line in rules_file)
+    assert rules_file[0].endswith(',Entity,ExcludeRealAssets')
+    assert any(line.endswith(',GSLU,') and 'File Custodian' in line for line in rules_file)
     assert sleeveTools.main(['--import', str(out), '--replace']) == 0
     again = next(e for e in sleeveRepo.listAll(ESG) if e['name'] == 'File Custodian')
     assert again['rules'] == [{'entity': ['gslu']}]

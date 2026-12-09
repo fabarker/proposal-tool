@@ -344,8 +344,26 @@ def library(path) -> None:
 
         _underOldNames(conn, _LIBRARY_NAMES, older)
         _rename(conn, _LIBRARY_NAMES, _LIBRARY_INDEXES, LIBRARY_NAMED)
+        _ruleSwitch(conn)
     finally:
         conn.close()
+
+
+def _ruleSwitch(conn) -> None:
+    """19 -> 20 (D312): a rule may name whether the allocation's Exclude
+    Real Assets switch is ticked; blank, for every rule already here, means
+    either. Workers starting together may both ask: the one that finds the
+    column made meanwhile has nothing left to do."""
+    if 'PMGPTSleeveRule' not in _tables(conn) or 'excludeRealAssets' in _columns(conn, '"PMGPTSleeveRule"'):
+        return
+    try:
+        conn.execute('ALTER TABLE "PMGPTSleeveRule" ADD COLUMN "excludeRealAssets" VARCHAR(20) '
+                     "NOT NULL DEFAULT ''")
+        conn.commit()
+    except sqlite3.OperationalError:
+        conn.rollback()
+        if 'excludeRealAssets' not in _columns(conn, '"PMGPTSleeveRule"'):
+            raise
 
 
 #: the library's tables as version 18 made them: what an older file is

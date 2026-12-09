@@ -282,7 +282,7 @@ def _export(path: str) -> int:
     if ruleRows or os.path.exists(rulesFile):
         with open(rulesFile, 'w', newline='', encoding='utf-8') as fh:
             writer = csv.writer(fh)
-            writer.writerow(sleeveRepo.RULE_COLUMNS + [sleeveRepo.ENTITY_COLUMN])
+            writer.writerow(sleeveRepo.RULE_HEADER)
             writer.writerows(ruleRows)
         print('wrote {} rule(s) to {}'.format(len(ruleRows), rulesFile))
     return 0

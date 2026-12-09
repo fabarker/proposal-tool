@@ -8,11 +8,13 @@ portfolios it applies to. The PWA never sees an edition: the rail lists one
 entry per name, and the one served is whichever edition's rules match the
 base portfolio, or the fallback edition, which has no rules.
 
-A rule constrains any subset of three fields of a strategic portfolio:
+A rule constrains any subset of four fields of a strategic portfolio:
 
-    currency        riskLevel        allocationType
+    currency        riskLevel        allocationType        excludeRealAssets
 
-and the custodian the proposal is held at under PMG ESG (D193, D195),
+the last whether the allocation's Exclude Real Assets switch is ticked,
+Yes or No (D312; an all-equity book, which has no switch, reads No), and
+the custodian the proposal is held at under PMG ESG (D193, D195),
 which is the scenario's rather than the portfolio's:
 
     entity
@@ -24,10 +26,10 @@ portfolio when ANY of them matches. A rule that constrains nothing is
 refused: that is what the fallback is for, and an edition claiming every
 portfolio under a label would make the fallback ambiguous.
 
-Hedging and the real-assets exclusion are deliberately NOT fields. Both are
-part of what identifies a resolved portfolio, and both were in the first
-draft of this design; they were taken out on review. An all-equity book has
-no allocation type and is matched as ``NA``.
+Hedging is deliberately NOT a field: it was in the first draft of this
+design and taken out on review, as the real-assets exclusion was until the
+desk asked for an edition by it (D312). An all-equity book has no
+allocation type and is matched as ``NA``.
 
 Everything here is judged against the strategic universe as loaded - the
 finite set of portfolios the supplying database delivered, which the tool
@@ -47,9 +49,17 @@ import threading
 from . import entities, saaKeys, universe
 from .types import PortfolioKey, ValidationError
 
-FIELDS = ('currency', 'riskLevel', 'allocationType', 'entity')
+FIELDS = ('currency', 'riskLevel', 'allocationType', 'excludeRealAssets', 'entity')
 #: the fields a strategic portfolio answers; the entity is the scenario's
-PORTFOLIO_FIELDS = FIELDS[:3]
+PORTFOLIO_FIELDS = FIELDS[:4]
+
+#: the Exclude Real Assets switch, ticked or not, as a rule names it (D312)
+TICKED, UNTICKED = 'Yes', 'No'
+#: what a file or a form may write for each, in any case
+_SWITCH_WORDS = {'yes': TICKED, 'y': TICKED, 'true': TICKED, '1': TICKED, 'ticked': TICKED,
+                 'excluded': TICKED, 'ex-ras': TICKED,
+                 'no': UNTICKED, 'n': UNTICKED, 'false': UNTICKED, '0': UNTICKED,
+                 'not ticked': UNTICKED, 'unticked': UNTICKED, 'included': UNTICKED}
 
 #: every entity: what a rule naming none allows
 ANY = None
@@ -75,11 +85,14 @@ def vocabulary() -> dict:
     currencies = {k.currency for k in keys}
     risks = {k.riskLevel for k in keys}
     types = {k.allocationType or NA for k in keys}
+    switches = {_switch(k) for k in keys}
     return {
         'currency': [c for c in saaKeys.CURRENCIES if c in currencies],
         'riskLevel': [r for r in saaKeys.RISK_LEVELS if r in risks],
         'allocationType': ([t for t in saaKeys.ALLOCATION_TYPES if t in types]
                            + ([NA] if NA in types else [])),
+        # whether the allocation leaves real assets out (D312)
+        'excludeRealAssets': [v for v in (TICKED, UNTICKED) if v in switches],
         # the custodians, by id (D195)
         'entity': entities.ids(),
     }
@@ -99,13 +112,18 @@ def valueLabels() -> dict:
     a rule still names the value."""
     from .rules import RISK_LEVEL_LABELS
     return {'riskLevel': dict(RISK_LEVEL_LABELS), 'allocationType': {NA: 'All equity'},
+            'excludeRealAssets': {TICKED: 'Ticked', UNTICKED: 'Not ticked'},
             'entity': {e['id']: e['name'] for e in entities.everyEntity()}}
 
 
+def _switch(key: PortfolioKey) -> str:
+    return TICKED if key.excludeRealAssets else UNTICKED
+
+
 def fieldsOf(key: PortfolioKey) -> dict:
-    """The three fields a rule is judged against, for one portfolio."""
+    """The four fields a rule is judged against, for one portfolio."""
     return {'currency': key.currency, 'riskLevel': key.riskLevel,
-            'allocationType': key.allocationType or NA}
+            'allocationType': key.allocationType or NA, 'excludeRealAssets': _switch(key)}
 
 
 # ------------------------------------------------------------- the shape ---
@@ -155,7 +173,13 @@ def normalise(rules) -> list:
             if field == 'entity':
                 # by id or by name, whatever the capitals: a file says GSBZ
                 values = [entities.resolve(v) or v for v in values]
+            if field == 'excludeRealAssets':
+                values = [_SWITCH_WORDS.get(v.lower(), v) for v in values]
             bad = [v for v in values if v not in vocab[field]]
+            if bad and field == 'excludeRealAssets':
+                raise ValidationError(
+                    'rules', 'Rule {}: Exclude Real Assets is Yes or No, not {}.'.format(
+                        position, ', '.join(repr(b) for b in bad)))
             if bad and field == 'entity':
                 raise ValidationError(
                     'rules', 'Rule {}: {} {} not a custodian. Known: {}.'.format(

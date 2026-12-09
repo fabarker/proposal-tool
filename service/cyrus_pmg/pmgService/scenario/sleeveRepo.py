@@ -14,8 +14,9 @@ the app. Five tables, each a class in ptModels.py:
                          fraction), alternative (held below the product's
                          minimum, D192)
     PMGPTSleeveRule      sleeveId, position, currency, riskLevel,
-                         allocationType - which strategic portfolios this
-                         row is for (D89)
+                         allocationType, excludeRealAssets (D312), entity
+                         (D193) - which strategic portfolios this row is
+                         for (D89)
     PMGPTSleeveHistory   one append-only row per revision: the whole sleeve
                          as it stood after that action, with who did it and
                          when
@@ -163,6 +164,11 @@ RULE_COLUMNS = ['Variant', 'Category', 'Sleeve', 'Edition', 'Currency', 'RiskLev
 #: an optional eighth column: the custodians / entities a rule is for, by
 #: name or id (D193); blank, or the column left out, means any
 ENTITY_COLUMN = 'Entity'
+#: and an optional ninth: whether the allocation's Exclude Real Assets switch
+#: is ticked, Yes or No (D312); blank, or the column left out, means either
+EXCLUDE_RA_COLUMN = 'ExcludeRealAssets'
+#: the rules file's full header, as every rules file is written
+RULE_HEADER = RULE_COLUMNS + [ENTITY_COLUMN, EXCLUDE_RA_COLUMN]
 NAME_MAX = 80
 WEIGHT_TOLERANCE = 1e-6
 
@@ -190,8 +196,9 @@ WEIGHT_TOLERANCE = 1e-6
 #: in place of its values by currency and its SMA mandates (D207); 18 a
 #: fund's listings carry its share classes - each listing the class's
 #: values and its own - and a product its provider (D218); 19 the tables
-#: take their PMGPT names (D308).
-SCHEMA_VERSION = 19
+#: take their PMGPT names (D308); 20 a rule may name whether the allocation
+#: leaves real assets out (D312).
+SCHEMA_VERSION = 20
 
 #: how a sleeve offered under several types stores them (D179), and the word
 #: a file may use for every type
@@ -507,20 +514,24 @@ def workbookRules(path: str) -> bool:
 def readRuleRows(path: str):
     """Rules from a CSV or XLSX with RULE_COLUMNS: one dict per row, the
     fields as lists (blank means any), and the entities from an Entity
-    column after them where the file has one (D193)."""
+    column (D193) and the Exclude Real Assets switch from an
+    ExcludeRealAssets column (D312) after them, where the file has them."""
     head, body = _tableRows(path, RULES_SHEET)
     if head[:7] != RULE_COLUMNS:
         raise ValueError('{}: header is {!r}, expected {!r}'.format(path, head, RULE_COLUMNS))
-    width = 8 if len(head) > 7 and str(head[7] or '').strip() == ENTITY_COLUMN else 7
+    extra = {str(h or '').strip(): 7 + i for i, h in enumerate(head[7:])}
+    at = {'entity': extra.get(ENTITY_COLUMN), 'excludeRealAssets': extra.get(EXCLUDE_RA_COLUMN)}
     for row in body:
-        cells = ['' if v is None else str(v).strip() for v in row[:width]]
-        while len(cells) < 8:
-            cells.append('')
-        yield {'variant': cells[0], 'category': cells[1], 'sleeve': cells[2], 'edition': cells[3],
-               'currency': sleeveRules.parseCell(cells[4]),
-               'riskLevel': sleeveRules.parseCell(cells[5]),
-               'allocationType': sleeveRules.parseCell(cells[6]),
-               'entity': sleeveRules.parseCell(cells[7])}
+        cells = ['' if v is None else str(v).strip() for v in row]
+
+        def column(index):
+            return cells[index] if index is not None and index < len(cells) else ''
+        yield {'variant': column(0), 'category': column(1), 'sleeve': column(2), 'edition': column(3),
+               'currency': sleeveRules.parseCell(column(4)),
+               'riskLevel': sleeveRules.parseCell(column(5)),
+               'allocationType': sleeveRules.parseCell(column(6)),
+               'excludeRealAssets': sleeveRules.parseCell(column(at['excludeRealAssets'])),
+               'entity': sleeveRules.parseCell(column(at['entity']))}
 
 
 # ------------------------------------------------------------ validation ---
@@ -1428,6 +1439,7 @@ def _writeRules(session, sleeveId, rules):
             {'sleeveId': sleeveId, 'position': position, 'currency': sleeveRules.cell(r.get('currency')),
              'riskLevel': sleeveRules.cell(r.get('riskLevel')),
              'allocationType': sleeveRules.cell(r.get('allocationType')),
+             'excludeRealAssets': sleeveRules.cell(r.get('excludeRealAssets')),
              'entity': sleeveRules.cell(r.get('entity'))}
             for position, r in enumerate(rules)])
 
@@ -1894,9 +1906,9 @@ def exportRows() -> list:
 
 
 def exportRuleRows() -> list:
-    """Every live edition's rules in the interchange shape (RULE_COLUMNS and
-    ENTITY_COLUMN, the entities by name), one row per rule; a fallback has
-    none and appears nowhere here."""
+    """Every live edition's rules in the interchange shape (RULE_HEADER: the
+    entities by name, then the Exclude Real Assets switch), one row per rule;
+    a fallback has none and appears nowhere here."""
     with dbSession.transaction('library', write=False) as session:
         rows = _sleeveRows(session)
         held = _rulesOf(session, [row['id'] for row in rows])
@@ -1907,7 +1919,8 @@ def exportRuleRows() -> list:
                             sleeveRules.cell(rule.get('currency')),
                             sleeveRules.cell(rule.get('riskLevel')),
                             sleeveRules.cell(rule.get('allocationType')),
-                            sleeveRules.cell([entities.name(e) for e in rule.get('entity') or []])))
+                            sleeveRules.cell([entities.name(e) for e in rule.get('entity') or []]),
+                            sleeveRules.cell(rule.get('excludeRealAssets'))))
         return out
 
 
@@ -1952,8 +1965,8 @@ def libraryRows(ids=None) -> list:
 
 def libraryWorkbook(ids=None) -> bytes:
     """``libraryRows`` as an .xlsx: a Sleeves sheet, the long table, and a
-    Rules sheet with the editions' rules in the interchange shape (RULE_COLUMNS
-    and Entity) - the two sheets the seed loader reads."""
+    Rules sheet with the editions' rules in the interchange shape
+    (RULE_HEADER) - the two sheets the seed loader reads."""
     import io
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
@@ -1981,11 +1994,11 @@ def libraryWorkbook(ids=None) -> bytes:
 
     names = {(r[0], r[1], r[2], r[3]) for r in rows}
     rules = book.create_sheet(RULES_SHEET)
-    rules.append(RULE_COLUMNS + [ENTITY_COLUMN])
+    rules.append(RULE_HEADER)
     for row in exportRuleRows():
         if tuple(row[:4]) in names:
             rules.append(list(row))
-    heading(rules, (30, 30, 30, 16, 14, 20, 20, 20))
+    heading(rules, (30, 30, 30, 16, 14, 20, 20, 20, 18))
 
     buf = io.BytesIO()
     book.save(buf)

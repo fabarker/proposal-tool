@@ -106,6 +106,10 @@ class PMGPTSleeveRule(LibraryBase):
                        quote=_QUOTE_ID)
     allocationType = Column('allocationType', Blank(255), nullable=False, default='',
                             server_default='', quote=_QUOTE_ID)
+    # whether the allocation's Exclude Real Assets switch is ticked: Yes, No,
+    # Yes|No or blank for either (D312)
+    excludeRealAssets = Column('excludeRealAssets', Blank(20), nullable=False, default='',
+                               server_default='', quote=_QUOTE_ID)
     entity = Column('entity', Blank(255), nullable=False, default='', server_default='',
                     quote=_QUOTE_ID)
 

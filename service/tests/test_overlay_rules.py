@@ -147,7 +147,7 @@ def test_a_schema_5_file_is_brought_to_6_and_seeded(store):
                                "DELETE FROM policyHistory WHERE kind = 'overlay'")
     assert overlayRules.current()['rules'] == rules.baselineOverlays()
     version = sleeveRepo.describe()['schemaVersion']
-    assert version == sleeveRepo.SCHEMA_VERSION == 19         # the catalogue's (D165), the switch (D169), the product's category (D178), shared sleeves (D179), the tickers by currency (D180), the issue currency (D184), the SMA mandates (D197), the benchmark (D204), the listings (D207), the three levels (D218)
+    assert version == sleeveRepo.SCHEMA_VERSION == 20         # the catalogue's (D165), the switch (D169), the product's category (D178), shared sleeves (D179), the tickers by currency (D180), the issue currency (D184), the SMA mandates (D197), the benchmark (D204), the listings (D207), the three levels (D218), the rule's real assets switch (D312)
 
 
 # ------------------------------------------------------------ the engine ---
