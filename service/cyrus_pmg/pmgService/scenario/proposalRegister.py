@@ -430,8 +430,8 @@ def fundingSplitText(split) -> str:
                    for d in split.get('destinations') or []))
 
 
-#: a recorded rule's status as the register's text says it (D191)
-_STATUS_WORDS = {'nosleeve': 'no sleeve'}
+#: a recorded rule's status as the register's text says it (D191, D310)
+_STATUS_WORDS = {'nosleeve': 'no sleeve', 'custodian': 'not offered at {custodian}'}
 
 
 def overlaysText(overlays) -> str:
@@ -442,7 +442,8 @@ def overlaysText(overlays) -> str:
     return 'r{} ({}) {}'.format(
         overlays.get('revision'), 'default' if overlays.get('scope') == '*' else overlays.get('scope'),
         ' · '.join('{} {} {}{}'.format(i, r.get('name'), _STATUS_WORDS.get(r.get('status'),
-                                                                           r.get('status') or ''),
+                                                                           r.get('status') or '')
+                                       .format(custodian=r.get('custodian') or 'the custodian'),
                                          ' {:.4g}%'.format(r['amount'])
                                          if r.get('status') == 'applied' and r.get('amount') is not None
                                          else '')

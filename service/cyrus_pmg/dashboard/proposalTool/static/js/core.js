@@ -3717,8 +3717,9 @@ function anyDialogOpen(except) {
 /* =============================================================================
    The custodian (D195). Asked for only under PMG ESG (options.custodyTypes):
    what ESG means differs by jurisdiction, so the funds a client may own -
-   the sleeve editions served - follow the custodian, one of GSI, GSBZ, GSLU
-   and GSCO (options.entities). The type is chosen without one; its card
+   the sleeve editions served - follow the custodian, one of GSI, GSBZ and
+   GSLU (options.entities); at GSBZ and GSLU the tactical tilt is withheld
+   (D310). The type is chosen without one; its card
    opens once the PWA has moved on to the implementation step, before
    anything is picked from that type's library. Continue stays on the step;
    Cancel goes back to the allocation step. The rail's Mandate tier shows the

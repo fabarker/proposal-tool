@@ -1291,8 +1291,9 @@ function overlayField(rule, index, strategic) {
 
 /* A rule the implementation type has no sleeve for (D191): the repository
    gives the type none in the rule's category, so the overlay is not offered
-   under it. Its field stays where the list puts it, greyed out and saying
-   why, rather than vanishing as though the overlay did not exist. */
+   under it; or one the custodian does not take (D310). Its field stays where
+   the list puts it, greyed out and saying why, rather than vanishing as
+   though the overlay did not exist. */
 function withheldOverlayField(rule) {
   var sw = rule.toggle ? OVERLAY_SWITCH[rule.toggle] : null;
   var id = sw ? sw.id : 'implovl-' + rule.id;
@@ -1301,9 +1302,12 @@ function withheldOverlayField(rule) {
     + '<div class="chk"><input type="checkbox" id="' + App.esc(id) + '" disabled'
     + ' aria-describedby="' + App.esc(noteId) + '">'
     + '<label for="' + App.esc(id) + '">' + App.esc(rule.name) + '</label></div>'
-    + '<p class="chk-note" id="' + App.esc(noteId) + '">Not offered under '
-    + App.esc(App.variant() || 'this implementation type') + ': it has no '
-    + App.esc(rule.into) + ' sleeve.</p></div>';
+    + '<p class="chk-note" id="' + App.esc(noteId) + '">'
+    + (rule.custodian
+      ? 'Not offered for accounts held at ' + App.esc(rule.custodian) + '.'
+      : 'Not offered under ' + App.esc(App.variant() || 'this implementation type') + ': it has no '
+        + App.esc(rule.into) + ' sleeve.')
+    + '</p></div>';
 }
 
 /* The overlays together, below the sleeve pickers and above pricing: they

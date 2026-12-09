@@ -975,13 +975,15 @@ def _servedOverlays(variant, entity=None) -> dict:
     list standing in for a type with none of its own. The rules the type has
     no sleeve for ride along under ``withheld``, and ``order`` places them,
     so the rail shows their switches greyed out (D191); the page resolves
-    ``rules`` alone. At an *entity* the sleeve must be one it may hold (D193)."""
+    ``rules`` alone. At an *entity* the sleeve must be one it may hold (D193),
+    and a rule withheld because of the custodian names it (D310)."""
     from . import overlayRules
     entry = overlayRules.current(variant, entity)
     return {'scope': entry['scope'], 'revision': entry['revision'],
             'inherited': entry['inherited'], 'rules': entry['rules'],
-            'withheld': [{'id': r['id'], 'name': r['name'], 'into': r['into'],
-                          'toggle': r.get('toggle')} for r in entry['withheld']],
+            'withheld': [dict({'id': r['id'], 'name': r['name'], 'into': r['into'], 'toggle': r.get('toggle')},
+                              **({'custodian': r['custodian']} if r.get('custodian') else {}))
+                         for r in entry['withheld']],
             'order': entry['order']}
 
 

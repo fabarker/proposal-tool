@@ -444,11 +444,11 @@ def _initialModel(groups, lineItems, funding, split, mandateSize, priced, unpric
 def _overlayRecord(overlayEntry, resolved) -> dict:
     """Which overlay rules made the book, and what each did: what the
     register records (D155); a rule the type has no sleeve for was not
-    applied (D191)."""
+    applied (D191), nor one the custodian does not take (D310)."""
     return {'scope': overlayEntry['scope'], 'revision': overlayEntry['revision'],
             'rules': [dict(rule, status=step['status'], amount=step['amount'])
                       for rule, step in zip(overlayEntry['rules'], resolved['steps'])]
-            + [dict(rule, status='nosleeve', amount=0.0)
+            + [dict(rule, status='custodian' if rule.get('custodian') else 'nosleeve', amount=0.0)
                for rule in overlayEntry.get('withheld') or []]}
 
 

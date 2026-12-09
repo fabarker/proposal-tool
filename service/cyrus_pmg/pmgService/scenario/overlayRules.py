@@ -68,7 +68,7 @@ import threading
 from sqlalchemy.exc import SQLAlchemyError
 
 from . import rules as R
-from . import dbSession, policyStore, sleeveRepo, universe
+from . import dbSession, entities, policyStore, sleeveRepo, universe
 from .types import ValidationError
 
 KIND = 'overlay'
@@ -593,7 +593,9 @@ def current(variant=None, entity=None) -> dict:
     order, so the rail can show a withheld switch greyed out where it would
     stand. Every proposal reads its list here, so the screen, the files and
     the register agree on it. At a custodian, the sleeve must have an
-    edition that may be for it (D193)."""
+    edition that may be for it (D193), and the tactical tilt is withheld at
+    the custodians that do not take it (D310) - named by ``custodian`` on
+    the rule withheld."""
     rows = _readPolicies()
     if variant and variant != HOUSE:
         entry = _entry(rows[variant]) if variant in rows else _entry(rows[HOUSE], inherited=True)
@@ -601,8 +603,14 @@ def current(variant=None, entity=None) -> dict:
         if not sleeveRepo.variantExists(variant):
             return dict(entry, withheld=[], order=order)
         kept, withheld = [], []
+        noTilt = bool(entity) and entities.needed(variant) and not entities.takesTacticalTilt(entity)
         for rule in entry['rules']:
-            (kept if sleeveRepo.hasSleeve(rule['into'], variant, entity) else withheld).append(rule)
+            if noTilt and rule.get('toggle') == 'tacticalTilt':
+                withheld.append(dict(rule, custodian=entities.name(entity)))
+            elif sleeveRepo.hasSleeve(rule['into'], variant, entity):
+                kept.append(rule)
+            else:
+                withheld.append(rule)
         return dict(entry, rules=kept, withheld=withheld, order=order)
     entry = _entry(rows[HOUSE])
     return dict(entry, withheld=[], order=[rule['id'] for rule in entry['rules']])

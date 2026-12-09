@@ -1,16 +1,18 @@
-"""The custodians a PMG ESG proposal may be held at (D193, D195).
+"""The custodians a PMG ESG proposal may be held at (D193, D195, D310).
 
 What ESG means differs by jurisdiction, so under PMG ESG the funds a client
-may own follow the custodian the account is held at: GSI, GSBZ, GSLU or
-GSCO. The PWA chooses it on a card that opens as PMG ESG is chosen, and the
-scenario keeps it; under any other type a scenario has none. Its one use is
-to pick sleeve editions: an edition may be FOR particular custodians, as it
-may be for particular currencies (sleeveRules' fourth field), and the one
-served is the edition for the scenario's custodian, else the fallback.
+may own follow the custodian the account is held at: GSI, GSBZ or GSLU. The
+PWA chooses it on a card that opens as PMG ESG is chosen, and the scenario
+keeps it; under any other type a scenario has none. It picks sleeve
+editions: an edition may be FOR particular custodians, as it may be for
+particular currencies (sleeveRules' fourth field), and the one served is the
+edition for the scenario's custodian, else the fallback. And at GSBZ and
+GSLU the tactical tilt is not offered (overlayRules.current).
 
 The list is fixed here, not kept in the repository. Each custodian keeps its
 id for life - the lower-case name - since edition rules, scenarios and
-delivered proposals name it by that.
+delivered proposals name it by that; one taken off the list keeps its name
+for the proposals delivered at it, and a scenario at it is asked again.
 """
 
 from __future__ import annotations
@@ -18,7 +20,13 @@ from __future__ import annotations
 from .types import ValidationError
 
 #: the custodians, in the order the card offers them: (id, name)
-CUSTODIANS = [('gsi', 'GSI'), ('gsbz', 'GSBZ'), ('gslu', 'GSLU'), ('gsco', 'GSCO')]
+CUSTODIANS = [('gsi', 'GSI'), ('gsbz', 'GSBZ'), ('gslu', 'GSLU')]
+
+#: custodians no longer offered, named still where a delivered proposal has one
+RETIRED = [('gsco', 'GSCO')]
+
+#: the custodians at which the tactical tilt is not offered
+NO_TACTICAL_TILT = ('gsbz', 'gslu')
 
 #: the implementation types that ask for a custodian
 CUSTODY_TYPES = ['PMG ESG']
@@ -44,9 +52,17 @@ def get(entityId):
 
 
 def name(entityId) -> str:
-    """A custodian's name, or its id when the list does not have it."""
+    """A custodian's name - a retired one's too - or its id when neither
+    list has it."""
     found = get(entityId)
-    return found['name'] if found else str(entityId or '')
+    if found:
+        return found['name']
+    return dict(RETIRED).get(entityId, str(entityId or ''))
+
+
+def takesTacticalTilt(entityId) -> bool:
+    """Whether a proposal held at *entityId* may have the tactical tilt."""
+    return entityId not in NO_TACTICAL_TILT
 
 
 def resolve(text):

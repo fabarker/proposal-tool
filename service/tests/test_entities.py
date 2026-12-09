@@ -1,11 +1,12 @@
-"""D193, D195: the custodian a PMG ESG proposal is held at.
+"""D193, D195, D310: the custodian a PMG ESG proposal is held at.
 
-One of a fixed list - GSI, GSBZ, GSLU, GSCO - chosen on a card that opens as PMG
-ESG is chosen; under any other type a scenario has none. Its one use is to
-pick sleeve editions: a rule in an edition may be for particular custodians,
-and the edition served is the one for the scenario's custodian, else the
-fallback. An overlay whose sleeve has no edition for the custodian is not
-given there. The export under PMG ESG needs one, and the register keeps it.
+One of a fixed list - GSI, GSBZ, GSLU - chosen on a card that opens as PMG
+ESG is chosen; under any other type a scenario has none. It picks sleeve
+editions: a rule in an edition may be for particular custodians, and the
+edition served is the one for the scenario's custodian, else the fallback.
+An overlay whose sleeve has no edition for the custodian is not given there,
+and the tactical tilt is not given at GSBZ or GSLU. The export under PMG ESG
+needs one, and the register keeps it.
 """
 
 import json
@@ -46,10 +47,9 @@ def _caller(kerberos='alice'):
 
 def test_the_custodians_are_a_fixed_list_asked_for_under_pmg_esg():
     assert entities.everyEntity() == [{'id': 'gsi', 'name': 'GSI'}, {'id': 'gsbz', 'name': 'GSBZ'},
-                                      {'id': 'gslu', 'name': 'GSLU'}, {'id': 'gsco', 'name': 'GSCO'}]
+                                      {'id': 'gslu', 'name': 'GSLU'}]
     assert entities.offered() == entities.everyEntity()
     assert entities.resolve('GSLU') == entities.resolve(' gslu ') == 'gslu'
-    assert entities.resolve('gsco') == 'gsco' and entities.name('gsco') == 'GSCO'
     assert entities.resolve('GSBE') is None and entities.name('gsbz') == 'GSBZ'
     assert entities.custodyTypes() == [ESG]
     assert entities.needed(ESG) and not entities.needed(MA) and not entities.needed(None)
@@ -57,8 +57,22 @@ def test_the_custodians_are_a_fixed_list_asked_for_under_pmg_esg():
     assert entities.effective('gsbz', MA) == '', 'none under a type that does not ask'
     assert entities.effective('gsbe', ESG) == '', 'one no longer on the list is none, and asked again'
     assert entities.checkChoice('') == '' and entities.checkChoice('gslu') == 'gslu'
-    with pytest.raises(ValidationError, match='one of GSI, GSBZ, GSLU, GSCO'):
+    with pytest.raises(ValidationError, match='one of GSI, GSBZ, GSLU.$'):
         entities.checkChoice('gsbe')
+
+
+def test_gsco_is_no_longer_offered_but_keeps_its_name():
+    """Taken off the list (D310): it cannot be chosen or named in a rule, a
+    scenario held at it is asked again, and a proposal delivered at it still
+    reads GSCO."""
+    assert entities.get('gsco') is None and entities.resolve('GSCO') is None
+    assert entities.effective('gsco', ESG) == '', 'asked again'
+    with pytest.raises(ValidationError, match='one of GSI, GSBZ, GSLU.$'):
+        entities.checkChoice('gsco')
+    with pytest.raises(ValidationError, match='not a custodian. Known: GSI, GSBZ, GSLU.$'):
+        sleeveRules.normalise([{'entity': 'GSCO'}])
+    assert entities.name('gsco') == 'GSCO'
+    assert entities.name('nowhere') == 'nowhere' and entities.name(None) == ''
 
 
 # ------------------------------------------------------------ the rules ---
@@ -69,7 +83,7 @@ def test_a_rule_may_name_custodians_by_id_or_name(store):
     assert sleeveRules.matches(clean, GBP_ESG, 'gsbz')
     assert not sleeveRules.matches(clean, GBP_ESG, 'gsi')
     assert not sleeveRules.matches(clean, GBP_ESG, None)
-    with pytest.raises(ValidationError, match='not a custodian. Known: GSI, GSBZ, GSLU, GSCO'):
+    with pytest.raises(ValidationError, match='not a custodian. Known: GSI, GSBZ, GSLU.$'):
         sleeveRules.normalise([{'entity': 'Middle East'}])
     assert 'entity GSBZ|GSLU' in sleeveRules.describe(clean)
 
@@ -125,9 +139,34 @@ def test_an_overlay_without_an_edition_for_the_custodian_is_not_given_there(stor
     sleeveRepo.updateSleeve(svp['id'], svp['name'],
                             [{'productId': p['productId'], 'weight': p['weight']} for p in svp['products']],
                             user='a', label='GSI only', rules=[{'entity': ['gsi']}])
-    assert [r['id'] for r in overlayRules.current(ESG, 'gsbz')['withheld']] == ['svp']
+    # at GSBZ the tilt is withheld too, for the custodian: each says why (D310)
+    assert [(r['id'], r.get('custodian')) for r in overlayRules.current(ESG, 'gsbz')['withheld']] == [
+        ('ttf', 'GSBZ'), ('svp', None)]
     assert 'svp' in [r['id'] for r in overlayRules.current(ESG, 'gsi')['rules']]
-    assert [r['id'] for r in rules._servedOverlays(ESG, 'gsbz')['withheld']] == ['svp']
+    assert [(r['id'], r.get('custodian')) for r in rules._servedOverlays(ESG, 'gsbz')['withheld']] == [
+        ('ttf', 'GSBZ'), ('svp', None)]
+
+
+def _ids(entry):
+    return [r['id'] for r in entry['rules']], [(r['id'], r.get('custodian')) for r in entry['withheld']]
+
+
+def test_the_tactical_tilt_is_not_given_at_gsbz_or_gslu(store):
+    """At GSBZ and GSLU the tilt's rule is withheld, naming the custodian, so
+    its switch is greyed out on the rail; at GSI, with none chosen yet, and
+    under another type it is given as before (D310)."""
+    assert entities.takesTacticalTilt('gsi') and entities.takesTacticalTilt('')
+    assert not entities.takesTacticalTilt('gsbz') and not entities.takesTacticalTilt('gslu')
+    assert _ids(overlayRules.current(ESG, 'gslu')) == (['svp'], [('ttf', 'GSLU')])
+    assert _ids(overlayRules.current(ESG, 'gsbz')) == (['svp'], [('ttf', 'GSBZ')])
+    assert _ids(overlayRules.current(ESG, 'gsi')) == (['ttf', 'svp'], [])
+    assert _ids(overlayRules.current(ESG, '')) == (['ttf', 'svp'], [])
+    assert _ids(overlayRules.current(MA, 'gslu')) == (['ttf', 'svp'], []), 'a type that asks for none'
+    # the rail keeps its place in the list, and is told why
+    assert overlayRules.current(ESG, 'gslu')['order'] == ['ttf', 'svp']
+    served = rules._servedOverlays(ESG, 'gslu')
+    assert [(r['id'], r['toggle'], r['custodian']) for r in served['withheld']] == [('ttf', 'tacticalTilt', 'GSLU')]
+    assert rules._servedOverlays(ESG, 'gsi')['withheld'] == []
 
 
 # --------------------------------------------------- the scenario & export ---
@@ -156,6 +195,25 @@ def test_the_export_under_pmg_esg_needs_the_custodian_and_records_it(store):
     assert kept['entity'] == 'gslu' and kept['entityName'] == 'GSLU'
     row = dict(zip(proposalRegister.EXPORT_COLUMNS, proposalRegister.exportRows()[0]))
     assert row['Entity'] == 'GSLU'
+
+
+def test_a_proposal_at_gslu_records_no_tactical_tilt_though_the_switch_was_on(store):
+    from cyrus_pmg.pmgService.scenario import scenarioStore
+    scenarioId = _scenario('gslu')
+    assert scenarioStore.getScenario(scenarioId)['tacticalTilt'] is True
+    done = dashboardRouter.exportScenario(scenarioId, caller=_caller())
+    assert done.status_code == 200, done.body
+    kept = proposalRegister.getProposal(done.headers['X-Proposal-Id'])
+    assert kept['tacticalTilt'] is False
+    tilt = next(r for r in kept['overlays']['rules'] if r['id'] == 'ttf')
+    assert (tilt['status'], tilt['amount'], tilt['custodian']) == ('custodian', 0.0, 'GSLU')
+    assert 'Tactical Tilts not offered at GSLU' in proposalRegister.overlaysText(kept['overlays'])
+    # at GSI the same scenario takes it
+    done = dashboardRouter.exportScenario(_scenario('gsi'), caller=_caller())
+    assert done.status_code == 200, done.body
+    kept = proposalRegister.getProposal(done.headers['X-Proposal-Id'])
+    assert kept['tacticalTilt'] is True
+    assert next(r for r in kept['overlays']['rules'] if r['id'] == 'ttf')['status'] != 'custodian'
 
 
 def test_under_another_type_none_is_needed_or_recorded(store):
@@ -190,7 +248,7 @@ def test_the_custodian_goes_with_pmg_esg(store, monkeypatch):
     named = dashboardRouter.updateScenario(scenarioId, {'mandate': dict(mandate, entity='gsbz')}, caller=alice)
     assert named['mandate']['entity'] == '', 'not kept under a type that does not ask'
     schema = dashboardRouter.getScenarioSchema(None, variant=ESG, entity='gsbz', caller=alice)
-    assert [e['id'] for e in schema['options']['entities']] == ['gsi', 'gsbz', 'gslu', 'gsco']
+    assert [e['id'] for e in schema['options']['entities']] == ['gsi', 'gsbz', 'gslu']
     assert schema['options']['custodyTypes'] == [ESG]
 
 
@@ -234,3 +292,34 @@ console.log(JSON.stringify({
     assert got['grid']['entity'] == ['gsi'] and got['grid']['cells'] == {'GBP|Moderate': 1}
     assert got['back'] == [{'currency': ['GBP'], 'entity': ['gsi']}]
     assert got['words'] == 'GBP portfolios at any risk level, any allocation, held at GSI'
+
+
+def test_the_rail_greys_out_the_tilt_at_gslu_and_says_why(store):
+    """The tilt's switch at GSLU: drawn in its place, disabled, unticked,
+    saying the custodian does not take it (D310)."""
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node not available')
+    served = rules._servedOverlays(ESG, 'gslu')
+    with open(os.path.join(HERE, '..', '..', 'generator', 'js', 'implementation.js'), encoding='utf-8') as fh:
+        js = fh.read()
+
+    def body(name):
+        start = js.index('function ' + name + '(')
+        return js[start:js.index('\n}\n', start)] + '\n}\n'
+    start = js.index('var OVERLAY_SWITCH = {')
+    script = js[start:js.index('};', start) + 2] + body('withheldOverlayField') + body('overlayFields') + '''
+var served = %s;
+var App = { esc: function (s) { return String(s); }, variant: function () { return 'PMG ESG'; },
+            overlayList: function () { return served.rules; },
+            overlaysWithheld: function () { return served.withheld; },
+            overlayOrder: function () { return served.order; } };
+function strategicCategories() { return [{ name: 'X', weightPct: 100 }]; }
+function overlayField(rule, i) { return '[' + rule.id + '@' + i + ']'; }
+console.log(overlayFields());
+''' % json.dumps(served)
+    html = subprocess.run([node, '-e', script], capture_output=True, text=True, check=True).stdout
+    assert html.startswith('<div class="overlay-group"><div class="tilt-field withheld">')
+    assert 'id="impltilt" disabled' in html and 'checked' not in html
+    assert 'Not offered for accounts held at GSLU.' in html and 'it has no' not in html
+    assert html.rstrip().endswith('[svp@0]</div>'), 'the premium is offered as before'
