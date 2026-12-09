@@ -42,7 +42,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 STATE = os.path.join(ROOT, 'porting', 'poros.json')
 OUT = os.path.join(ROOT, 'porting', 'update.py')
 BUILT = os.path.join(ROOT, 'porting', 'update.json')
-AREAS = {'package': 'service/cyrus_pmg/pmgService/scenario/', 'page': 'proposalTool/'}
+AREAS = {'package': 'service/cyrus_pmg/pmgService/scenario/', 'page': 'proposalTool/',
+         'models': 'service/cyrus_pmg/dataModel/sqlAlchemyModel/'}
+#: the files that are code: a change to one needs the service restarted
+CODE = ('package/', 'models/')
 ROUTER = 'service/cyrus_pmg/pmgService/dashboardRouter.py'
 CLEANER = 'service/tools/porosClean.py'
 FIXED_TIME = (1980, 1, 1, 0, 0, 0)
@@ -111,12 +114,22 @@ def _cleaner(commit):
     return module
 
 
+def _ships(area, path) -> bool:
+    """Whether *path* of *area* is Poros's to be sent. The models folder is
+    Poros's own, with its own models and its own __init__.py: only the
+    tool's table classes (pt*.py) go into it."""
+    if not path or path.endswith(('.pyc', '.DS_Store')):
+        return False
+    return area != 'models' or os.path.basename(path).startswith('pt')
+
+
 def _tree(commit, cleaner=None):
-    """{key: bytes} for the package and the page at *commit*, as Poros gets them."""
+    """{key: bytes} for the package, the page and the table classes at
+    *commit*, as Poros gets them."""
     out = {}
     for area, prefix in AREAS.items():
         for path in _git('ls-tree', '-r', '--name-only', commit, prefix).split('\n'):
-            if path and not path.endswith(('.pyc', '.DS_Store')):
+            if _ships(area, path):
                 data = _git('show', commit + ':' + path, binary=True)
                 out[area + '/' + path[len(prefix):]] = cleaner.clean(path, data) if cleaner else data
     return out
@@ -132,7 +145,7 @@ def _unclean(cleaner, head):
     problems = []
     for area, prefix in AREAS.items():
         for path in _git('ls-tree', '-r', '--name-only', head, prefix).split('\n'):
-            if path.endswith(cleaner.TEXT):
+            if _ships(area, path) and path.endswith(cleaner.TEXT):
                 raw = _git('show', head + ':' + path)
                 problems += ['{}: {}'.format(path, p)
                              for p in cleaner.check(path, raw, cleaner.cleanText(path, raw))]
@@ -269,7 +282,7 @@ def build(title):
         json.dump({'from': base, 'to': head, 'write': write, 'delete': delete,
                    'routerBlock': changed, 'bytes': len(script)}, fh, indent=2)
         fh.write('\n')
-    code = (any(k.startswith('package/') for k in write + delete) or changed or fill['ROUTERDROP']
+    code = (any(k.startswith(CODE) for k in write + delete) or changed or fill['ROUTERDROP']
             or fill['NOTES'])
     print('porting/update.py: {} -> {}: {} to write ({} as changed lines), {} to delete{}; '
           '{:,} bytes{}'.format(

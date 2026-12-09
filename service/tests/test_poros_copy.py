@@ -26,7 +26,9 @@ import porosClean  # noqa: E402
 def _shipped():
     files = subprocess.run(['git', '-C', ROOT, 'ls-files', 'service/cyrus_pmg/pmgService/scenario',
                             'proposalTool'], capture_output=True, text=True, check=True).stdout.split()
-    return [f for f in files if f.endswith(porosClean.TEXT)]
+    # and the tool's table classes, which go into Poros's own models folder (D303)
+    files += sorted(glob.glob(os.path.join(ROOT, 'service/cyrus_pmg/dataModel/sqlAlchemyModel/pt*.py')))
+    return [os.path.relpath(f, ROOT) if os.path.isabs(f) else f for f in files if f.endswith(porosClean.TEXT)]
 
 
 def test_every_shipped_file_reaches_poros_with_no_trace_and_its_code_unchanged():

@@ -41,7 +41,10 @@ DEFAULT_SRC = r'H:\cyrus-repo\isg-cyrus-pmg\src'
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKUPS = os.path.join(HERE, 'backups')
 AREAS = {'package': os.path.join('cyrus_pmg', 'pmgService', 'scenario'),
-         'page': os.path.join('cyrus_pmg', 'dashboard', 'proposalTool')}
+         'page': os.path.join('cyrus_pmg', 'dashboard', 'proposalTool'),
+         'models': os.path.join('cyrus_pmg', 'dataModel', 'sqlAlchemyModel')}
+#: the files that are code: a change to one needs the service restarted
+CODE = ('package/', 'models/')
 ROUTER = os.path.join('cyrus_pmg', 'pmgService', 'dashboardRouter.py')
 SERVICE_PORT = 8002
 FACES = ['GS Sans', 'GS Sans Condensed', 'GS Sans Light']
@@ -628,7 +631,7 @@ def survey(src):
     if plan['reword']:
         say('   {} history note(s) to reword'.format(plan['reword']))
 
-    plan['code'] = any(k.startswith('package/') for _, k in files) or router.get('work', False)
+    plan['code'] = any(k.startswith(CODE) for _, k in files) or router.get('work', False)
     running = _serviceRunning()
     if plan['code'] and running:
         problems.append('the service answers on port {}: stop isgPMGService first'.format(SERVICE_PORT))
