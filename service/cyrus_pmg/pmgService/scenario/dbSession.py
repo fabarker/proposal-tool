@@ -119,23 +119,31 @@ def _identity(path):
     return (st.st_ino, getattr(st, 'st_birthtime', st.st_ctime))
 
 
-def ensureSchema(store) -> None:
+def ensureSchema(store, again=False) -> None:
     """Make *store* ready before a session opens on it: the file there,
     brought up to today's version, its tables made and - the first time -
-    filled. Asked on every operation and done once for a file."""
+    filled. Asked on every operation and done once for a file - or *again*,
+    for a read that found missing what every store is filled with. A fill
+    that could not be made (the file it loads is not there) is tried again
+    on the next operation, and says why until it is."""
     path = _path(store)
     key = (store, path)
     found = _identity(path)
-    if found is not None and _ready.get(key) == found:
+    if not again and found is not None and _ready.get(key) == found:
         return
     with _lock:
+        filled = True
         if store == 'library':
-            from . import sleeveRepo
+            from . import feeCard, products, sleeveRepo
             sleeveRepo._connect().close()
+            filled = feeCard._seedProblem is None and products._seedProblem is None
         else:
             from . import accountRequests
             accountRequests._connect().close()
-        _ready[key] = _identity(path)
+        if filled:
+            _ready[key] = _identity(path)
+        else:
+            _ready.pop(key, None)
 
 
 def _claimWrite(session, store) -> None:

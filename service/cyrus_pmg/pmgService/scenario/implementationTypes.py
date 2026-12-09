@@ -42,7 +42,7 @@ entities.CUSTODY_TYPES - are filled in place
 from what is saved, whenever the repository's file has moved (``sync``,
 called as the file is opened), so every worker follows a change.
 
-Storage: the ``policies`` and ``policyHistory`` tables (sleeveRepo) under the
+Storage: the ``policies`` and ``policyHistory`` tables (policyStore) under the
 kind 'implementationTypes' and the one scope '*': {types: [...], renamed:
 {old: new}}, the types in order.
 Until the first save the types are the four that were in the code, at
@@ -53,9 +53,15 @@ from __future__ import annotations
 
 import datetime
 import json
-import sqlite3
 import threading
 
+from sqlalchemy.exc import SQLAlchemyError
+
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import (PMGPTPolicy, PMGPTPolicyHistory, PMGPTProposal,
+                                                          PMGPTSleeve, PMGPTSleeveHistory,
+                                                          PMGPTSleeveSwitch)
+
+from . import dbSession, policyStore
 from .types import ValidationError
 
 KIND = 'implementationTypes'
@@ -148,10 +154,10 @@ def _fromRow(row) -> dict:
             'revision': row['revision'], 'updatedBy': row['updatedBy'], 'updatedAt': row['updatedAt']}
 
 
-def _readOn(conn) -> dict:
+def _readOn(session) -> dict:
     try:
-        row = conn.execute('SELECT * FROM policies WHERE kind = ? AND scope = ?', (KIND, SCOPE)).fetchone()
-    except sqlite3.Error:
+        row = policyStore.row(session, KIND, SCOPE)
+    except SQLAlchemyError:
         return _seeded()
     return _fromRow(row) if row is not None else _seeded()
 
@@ -182,22 +188,17 @@ def sync(force=False) -> dict:
     they were last filled; the entry read. A read costs a stat while the
     file stays put."""
     global _synced, _entry
-    from . import sleeveRepo
-    path = sleeveRepo.dbPath()
-    stamp = sleeveRepo.fileStamp(path)
+    stamp = dbSession.changeStamp()
     with _lock:
         if not force and _entry is not None and stamp == _synced:
             return _entry
         entry = None
         if stamp is not None:
             try:
-                conn = sqlite3.connect('file:{}?mode=ro'.format(path), uri=True, timeout=10)
-                conn.row_factory = sqlite3.Row
-                try:
-                    entry = _readOn(conn)
-                finally:
-                    conn.close()
-            except sqlite3.Error:
+                with dbSession.reading('library') as session:
+                    if session is not None:
+                        entry = _readOn(session)
+            except SQLAlchemyError:
                 entry = None
         if entry is None:
             entry = _seeded()
@@ -246,16 +247,12 @@ def isRemoved(name) -> bool:
 def describe() -> dict:
     """What the console is told: every type in order, with how many live
     sleeves each is offered under, and the revision."""
-    from . import sleeveRepo
     entry = sync()
-    conn = sleeveRepo.connection()
-    try:
-        rows = conn.execute("SELECT variant FROM sleeves WHERE deletedAt = ''").fetchall()
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        rows = session.query(PMGPTSleeve.variant).filter(PMGPTSleeve.deletedAt == '').all()
     counts = {}
-    for row in rows:
-        for name in str(row['variant'] or '').split(_SEP):
+    for (variant,) in rows:
+        for name in str(variant or '').split(_SEP):
             if name:
                 counts[name] = counts.get(name, 0) + 1
     known = baseCurrencies()
@@ -368,35 +365,24 @@ def save(types, base=None, user='', note='') -> dict:
     note = _text(note)
     if len(note) > NOTE_MAX:
         raise ValidationError('note', 'Keep the note to {} characters.'.format(NOTE_MAX))
-    conn = sleeveRepo.connection()
-    try:
-        with conn:
-            before = _readOn(conn)
-            if base is not None and int(base) != before['revision']:
-                raise sleeveRepo.StaleError('types', 'Someone saved the implementation types since you opened '
-                                                     'them. Reload to see theirs.')
-            clean = _check(types, before)
-            stamp = _now()
-            known = {t['name'] for t in before['types']}
-            for t in clean:
-                if t['name'] not in known:
-                    # a new type has no sleeves yet: not offered until an admin says
-                    t['createdBy'], t['createdAt'] = user or '', stamp
-                    t['offered'] = False
-            words = _changes(before['types'], clean)
-            if not words:
-                raise ValidationError('types', 'That is what is in force already.')
-            top = conn.execute('SELECT COALESCE(MAX(revision), 0) FROM policyHistory WHERE kind = ? '
-                               'AND scope = ?', (KIND, SCOPE)).fetchone()[0]
-            text = json.dumps({'types': clean, 'renamed': before['renamed']})
-            conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, updatedAt) '
-                         'VALUES (?, ?, ?, ?, ?, ?)', (KIND, SCOPE, text, top + 1, user or '', stamp))
-            conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) '
-                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                         (KIND, SCOPE, top + 1, 'updated', text, '; '.join(words) + ('. ' + note if note else ''),
-                          user or '', stamp))
-    finally:
-        conn.close()
+    with dbSession.transaction('library') as session:
+        before = _readOn(session)
+        if base is not None and int(base) != before['revision']:
+            raise sleeveRepo.StaleError('types', 'Someone saved the implementation types since you opened '
+                                                 'them. Reload to see theirs.')
+        clean = _check(types, before)
+        stamp = _now()
+        known = {t['name'] for t in before['types']}
+        for t in clean:
+            if t['name'] not in known:
+                # a new type has no sleeves yet: not offered until an admin says
+                t['createdBy'], t['createdAt'] = user or '', stamp
+                t['offered'] = False
+        words = _changes(before['types'], clean)
+        if not words:
+            raise ValidationError('types', 'That is what is in force already.')
+        policyStore.write(session, KIND, SCOPE, json.dumps({'types': clean, 'renamed': before['renamed']}),
+                          'updated', '; '.join(words) + ('. ' + note if note else ''), user, stamp)
     sync(force=True)
     return describe()
 
@@ -427,7 +413,7 @@ def _mandateBody(text, old, new):
     return again if json.loads(again) != json.loads(text) else text
 
 
-def _renameStored(conn, old, new) -> int:
+def _renameStored(session, old, new) -> int:
     """Every place the repository's file stores *old* as a type, renamed:
     the sleeves offered under it, their history and their switches; the
     settings kept for it (a scope of its own: overlay rules, funding split);
@@ -435,29 +421,24 @@ def _renameStored(conn, old, new) -> int:
     values changed."""
     from . import renames
     changed = 0
-    for table, key in (('sleeves', 'id'), ('sleeveHistory', 'id'), ('sleeveSwitches', 'id')):
-        rows = conn.execute('SELECT {k}, variant FROM {t} WHERE instr(variant, ?) > 0'.format(k=key, t=table),
-                            (old,)).fetchall()
-        for row in rows:
-            now = renames.inTypes(row['variant'], old, new)
-            if now != row['variant']:
-                conn.execute('UPDATE {t} SET variant = ? WHERE {k} = ?'.format(k=key, t=table), (now, row[key]))
+    for model in (PMGPTSleeve, PMGPTSleeveHistory, PMGPTSleeveSwitch):
+        # every row that may name it; inTypes says which do
+        for row in session.query(model).filter(model.variant.contains(old, autoescape=True)).all():
+            now = renames.inTypes(row.variant, old, new)
+            if now != row.variant:
+                row.variant = now
                 changed += 1
-    for table in ('policies', 'policyHistory'):
-        changed += conn.execute('UPDATE {} SET scope = ? WHERE scope = ?'.format(table), (new, old)).rowcount
-    rows = conn.execute('SELECT scope, body FROM policies WHERE kind = ?', (_NAMED_IN_BODY,)).fetchall()
-    for row in rows:
-        now = _mandateBody(row['body'], old, new)
-        if now != row['body']:
-            conn.execute('UPDATE policies SET body = ? WHERE kind = ? AND scope = ?',
-                         (now, _NAMED_IN_BODY, row['scope']))
-            changed += 1
-    rows = conn.execute('SELECT id, body FROM policyHistory WHERE kind = ?', (_NAMED_IN_BODY,)).fetchall()
-    for row in rows:
-        now = _mandateBody(row['body'], old, new)
-        if now != row['body']:
-            conn.execute('UPDATE policyHistory SET body = ? WHERE id = ?', (now, row['id']))
-            changed += 1
+    session.flush()
+    for model in (PMGPTPolicy, PMGPTPolicyHistory):
+        changed += session.query(model).filter_by(scope=old).update({'scope': new},
+                                                                    synchronize_session=False)
+    for model in (PMGPTPolicy, PMGPTPolicyHistory):
+        for row in session.query(model).filter_by(kind=_NAMED_IN_BODY).all():
+            now = _mandateBody(row.body, old, new)
+            if now != row.body:
+                row.body = now
+                changed += 1
+    session.flush()
     return changed
 
 
@@ -465,21 +446,18 @@ def _renameRegister(old, new) -> int:
     """The proposals the register holds under *old*, under *new*: the
     register's type, which its filters and the account opening requests
     read. What was delivered - the files - is as it was."""
-    from . import proposalRegister, renames
-    conn = proposalRegister._connect()
-    try:
-        with conn:
-            rows = conn.execute('SELECT proposalId, variant FROM proposals WHERE instr(variant, ?) > 0',
-                                (old,)).fetchall()
-            changed = 0
-            for row in rows:
-                now = renames.inTypes(row['variant'], old, new)
-                if now != row['variant']:
-                    conn.execute('UPDATE proposals SET variant = ? WHERE proposalId = ?', (now, row['proposalId']))
-                    changed += 1
-            return changed
-    finally:
-        conn.close()
+    from . import renames
+    with dbSession.transaction('register') as session:
+        rows = session.query(PMGPTProposal.proposalId, PMGPTProposal.variant).filter(
+            PMGPTProposal.variant.contains(old, autoescape=True)).all()
+        changed = 0
+        for proposalId, variant in rows:
+            now = renames.inTypes(variant, old, new)
+            if now != variant:
+                session.query(PMGPTProposal).filter_by(proposalId=proposalId).update(
+                    {'variant': now}, synchronize_session=False)
+                changed += 1
+        return changed
 
 
 def rename(old, new, base=None, user='', note='') -> dict:
@@ -498,44 +476,32 @@ def rename(old, new, base=None, user='', note='') -> dict:
     if _SEP in new or new.lower() in _RESERVED:
         raise ValidationError('name', 'A type cannot be called {!r}: files use it for every type, '
                                       'and | separates a shared sleeve\'s types.'.format(new))
-    conn = sleeveRepo.connection()
-    try:
-        with conn:
-            before = _readOn(conn)
-            if base is not None and int(base) != before['revision']:
-                raise sleeveRepo.StaleError('types', 'Someone saved the implementation types since you opened '
-                                                     'them. Reload to see theirs.')
-            held = next((t for t in before['types'] if t['name'] == old), None)
-            if held is None:
-                raise ValidationError('name', 'There is no implementation type called {}.'.format(old))
-            if new == old:
-                raise ValidationError('name', '{} is its name already.'.format(old))
-            other = next((t for t in before['types'] if t['name'].lower() == new.lower() and t is not held), None)
-            if other is not None:
-                raise ValidationError('name', 'There is a type called {} already{}.'.format(
-                    other['name'], ', removed' if other['removed'] else ''))
-            former = _formerOf(new, before)
-            if former is not None and former != old:
-                raise ValidationError('name', '{} was a name of {}: choose another, so nothing that still says '
-                                              'it is read as the wrong type.'.format(new, former))
-            types = [dict(t, name=new) if t is held else dict(t) for t in before['types']]
-            # what each old name goes by now: the type's former names follow
-            # it, and a name it is given back is no longer a former one
-            renamedNow = {k: (new if v == old else v) for k, v in before['renamed'].items() if k != new}
-            renamedNow[old] = new
-            _renameStored(conn, old, new)
-            stamp = _now()
-            top = conn.execute('SELECT COALESCE(MAX(revision), 0) FROM policyHistory WHERE kind = ? '
-                               'AND scope = ?', (KIND, SCOPE)).fetchone()[0]
-            text = json.dumps({'types': types, 'renamed': renamedNow})
-            conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, updatedAt) '
-                         'VALUES (?, ?, ?, ?, ?, ?)', (KIND, SCOPE, text, top + 1, user or '', stamp))
-            conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) '
-                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                         (KIND, SCOPE, top + 1, 'renamed', text,
-                          '{} renamed {}'.format(old, new) + ('. ' + note if note else ''), user or '', stamp))
-    finally:
-        conn.close()
+    with dbSession.transaction('library') as session:
+        before = _readOn(session)
+        if base is not None and int(base) != before['revision']:
+            raise sleeveRepo.StaleError('types', 'Someone saved the implementation types since you opened '
+                                                 'them. Reload to see theirs.')
+        held = next((t for t in before['types'] if t['name'] == old), None)
+        if held is None:
+            raise ValidationError('name', 'There is no implementation type called {}.'.format(old))
+        if new == old:
+            raise ValidationError('name', '{} is its name already.'.format(old))
+        other = next((t for t in before['types'] if t['name'].lower() == new.lower() and t is not held), None)
+        if other is not None:
+            raise ValidationError('name', 'There is a type called {} already{}.'.format(
+                other['name'], ', removed' if other['removed'] else ''))
+        former = _formerOf(new, before)
+        if former is not None and former != old:
+            raise ValidationError('name', '{} was a name of {}: choose another, so nothing that still says '
+                                          'it is read as the wrong type.'.format(new, former))
+        types = [dict(t, name=new) if t is held else dict(t) for t in before['types']]
+        # what each old name goes by now: the type's former names follow
+        # it, and a name it is given back is no longer a former one
+        renamedNow = {k: (new if v == old else v) for k, v in before['renamed'].items() if k != new}
+        renamedNow[old] = new
+        _renameStored(session, old, new)
+        policyStore.write(session, KIND, SCOPE, json.dumps({'types': types, 'renamed': renamedNow}), 'renamed',
+                          '{} renamed {}'.format(old, new) + ('. ' + note if note else ''), user, _now())
     sync(force=True)
     _renameRegister(old, new)
     return describe()

@@ -19,7 +19,7 @@ import datetime
 import json
 import threading
 
-from . import sleeveRepo
+from . import dbSession, policyStore
 from .types import ValidationError
 
 KIND = 'customAccess'
@@ -27,7 +27,7 @@ SCOPE = '*'
 ACTIONS = ['enabled', 'disabled']
 
 _lock = threading.Lock()
-_cache = None        # (the file's stamp, entry)
+_cache = None        # (the library's stamp, entry)
 
 
 def _now() -> str:
@@ -44,36 +44,31 @@ def _entryFrom(row) -> dict:
             'updatedBy': row['updatedBy'], 'updatedAt': row['updatedAt']}
 
 
-def _read(conn):
-    row = conn.execute('SELECT * FROM policies WHERE kind = ? AND scope = ?', (KIND, SCOPE)).fetchone()
+def _read(session):
+    row = policyStore.row(session, KIND, SCOPE)
     return _entryFrom(row) if row is not None else _defaults()
 
 
 def settings() -> dict:
-    """The switch in force, with who set it last. From memory while the file
-    has not moved, through a plain read-only connection."""
+    """The switch in force, with who set it last. From memory while the
+    library has not changed, through a plain read of it as it stands."""
     global _cache
-    path = sleeveRepo.dbPath()
-    stamp = sleeveRepo.fileStamp(path)
+    stamp = dbSession.changeStamp()
     with _lock:
         if stamp is not None and _cache is not None and _cache[0] == stamp:
             return dict(_cache[1])
     entry = None
-    conn = sleeveRepo.readOnly(path) if stamp is not None else None
-    if conn is not None:
-        try:
-            entry = _read(conn)
-        except Exception:                      # noqa: BLE001 - read again the full way
-            entry = None
-        finally:
-            conn.close()
+    if stamp is not None:
+        with dbSession.reading('library') as session:
+            if session is not None:
+                try:
+                    entry = _read(session)
+                except Exception:              # noqa: BLE001 - read again the full way
+                    entry = None
     if entry is None:
-        conn = sleeveRepo.connection()
-        try:
-            stamp = sleeveRepo.fileStamp(path)
-            entry = _read(conn)
-        finally:
-            conn.close()
+        with dbSession.transaction('library', write=False) as session:
+            stamp = dbSession.changeStamp()
+            entry = _read(session)
     with _lock:
         _cache = (stamp, entry)
     return dict(entry)
@@ -94,26 +89,13 @@ def setPwas(open_: bool, user='') -> dict:
     already holds a custom sleeve or portfolio keeps it when they close."""
     if not isinstance(open_, bool):
         raise ValidationError('open', 'Say whether PWAs may: true or false.')
-    conn = sleeveRepo.connection()
-    try:
-        with conn:
-            if _read(conn)['pwas'] == open_:
-                raise ValidationError('settings', 'That is the setting already in force.')
-            top = conn.execute('SELECT COALESCE(MAX(revision), 0) FROM policyHistory WHERE kind = ? '
-                               'AND scope = ?', (KIND, SCOPE)).fetchone()[0]
-            text = json.dumps({'pwas': open_})
-            stamp = _now()
-            note = ('Custom sleeves and custom portfolios opened to PWAs' if open_
-                    else 'Custom sleeves and custom portfolios closed to PWAs')
-            conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, '
-                         'updatedAt) VALUES (?, ?, ?, ?, ?, ?)',
-                         (KIND, SCOPE, text, top + 1, user or '', stamp))
-            conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, '
-                         'at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                         (KIND, SCOPE, top + 1, 'enabled' if open_ else 'disabled', text, note,
-                          user or '', stamp))
-    finally:
-        conn.close()
+    with dbSession.transaction('library') as session:
+        if _read(session)['pwas'] == open_:
+            raise ValidationError('settings', 'That is the setting already in force.')
+        note = ('Custom sleeves and custom portfolios opened to PWAs' if open_
+                else 'Custom sleeves and custom portfolios closed to PWAs')
+        policyStore.write(session, KIND, SCOPE, json.dumps({'pwas': open_}),
+                          'enabled' if open_ else 'disabled', note, user, _now())
     return settings()
 
 

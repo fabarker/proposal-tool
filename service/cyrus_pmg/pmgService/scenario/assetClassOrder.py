@@ -30,7 +30,9 @@ import json
 import re
 import threading
 
-from . import sleeveRepo
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTSleeve, PMGPTSleeveProduct
+
+from . import dbSession, policyStore, sleeveRepo
 from .types import ValidationError
 
 KIND = 'assetClassOrder'
@@ -62,7 +64,7 @@ _KINDS = (('government', 'treasury', 'treasuries', 'sovereign', 'gilt', 'gilts',
           ('private credit', 'direct lending'))
 
 _lock = threading.Lock()
-_cache = None        # (the file's stamp, the catalogue's version, entry)
+_cache = None        # (the library's stamp, the catalogue's version, entry)
 
 
 def _now() -> str:
@@ -116,22 +118,19 @@ def _known(carriers=None) -> dict:
 
     for product in products.all():
         addProduct(product.get('ownCategory') or product.get('category'), product)
-    conn = sleeveRepo.connection()
-    try:
-        rows = conn.execute('SELECT DISTINCT s.category, p.productId FROM sleeves s '
-                            'JOIN sleeveProducts p ON p.sleeveId = s.id '
-                            "WHERE s.deletedAt = ''").fetchall()
-    finally:
-        conn.close()
-    for row in rows:
-        product = products.get(row['productId'])
+    with dbSession.transaction('library', write=False) as session:
+        rows = session.query(PMGPTSleeve.category, PMGPTSleeveProduct.productId).join(
+            PMGPTSleeveProduct, PMGPTSleeveProduct.sleeveId == PMGPTSleeve.id).filter(
+            PMGPTSleeve.deletedAt == '').distinct().all()
+    for category, productId in rows:
+        product = products.get(productId)
         if product:
-            addProduct(row['category'], product)
+            addProduct(category, product)
     return out
 
 
-def _read(conn):
-    row = conn.execute('SELECT * FROM policies WHERE kind = ? AND scope = ?', (KIND, SCOPE)).fetchone()
+def _read(session):
+    row = policyStore.row(session, KIND, SCOPE)
     if row is None:
         return {'saved': {}, 'revision': 0, 'updatedBy': '', 'updatedAt': ''}
     body = json.loads(row['body'])
@@ -142,11 +141,8 @@ def _read(conn):
 
 
 def _stored() -> dict:
-    conn = sleeveRepo.connection()
-    try:
-        return _read(conn)
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        return _read(session)
 
 
 def describe() -> dict:
@@ -155,7 +151,7 @@ def describe() -> dict:
     it, and whether any product carries it now - and the revision."""
     from . import products
     global _cache
-    stamp = (sleeveRepo.fileStamp(sleeveRepo.dbPath()), products.describeSource().get('revision'))
+    stamp = (dbSession.changeStamp(), products.describeSource().get('revision'))
     with _lock:
         if _cache is not None and _cache[0] == stamp:
             return json.loads(json.dumps(_cache[1]))
@@ -231,26 +227,14 @@ def save(categories, base=None, user='', note='') -> dict:
             row.append(name)
         if row:
             clean[category] = row
-    conn = sleeveRepo.connection()
-    try:
-        with conn:
-            now = _read(conn)
-            if base is not None and int(base) != now['revision']:
-                raise sleeveRepo.StaleError('assetClassOrder', 'Someone saved the asset class order since you '
-                                                             'opened it. Reload to see theirs.')
-            if clean == now['saved']:
-                raise ValidationError('categories', 'That is the order already in force.')
-            top = conn.execute('SELECT COALESCE(MAX(revision), 0) FROM policyHistory WHERE kind = ? '
-                               'AND scope = ?', (KIND, SCOPE)).fetchone()[0]
-            moved = sorted(c for c in set(clean) | set(now['saved']) if clean.get(c) != now['saved'].get(c))
-            text = json.dumps({'categories': clean})
-            stamp = _now()
-            words = note or 'Asset class order: ' + ', '.join(moved)
-            conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, updatedAt) '
-                         'VALUES (?, ?, ?, ?, ?, ?)', (KIND, SCOPE, text, top + 1, user or '', stamp))
-            conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) '
-                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                         (KIND, SCOPE, top + 1, 'updated', text, words, user or '', stamp))
-    finally:
-        conn.close()
+    with dbSession.transaction('library') as session:
+        now = _read(session)
+        if base is not None and int(base) != now['revision']:
+            raise sleeveRepo.StaleError('assetClassOrder', 'Someone saved the asset class order since you '
+                                                         'opened it. Reload to see theirs.')
+        if clean == now['saved']:
+            raise ValidationError('categories', 'That is the order already in force.')
+        moved = sorted(c for c in set(clean) | set(now['saved']) if clean.get(c) != now['saved'].get(c))
+        policyStore.write(session, KIND, SCOPE, json.dumps({'categories': clean}), 'updated',
+                          note or 'Asset class order: ' + ', '.join(moved), user, _now())
     return describe()

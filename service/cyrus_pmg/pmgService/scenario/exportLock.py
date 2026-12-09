@@ -24,14 +24,14 @@ import datetime
 import json
 import threading
 
-from . import sleeveRepo
+from . import dbSession, policyStore
 from .types import ValidationError
 
 KIND = 'exportLock'
 SCOPE = '*'
 
 _lock = threading.Lock()
-_cache = None        # (the file's stamp, entry)
+_cache = None        # (the library's stamp, entry)
 
 
 def _now() -> str:
@@ -48,32 +48,29 @@ def _entryFrom(row) -> dict:
             'updatedBy': row['updatedBy'], 'updatedAt': row['updatedAt']}
 
 
-def _read(conn):
-    row = conn.execute('SELECT * FROM policies WHERE kind = ? AND scope = ?', (KIND, SCOPE)).fetchone()
+def _read(session):
+    row = policyStore.row(session, KIND, SCOPE)
     return _entryFrom(row) if row is not None else _defaults()
 
 
 def settings() -> dict:
-    """The switch in force, with who set it last. From memory while the file
-    has not moved, through a plain read-only connection; locked when there is
-    no repository to read."""
+    """The switch in force, with who set it last. From memory while the
+    library has not changed, through a plain read of it as it stands; locked
+    when there is no repository to read."""
     global _cache
-    path = sleeveRepo.dbPath()
-    stamp = sleeveRepo.fileStamp(path)
+    stamp = dbSession.changeStamp()
     if stamp is None:
         return _defaults()
     with _lock:
         if _cache is not None and _cache[0] == stamp:
             return dict(_cache[1])
     entry = None
-    conn = sleeveRepo.readOnly(path)
-    if conn is not None:
-        try:
-            entry = _read(conn)
-        except Exception:                      # noqa: BLE001 - an older file: nothing yet
-            entry = None
-        finally:
-            conn.close()
+    with dbSession.reading('library') as session:
+        if session is not None:
+            try:
+                entry = _read(session)
+            except Exception:                  # noqa: BLE001 - an older file: nothing yet
+                entry = None
     if entry is None:
         entry = _defaults()
     with _lock:
@@ -90,26 +87,13 @@ def setLocked(lock: bool, user='') -> dict:
     """Lock what is delivered from now on, or deliver it open."""
     if not isinstance(lock, bool):
         raise ValidationError('locked', 'Say whether exports are locked: true or false.')
-    conn = sleeveRepo.connection()
-    try:
-        with conn:
-            if _read(conn)['locked'] == lock:
-                raise ValidationError('settings', 'That is the setting already in force.')
-            top = conn.execute('SELECT COALESCE(MAX(revision), 0) FROM policyHistory WHERE kind = ? '
-                               'AND scope = ?', (KIND, SCOPE)).fetchone()[0]
-            text = json.dumps({'locked': lock})
-            stamp = _now()
-            note = ('Exported workbooks and decks locked' if lock
-                    else 'Exported workbooks and decks delivered open to editing')
-            conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, '
-                         'updatedAt) VALUES (?, ?, ?, ?, ?, ?)',
-                         (KIND, SCOPE, text, top + 1, user or '', stamp))
-            conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, '
-                         'at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                         (KIND, SCOPE, top + 1, 'enabled' if lock else 'disabled', text, note,
-                          user or '', stamp))
-    finally:
-        conn.close()
+    with dbSession.transaction('library') as session:
+        if _read(session)['locked'] == lock:
+            raise ValidationError('settings', 'That is the setting already in force.')
+        note = ('Exported workbooks and decks locked' if lock
+                else 'Exported workbooks and decks delivered open to editing')
+        policyStore.write(session, KIND, SCOPE, json.dumps({'locked': lock}),
+                          'enabled' if lock else 'disabled', note, user, _now())
     global _cache
     with _lock:
         _cache = None

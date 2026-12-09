@@ -18,7 +18,7 @@ move. These are words for the client, not the analytics' own ratios (the
 bake's per-asset figures hedge private assets where this says they are not).
 
 Storage: a table saved while the repository could edit it stays in force,
-in the ``policies`` table (sleeveRepo) under the kind 'fxHedging' and the
+in the ``policies`` table (policyStore) under the kind 'fxHedging' and the
 one scope '*': {ratios: {policy: {group: pct}}}, its saves in
 ``policyHistory``. Where none was saved the table above is in force, at
 revision 0.
@@ -29,7 +29,7 @@ from __future__ import annotations
 import json
 import threading
 
-from . import sleeveRepo
+from . import dbSession, policyStore
 from .types import ValidationError
 
 KIND = 'fxHedging'
@@ -53,7 +53,7 @@ SEED = {
 }
 
 _lock = threading.Lock()
-_cache = None        # (the file's stamp, entry)
+_cache = None        # (the library's stamp, entry)
 
 
 def policies() -> list:
@@ -76,8 +76,8 @@ def _full(ratios) -> dict:
     return out
 
 
-def _read(conn) -> dict:
-    row = conn.execute('SELECT * FROM policies WHERE kind = ? AND scope = ?', (KIND, SCOPE)).fetchone()
+def _read(session) -> dict:
+    row = policyStore.row(session, KIND, SCOPE)
     if row is None:
         return {'ratios': _full(None), 'revision': 0, 'updatedBy': '', 'updatedAt': ''}
     return {'ratios': _full(json.loads(row['body']).get('ratios')), 'revision': row['revision'],
@@ -85,18 +85,15 @@ def _read(conn) -> dict:
 
 
 def current() -> dict:
-    """The table in force. From memory while the file has not moved."""
+    """The table in force. From memory while the library has not changed."""
     global _cache
-    stamp = sleeveRepo.fileStamp(sleeveRepo.dbPath())
+    stamp = dbSession.changeStamp()
     with _lock:
         if stamp is not None and _cache is not None and _cache[0] == stamp:
             return json.loads(json.dumps(_cache[1]))
-    conn = sleeveRepo.connection()
-    try:
-        stamp = sleeveRepo.fileStamp(sleeveRepo.dbPath())
-        entry = _read(conn)
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        stamp = dbSession.changeStamp()
+        entry = _read(session)
     with _lock:
         _cache = (stamp, entry)
     return json.loads(json.dumps(entry))

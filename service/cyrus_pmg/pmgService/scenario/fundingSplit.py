@@ -43,11 +43,12 @@ built with; the register records it (proposalRegister, schema 4).
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
 import threading
 
-from . import sleeveRepo, universe
+from . import dbSession, policyStore, sleeveRepo, universe
 from .types import ValidationError
 
 KIND = 'funding'
@@ -195,39 +196,33 @@ def _note(note) -> str:
 
 # --------------------------------------------------------------- storage ---
 
-def _row(conn, scope):
-    return conn.execute('SELECT * FROM policies WHERE kind = ? AND scope = ?',
-                        (KIND, scope)).fetchone()
+def _row(session, scope):
+    return policyStore.row(session, KIND, scope)
 
 
-def _seedHouse(conn) -> None:
+def _seedHouse() -> None:
     """The default split's baseline, once - race-safe the way the library's
-    seed is (sleeveRepo._seedOnce): asked again inside a write transaction."""
-    if _row(conn, HOUSE) is not None:
-        return
-    conn.commit()
-    conn.execute('BEGIN IMMEDIATE')
-    try:
-        if _row(conn, HOUSE) is None:
-            body = json.dumps([{'category': c, 'weightPct': w} for c, w in BASELINE])
-            stamp = _now()
-            conn.execute('INSERT INTO policies (kind, scope, body, revision, updatedBy, updatedAt) '
-                         'VALUES (?, ?, ?, 1, ?, ?)', (KIND, HOUSE, body, 'system', stamp))
-            conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, '
-                         'actor, at) VALUES (?, ?, 1, ?, ?, ?, ?, ?)',
-                         (KIND, HOUSE, 'baseline', body,
-                          'The original split: a third in Investment Grade Fixed Income, two thirds in Public Equity',
-                          'system', stamp))
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+    seed is: asked again inside a write transaction."""
+    with dbSession.transaction('library') as session:
+        if _row(session, HOUSE) is None:
+            policyStore.write(
+                session, KIND, HOUSE, json.dumps([{'category': c, 'weightPct': w} for c, w in BASELINE]),
+                'baseline',
+                'The original split: a third in Investment Grade Fixed Income, two thirds in Public Equity',
+                'system', _now())
 
 
-def _connect():
-    conn = sleeveRepo.connection()
-    _seedHouse(conn)
-    return conn
+@contextlib.contextmanager
+def _session(write=False):
+    """A session on the library with the default split's baseline in place:
+    written first, in a transaction of its own, where it is not there yet."""
+    with dbSession.transaction('library', write=write) as session:
+        if _row(session, HOUSE) is not None:
+            yield session
+            return
+    _seedHouse()
+    with dbSession.transaction('library', write=write) as session:
+        yield session
 
 
 def _entry(row, inherited=False) -> dict:
@@ -237,37 +232,29 @@ def _entry(row, inherited=False) -> dict:
 
 
 def _splits() -> dict:
-    """Every split on the file by scope, from memory while the file has not
-    moved (sleeveRepo.fileStamp, which every committed write changes): the
-    schema asks on every open and every mandate change, so it reads through
-    a plain read-only connection, not the full one that checks the schema
-    and every seed. A file without the default split yet goes the full way,
+    """Every split in the library by scope, from memory while the library
+    has not changed (its stamp, which every committed write moves): the
+    schema asks on every open and every mandate change, so it reads the
+    library as it stands, not through the session that checks the schema and
+    every seed. A library without the default split yet goes the full way,
     which writes it."""
     global _splitsCache
-    path = sleeveRepo.dbPath()
-    stamp = sleeveRepo.fileStamp(path)
+    stamp = dbSession.changeStamp()
     with _lock:
         if stamp is not None and _splitsCache is not None and _splitsCache[0] == stamp:
             return _splitsCache[1]
     found = None
     if stamp is not None:
-        conn = sleeveRepo.readOnly(path)
-        if conn is not None:
-            try:
-                rows = conn.execute('SELECT * FROM policies WHERE kind = ?', (KIND,)).fetchall()
-                found = {r['scope']: _entry(r) for r in rows}
-            except Exception:                  # noqa: BLE001 - read again the full way
-                found = None
-            finally:
-                conn.close()
+        with dbSession.reading('library') as session:
+            if session is not None:
+                try:
+                    found = {r['scope']: _entry(r) for r in policyStore.rows(session, KIND)}
+                except Exception:              # noqa: BLE001 - read again the full way
+                    found = None
     if not found or HOUSE not in found:
-        conn = _connect()
-        try:
-            stamp = sleeveRepo.fileStamp(path)
-            rows = conn.execute('SELECT * FROM policies WHERE kind = ?', (KIND,)).fetchall()
-            found = {r['scope']: _entry(r) for r in rows}
-        finally:
-            conn.close()
+        with _session() as session:
+            stamp = dbSession.changeStamp()
+            found = {r['scope']: _entry(r) for r in policyStore.rows(session, KIND)}
     with _lock:
         _splitsCache = (stamp, found)
     return found
@@ -299,47 +286,27 @@ def summary(variant=None) -> dict:
 def describe() -> dict:
     """Everything the console shows: the default split, every override, the
     categories and whether each may hold the money, and the types."""
-    conn = _connect()
-    try:
-        rows = conn.execute('SELECT * FROM policies WHERE kind = ? ORDER BY scope',
-                            (KIND,)).fetchall()
-        byScope = {r['scope']: _entry(r) for r in rows}
-        return {'house': byScope.get(HOUSE),
-                'overrides': {s: e for s, e in byScope.items() if s != HOUSE},
-                'variants': list(sleeveRepo.VARIANTS), 'eligible': eligible(),
-                'places': PLACES, 'maxDestinations': MAX_DESTINATIONS}
-    finally:
-        conn.close()
+    with _session() as session:
+        byScope = {r['scope']: _entry(r) for r in policyStore.rows(session, KIND)}
+    return {'house': byScope.get(HOUSE),
+            'overrides': {s: e for s, e in byScope.items() if s != HOUSE},
+            'variants': list(sleeveRepo.VARIANTS), 'eligible': eligible(),
+            'places': PLACES, 'maxDestinations': MAX_DESTINATIONS}
 
 
 def history(scope) -> list:
     """Every revision of one scope's split, newest first."""
     scope = _scope(scope)
-    conn = _connect()
-    try:
-        rows = conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? '
-                            'ORDER BY revision DESC', (KIND, scope)).fetchall()
-        return [{'scope': r['scope'], 'revision': r['revision'], 'action': r['action'],
-                 'destinations': json.loads(r['body']) if r['body'] else None,
-                 'note': r['note'], 'actor': r['actor'], 'at': r['at']} for r in rows]
-    finally:
-        conn.close()
+    with _session() as session:
+        rows = policyStore.history(session, KIND, scope)
+    return [{'scope': r['scope'], 'revision': r['revision'], 'action': r['action'],
+             'destinations': json.loads(r['body']) if r['body'] else None,
+             'note': r['note'], 'actor': r['actor'], 'at': r['at']} for r in reversed(rows)]
 
 
-def _write(conn, scope, destinations, action, note, user) -> None:
+def _write(session, scope, destinations, action, note, user) -> None:
     """Put *destinations* in force for *scope* as a new revision."""
-    top = conn.execute('SELECT COALESCE(MAX(revision), 0) FROM policyHistory WHERE kind = ? '
-                       'AND scope = ?', (KIND, scope)).fetchone()[0]
-    revision = top + 1
-    body = json.dumps(destinations)
-    stamp = _now()
-    # REPLACE rather than an upsert: the server's SQLite may predate 3.24
-    conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, '
-                 'updatedAt) VALUES (?, ?, ?, ?, ?, ?)',
-                 (KIND, scope, body, revision, user or '', stamp))
-    conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) '
-                 'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                 (KIND, scope, revision, action, body, note, user or '', stamp))
+    policyStore.write(session, KIND, scope, json.dumps(destinations), action, note, user, _now())
 
 
 def save(scope, destinations, note, user='') -> dict:
@@ -349,16 +316,12 @@ def save(scope, destinations, note, user='') -> dict:
     scope = _scope(scope)
     cleaned = normalise(destinations)
     note = _note(note)
-    conn = _connect()
-    try:
-        with conn:
-            existing = _row(conn, scope)
-            if existing is not None and json.loads(existing['body']) == cleaned:
-                raise ValidationError('destinations', 'That is the split already in force.')
-            _write(conn, scope, cleaned, 'updated', note, user)
-        return _entry(_row(conn, scope))
-    finally:
-        conn.close()
+    with _session(write=True) as session:
+        existing = _row(session, scope)
+        if existing is not None and json.loads(existing['body']) == cleaned:
+            raise ValidationError('destinations', 'That is the split already in force.')
+        _write(session, scope, cleaned, 'updated', note, user)
+        return _entry(_row(session, scope))
 
 
 def removeOverride(scope, note, user='') -> dict:
@@ -368,20 +331,13 @@ def removeOverride(scope, note, user='') -> dict:
     if scope == HOUSE:
         raise ValidationError('scope', 'The default split cannot be removed, only changed.')
     note = _note(note)
-    conn = _connect()
-    try:
-        with conn:
-            if _row(conn, scope) is None:
-                raise ValidationError('scope', '{} has no override to remove.'.format(scope))
-            top = conn.execute('SELECT MAX(revision) FROM policyHistory WHERE kind = ? AND '
-                               'scope = ?', (KIND, scope)).fetchone()[0]
-            conn.execute('DELETE FROM policies WHERE kind = ? AND scope = ?', (KIND, scope))
-            conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, '
-                         'actor, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                         (KIND, scope, top + 1, 'removed', '', note, user or '', _now()))
-        return _entry(_row(conn, HOUSE), inherited=True)
-    finally:
-        conn.close()
+    with _session(write=True) as session:
+        if _row(session, scope) is None:
+            raise ValidationError('scope', '{} has no override to remove.'.format(scope))
+        top = policyStore.top(session, KIND, scope)
+        policyStore.remove(session, KIND, scope)
+        policyStore.record(session, KIND, scope, top + 1, 'removed', '', note, user, _now())
+        return _entry(_row(session, HOUSE), inherited=True)
 
 
 def revert(scope, revision, note, user='') -> dict:
@@ -389,23 +345,18 @@ def revert(scope, revision, note, user='') -> dict:
     revision - the restore is itself on the record."""
     scope = _scope(scope)
     note = _note(note)
-    conn = _connect()
-    try:
-        with conn:
-            row = conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? AND '
-                               'revision = ?', (KIND, scope, int(revision))).fetchone()
-            if row is None:
-                raise ValidationError('revision', 'There is no revision {} of this split.'.format(
-                    revision))
-            if not row['body']:
-                raise ValidationError('revision', 'Revision {} removed the override; there is '
-                                      'no split in it to restore.'.format(revision))
-            # re-validated: the universe may have moved since it was saved
-            cleaned = normalise(json.loads(row['body']))
-            existing = _row(conn, scope)
-            if existing is not None and json.loads(existing['body']) == cleaned:
-                raise ValidationError('revision', 'That split is already in force.')
-            _write(conn, scope, cleaned, 'reverted', note, user)
-        return _entry(_row(conn, scope))
-    finally:
-        conn.close()
+    with _session(write=True) as session:
+        row = policyStore.revision(session, KIND, scope, int(revision))
+        if row is None:
+            raise ValidationError('revision', 'There is no revision {} of this split.'.format(
+                revision))
+        if not row['body']:
+            raise ValidationError('revision', 'Revision {} removed the override; there is '
+                                  'no split in it to restore.'.format(revision))
+        # re-validated: the universe may have moved since it was saved
+        cleaned = normalise(json.loads(row['body']))
+        existing = _row(session, scope)
+        if existing is not None and json.loads(existing['body']) == cleaned:
+            raise ValidationError('revision', 'That split is already in force.')
+        _write(session, scope, cleaned, 'reverted', note, user)
+        return _entry(_row(session, scope))

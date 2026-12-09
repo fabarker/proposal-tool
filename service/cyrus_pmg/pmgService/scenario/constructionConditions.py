@@ -46,11 +46,10 @@ from __future__ import annotations
 
 import datetime
 import json
-import os
 import re
 import threading
 
-from . import sleeveRepo
+from . import dbSession, policyStore, sleeveRepo
 from .types import ValidationError
 
 KIND = 'constructionConditions'
@@ -78,9 +77,8 @@ def _text(value) -> str:
 
 # --------------------------------------------------------------- storage ---
 
-def _row(conn):
-    return conn.execute('SELECT * FROM policies WHERE kind = ? AND scope = ?',
-                        (KIND, SCOPE)).fetchone()
+def _row(session):
+    return policyStore.row(session, KIND, SCOPE)
 
 
 def _parse(text) -> dict:
@@ -95,31 +93,30 @@ def _empty() -> dict:
 
 
 _lock = threading.Lock()
-_cache = None            # (file stamp, the row as read, or None for none)
+_cache = None            # (the library's stamp, the row as read, or None for none)
 
 
-def _stored(path):
-    """The row in force as plain values, read through a plain read-only
-    connection and kept against the file's stamp, as the notices are: the
-    schema carries the conditions and is read on every change a PWA makes."""
+def _stored():
+    """The row in force as plain values, read from the library as it stands
+    and kept against its stamp, as the notices are: the schema carries the
+    conditions and is read on every change a PWA makes. None when there is
+    no library to read."""
     global _cache
-    stamp = sleeveRepo.fileStamp(path)
+    stamp = dbSession.changeStamp()
     if stamp is None:
         return None
     with _lock:
         if _cache is not None and _cache[0] == stamp:
             return _cache[1]
     found = None
-    conn = sleeveRepo.readOnly(path)
-    if conn is not None:
-        try:
-            row = _row(conn)
-            found = ({k: row[k] for k in ('body', 'revision', 'updatedBy', 'updatedAt')}
-                     if row is not None else None)
-        except Exception:                      # noqa: BLE001 - an older file: nothing yet
-            found = None
-        finally:
-            conn.close()
+    with dbSession.reading('library') as session:
+        if session is not None:
+            try:
+                row = _row(session)
+                found = ({k: row[k] for k in ('body', 'revision', 'updatedBy', 'updatedAt')}
+                         if row is not None else None)
+            except Exception:                  # noqa: BLE001 - an older file: nothing yet
+                found = None
     with _lock:
         _cache = (stamp, found)
     return found
@@ -135,8 +132,7 @@ def current() -> dict:
     """The list in force: {revision, conditions, nextId, updatedBy,
     updatedAt}, a fresh copy on every call. Revision 0 is the empty list,
     before the first save. A read never writes."""
-    path = sleeveRepo.dbPath()
-    row = _stored(path) if os.path.exists(path) else None
+    row = _stored()
     if row is not None:
         return dict(_parse(row['body']), revision=row['revision'], updatedBy=row['updatedBy'],
                     updatedAt=row['updatedAt'])
@@ -479,28 +475,18 @@ def _note(note) -> str:
     return note
 
 
-def _write(conn, body, action, note, user, stamp=None) -> None:
-    top = conn.execute('SELECT COALESCE(MAX(revision), 0) FROM policyHistory WHERE kind = ? '
-                       'AND scope = ?', (KIND, SCOPE)).fetchone()[0]
-    revision = top + 1
-    text = json.dumps(body)
-    stamp = stamp or _now()
-    conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, '
-                 'updatedAt) VALUES (?, ?, ?, ?, ?, ?)',
-                 (KIND, SCOPE, text, revision, user or '', stamp))
-    conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) '
-                 'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                 (KIND, SCOPE, revision, action, text, note, user or '', stamp))
+def _write(session, body, action, note, user, stamp=None) -> None:
+    policyStore.write(session, KIND, SCOPE, json.dumps(body), action, note, user, stamp or _now())
 
 
-def _refuseStale(conn, base) -> None:
+def _refuseStale(session, base) -> None:
     if base is None:
         return
     try:
         base = int(base)
     except (TypeError, ValueError):
         raise ValidationError('base', 'The revision the change was made against is a number.')
-    row = _row(conn)
+    row = _row(session)
     now = row['revision'] if row is not None else 0
     if now != base:
         raise sleeveRepo.StaleError(
@@ -508,8 +494,8 @@ def _refuseStale(conn, base) -> None:
             'change.'.format((row['updatedBy'] if row is not None else '') or 'someone'))
 
 
-def _previous(conn) -> dict:
-    existing = _row(conn)
+def _previous(session) -> dict:
+    existing = _row(session)
     return _parse(existing['body']) if existing is not None else _empty()
 
 
@@ -521,24 +507,16 @@ def save(body, note='', user='', base=None) -> dict:
     between (*base*) or nothing would change."""
     note = _note(note)
     catalogue = vocabulary()
-    conn = sleeveRepo.connection()
     try:
-        conn.commit()
-        conn.execute('BEGIN IMMEDIATE')
-        try:
-            _refuseStale(conn, base)
-            previous = _previous(conn)
+        with dbSession.transaction('library') as session:
+            _refuseStale(session, base)
+            previous = _previous(session)
             cleaned = normalise(body, previous, catalogue)
             if cleaned['conditions'] == previous['conditions']:
                 raise ValidationError('conditions', 'Those are the conditions already in force.')
-            _write(conn, cleaned, 'updated', note, user)
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
+            _write(session, cleaned, 'updated', note, user)
         return current()
     finally:
-        conn.close()
         _forget()
 
 
@@ -587,12 +565,8 @@ def _changes(before, after, names) -> list:
 def history() -> list:
     """Every revision, newest first, each with what it changed."""
     names = _names()
-    conn = sleeveRepo.connection()
-    try:
-        rows = conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? '
-                            'ORDER BY revision', (KIND, SCOPE)).fetchall()
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        rows = policyStore.history(session, KIND, SCOPE)
     out, previous = [], _empty() if rows else None
     top = rows[-1]['revision'] if rows else None
     for r in rows:
@@ -610,21 +584,17 @@ def revert(revision, note='', user='', base=None) -> dict:
     is still never given to another."""
     note = _note(note)
     catalogue = vocabulary()
-    conn = sleeveRepo.connection()
     try:
-        conn.commit()
-        conn.execute('BEGIN IMMEDIATE')
-        try:
-            _refuseStale(conn, base)
+        with dbSession.transaction('library') as session:
+            _refuseStale(session, base)
             try:
                 number = int(revision)
             except (TypeError, ValueError):
                 raise ValidationError('revision', 'Name the revision by its number.')
-            row = conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? AND '
-                               'revision = ?', (KIND, SCOPE, number)).fetchone()
+            row = policyStore.revision(session, KIND, SCOPE, number)
             if row is None:
                 raise ValidationError('revision', 'There is no revision {} of the conditions.'.format(number))
-            previous = _previous(conn)
+            previous = _previous(session)
             wanted = _parse(row['body'])
             # a condition, or an answer, removed since may come back with its own id
             held = {q['id']: q for q in previous['conditions']}
@@ -638,22 +608,16 @@ def revert(revision, note='', user='', base=None) -> dict:
             # an answer's id is never given to another, whatever revision the
             # condition comes back from: the highest any revision reached
             reached = {}
-            for past in conn.execute('SELECT body FROM policyHistory WHERE kind = ? AND scope = ?',
-                                     (KIND, SCOPE)):
+            for past in policyStore.history(session, KIND, SCOPE):
                 for q in _parse(past['body'])['conditions']:
                     reached[q['id']] = max(reached.get(q['id'], 1), int(q.get('nextAnswer') or 1))
             for q in cleaned['conditions']:
                 q['nextAnswer'] = max(q['nextAnswer'], reached.get(q['id'], 1))
             if cleaned['conditions'] == previous['conditions']:
                 raise ValidationError('revision', 'Those conditions are already in force.')
-            _write(conn, cleaned, 'reverted', note or 'Restored revision {}'.format(number), user)
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
+            _write(session, cleaned, 'reverted', note or 'Restored revision {}'.format(number), user)
         return current()
     finally:
-        conn.close()
         _forget()
 
 
@@ -668,8 +632,8 @@ def describe() -> dict:
 
 # ------------------------------------------- kept in step with the product ---
 
-def keepInStep(conn, before, after, user, stamp, write=True) -> list:
-    """Called inside a product's own save, on its connection, with the
+def keepInStep(session, before, after, user, stamp, write=True) -> list:
+    """Called inside a product's own save, in its transaction, with the
     product as it stood and as it is about to be stored: the product's
     condition must still have a mandate for every answer. One whose code or
     ISIN was only renamed carries the condition with it, as a revision of the
@@ -679,7 +643,7 @@ def keepInStep(conn, before, after, user, stamp, write=True) -> list:
     from . import products
     if not before or not after:
         return []
-    table = _previous(conn)
+    table = _previous(session)
     condition = next((q for q in table['conditions'] if q['productId'] == after.get('productId')), None)
     if condition is None:
         return []
@@ -717,6 +681,6 @@ def keepInStep(conn, before, after, user, stamp, write=True) -> list:
             answer['target'] = new
     said = list(dict.fromkeys(said))
     if write:
-        _write(conn, table, 'updated', '{} of {}: {}'.format(
+        _write(session, table, 'updated', '{} of {}: {}'.format(
             what.capitalize(), after.get('name') or after.get('productId'), '; '.join(said)), user, stamp)
     return said

@@ -62,13 +62,13 @@ from __future__ import annotations
 
 import datetime
 import json
-import os
 import re
-import sqlite3
 import threading
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from . import rules as R
-from . import sleeveRepo, universe
+from . import dbSession, policyStore, sleeveRepo, universe
 from .types import ValidationError
 
 KIND = 'overlay'
@@ -510,9 +510,8 @@ def warnings(ruleList, variants) -> list:
 
 # --------------------------------------------------------------- storage ---
 
-def _row(conn, scope):
-    return conn.execute('SELECT * FROM policies WHERE kind = ? AND scope = ?',
-                        (KIND, scope)).fetchone()
+def _row(session, scope):
+    return policyStore.row(session, KIND, scope)
 
 
 def seed(conn) -> None:
@@ -543,27 +542,7 @@ def seed(conn) -> None:
         raise
 
 
-def _connect():
-    # sleeveRepo's connection seeds the list itself (schema 6)
-    return sleeveRepo.connection()
-
-
-_readCache = None            # (stamp, {scope: row fields})
-
-
-def _stamp(path):
-    """What identifies one state of the file: its identity, size and
-    modification time, and SQLite's own file change counter (header offset
-    24), which every committed write increments - the counter is what a
-    coarse or cached modification time on a network share cannot hide."""
-    try:
-        st = os.stat(path)
-        with open(path, 'rb') as handle:
-            header = handle.read(28)
-    except OSError:
-        return None
-    counter = int.from_bytes(header[24:28], 'big') if len(header) >= 28 else -1
-    return (path, st.st_ino, st.st_size, st.st_mtime_ns, counter)
+_readCache = None            # (the library's stamp, {scope: row fields})
 
 
 def _forget() -> None:
@@ -576,38 +555,31 @@ def _forget() -> None:
 def _readPolicies():
     """Every overlay list, ``{scope: row}``, read the cheap way: the schema
     is assembled on every basis and mandate change and must stay cheap
-    (test_baked_adapter), and a full connection runs the repository's
-    migration and schema script each time. The lists are kept in memory
-    against ``_stamp`` - taken BEFORE the read, so a write landing during it
-    makes the next read look again rather than keep a stale answer - and
-    re-read through a plain read-only connection when the file has moved. A
-    file without the default list yet - never opened since the upgrade - goes
-    through the full connection, which seeds it."""
+    (test_baked_adapter), and making the library ready is not. The lists are
+    kept in memory against the library's stamp - taken BEFORE the read, so a
+    write landing during it makes the next read look again rather than keep
+    a stale answer - and re-read from the library as it stands when it has
+    changed. A library without the default list yet - never opened since the
+    upgrade - is made ready again, which seeds it."""
     global _readCache
-    path = sleeveRepo.dbPath()
-    stamp = _stamp(path)
+    stamp = dbSession.changeStamp()
     with _lock:
         if stamp is not None and _readCache is not None and _readCache[0] == stamp:
             return dict(_readCache[1])
     rows = None
     if stamp is not None:
-        try:
-            conn = sqlite3.connect('file:{}?mode=ro'.format(path), uri=True, timeout=10)
-            conn.row_factory = sqlite3.Row
-            try:
-                rows = conn.execute('SELECT * FROM policies WHERE kind = ?', (KIND,)).fetchall()
-            finally:
-                conn.close()
-        except sqlite3.Error:
-            rows = None
+        with dbSession.reading('library') as session:
+            if session is not None:
+                try:
+                    rows = policyStore.rows(session, KIND)
+                except SQLAlchemyError:
+                    rows = None
     if not rows or not any(r['scope'] == HOUSE for r in rows):
-        conn = _connect()
-        try:
-            stamp = _stamp(path)
-            rows = conn.execute('SELECT * FROM policies WHERE kind = ?', (KIND,)).fetchall()
-        finally:
-            conn.close()
-    found = {r['scope']: {k: r[k] for k in r.keys()} for r in rows}
+        dbSession.ensureSchema('library', again=True)
+        with dbSession.transaction('library', write=False) as session:
+            stamp = dbSession.changeStamp()
+            rows = policyStore.rows(session, KIND)
+    found = {r['scope']: dict(r) for r in rows}
     with _lock:
         _readCache = (stamp, found)
     return dict(found)
@@ -618,10 +590,8 @@ def _entry(row, inherited=False) -> dict:
             'updatedBy': row['updatedBy'], 'updatedAt': row['updatedAt'], 'inherited': inherited}
 
 
-def _overrides(conn) -> dict:
-    rows = conn.execute('SELECT * FROM policies WHERE kind = ? AND scope != ?',
-                        (KIND, HOUSE)).fetchall()
-    return {r['scope']: _entry(r) for r in rows}
+def _overrides(session) -> dict:
+    return {r['scope']: _entry(r) for r in policyStore.rows(session, KIND, without=HOUSE)}
 
 
 def current(variant=None, entity=None) -> dict:
@@ -793,15 +763,10 @@ def history(scope) -> list:
     its own, the default list it was taken from - and, for a restore, which
     revision it brought back."""
     scope = _scope(scope)
-    conn = _connect()
-    try:
-        rows = conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? '
-                            'ORDER BY revision', (KIND, scope)).fetchall()
-        houseRows = [] if scope == HOUSE else conn.execute(
-            'SELECT id, body FROM policyHistory WHERE kind = ? AND scope = ? ORDER BY id',
-            (KIND, HOUSE)).fetchall()
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        rows = policyStore.history(session, KIND, scope)
+        houseRows = [] if scope == HOUSE else sorted(policyStore.history(session, KIND, HOUSE),
+                                                    key=lambda h: h['id'])
 
     def houseAt(rowId):
         body = None
@@ -842,54 +807,34 @@ def history(scope) -> list:
 
 # ---------------------------------------------------------------- writes ---
 
-def _write(conn, scope, ruleList, action, note, user) -> None:
-    top = conn.execute('SELECT COALESCE(MAX(revision), 0) FROM policyHistory WHERE kind = ? '
-                       'AND scope = ?', (KIND, scope)).fetchone()[0]
-    revision = top + 1
-    body = json.dumps(ruleList)
-    stamp = _now()
-    # REPLACE rather than an upsert: the server's SQLite may predate 3.24
-    conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, '
-                 'updatedAt) VALUES (?, ?, ?, ?, ?, ?)',
-                 (KIND, scope, body, revision, user or '', stamp))
-    conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) '
-                 'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                 (KIND, scope, revision, action, body, note, user or '', stamp))
+def _write(session, scope, ruleList, action, note, user) -> None:
+    policyStore.write(session, KIND, scope, json.dumps(ruleList), action, note, user, _now())
 
 
 def _writing(work):
-    """Run *work(conn)* holding the file's write lock from its first read to
-    its commit (BEGIN IMMEDIATE), so a save's checks and its revision are
-    one step. The cached lists are dropped after."""
-    conn = _connect()
+    """Run *work(session)* holding the library's write lock from its first
+    read to its commit, so a save's checks and its revision are one step.
+    The cached lists are dropped after."""
     try:
-        conn.commit()
-        conn.execute('BEGIN IMMEDIATE')
-        try:
-            result = work(conn)
-            conn.commit()
-        except BaseException:
-            conn.rollback()
-            raise
-        return result
+        with dbSession.transaction('library') as session:
+            return work(session)
     finally:
-        conn.close()
         _forget()
 
 
-def _inForce(conn, scope):
+def _inForce(session, scope):
     """The row in force for *scope* - its own, or the default row - and
     whether it is the default row standing in."""
-    own = _row(conn, scope)
+    own = _row(session, scope)
     if own is not None:
         return own, False
-    return _row(conn, HOUSE), scope != HOUSE
+    return _row(session, HOUSE), scope != HOUSE
 
 
-def _refuseStale(conn, scope, base) -> None:
+def _refuseStale(session, scope, base) -> None:
     if base is None:
         return
-    row, _ = _inForce(conn, scope)
+    row, _ = _inForce(session, scope)
     if (row['scope'], row['revision']) != base:
         raise StaleError(
             'base', 'The overlay rules for {} were changed by {} at {} since you opened them '
@@ -910,18 +855,18 @@ def save(scope, ruleList, note, user='', base=None) -> dict:
     note = _note(note)
     base = _base(base)
 
-    def work(conn):
-        _refuseStale(conn, scope, base)
-        overrides = _overrides(conn)
+    def work(session):
+        _refuseStale(session, scope, base)
+        overrides = _overrides(session)
         variants = _variantsFor(scope, overrides)
-        row, _ = _inForce(conn, scope)
+        row, _ = _inForce(session, scope)
         inForce = json.loads(row['body'])
-        existing = _row(conn, scope)
+        existing = _row(session, scope)
         if existing is not None and json.loads(existing['body']) == cleaned:
             raise ValidationError('rules', 'Those are the rules already in force.')
         _refuseShortfalls(cleaned, variants, scope, inForce)
-        _write(conn, scope, cleaned, 'updated', note, user)
-        return _entry(_row(conn, scope)), variants
+        _write(session, scope, cleaned, 'updated', note, user)
+        return _entry(_row(session, scope)), variants
 
     entry, variants = _writing(work)
     return {'entry': entry, 'warnings': warnings(cleaned, variants)}
@@ -937,20 +882,17 @@ def removeOverride(scope, note, user='', base=None) -> dict:
     note = _note(note)
     base = _base(base)
 
-    def work(conn):
-        _refuseStale(conn, scope, base)
-        if _row(conn, scope) is None:
+    def work(session):
+        _refuseStale(session, scope, base)
+        if _row(session, scope) is None:
             raise ValidationError('scope', '{} has no list of its own to remove.'.format(scope))
-        house = json.loads(_row(conn, HOUSE)['body'])
+        house = json.loads(_row(session, HOUSE)['body'])
         # back on the default list, the type must be able to fund it
         _refuseShortfalls(house, [scope], scope)
-        top = conn.execute('SELECT MAX(revision) FROM policyHistory WHERE kind = ? AND '
-                           'scope = ?', (KIND, scope)).fetchone()[0]
-        conn.execute('DELETE FROM policies WHERE kind = ? AND scope = ?', (KIND, scope))
-        conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, '
-                     'actor, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                     (KIND, scope, top + 1, 'removed', '', note, user or '', _now()))
-        return _entry(_row(conn, HOUSE), inherited=True)
+        top = policyStore.top(session, KIND, scope)
+        policyStore.remove(session, KIND, scope)
+        policyStore.record(session, KIND, scope, top + 1, 'removed', '', note, user, _now())
+        return _entry(_row(session, HOUSE), inherited=True)
 
     return _writing(work)
 
@@ -965,24 +907,23 @@ def revert(scope, revision, note, user='', base=None) -> dict:
     if isinstance(revision, bool) or not isinstance(revision, int):
         raise ValidationError('revision', 'Choose a revision to restore.')
 
-    def work(conn):
-        _refuseStale(conn, scope, base)
-        row = conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? AND '
-                           'revision = ?', (KIND, scope, revision)).fetchone()
+    def work(session):
+        _refuseStale(session, scope, base)
+        row = policyStore.revision(session, KIND, scope, revision)
         if row is None:
             raise ValidationError('revision', 'There is no revision {} of this list.'.format(revision))
         if not row['body']:
             raise ValidationError('revision', 'Revision {} removed the list; there are no rules in '
                                   'it to restore.'.format(revision))
         cleaned = normalise(json.loads(row['body']))
-        existing = _row(conn, scope)
+        existing = _row(session, scope)
         if existing is not None and json.loads(existing['body']) == cleaned:
             raise ValidationError('revision', 'Those rules are already in force.')
-        inForce = json.loads(_inForce(conn, scope)[0]['body'])
-        variants = _variantsFor(scope, _overrides(conn))
+        inForce = json.loads(_inForce(session, scope)[0]['body'])
+        variants = _variantsFor(scope, _overrides(session))
         _refuseShortfalls(cleaned, variants, scope, inForce)
-        _write(conn, scope, cleaned, 'reverted', note, user)
-        return _entry(_row(conn, scope)), variants, cleaned
+        _write(session, scope, cleaned, 'reverted', note, user)
+        return _entry(_row(session, scope)), variants, cleaned
 
     entry, variants, cleaned = _writing(work)
     return {'entry': entry, 'warnings': warnings(cleaned, variants)}

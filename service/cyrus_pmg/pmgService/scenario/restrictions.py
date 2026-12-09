@@ -24,11 +24,10 @@ from __future__ import annotations
 
 import datetime
 import json
-import os
 import re
 import threading
 
-from . import sleeveRepo
+from . import dbSession, policyStore, sleeveRepo
 from .types import ValidationError
 
 KIND = 'restrictions'
@@ -57,9 +56,8 @@ def _seeded() -> dict:
 
 # --------------------------------------------------------------- storage ---
 
-def _row(conn):
-    return conn.execute('SELECT * FROM policies WHERE kind = ? AND scope = ?',
-                        (KIND, SCOPE)).fetchone()
+def _row(session):
+    return policyStore.row(session, KIND, SCOPE)
 
 
 def _parse(text) -> dict:
@@ -69,30 +67,28 @@ def _parse(text) -> dict:
 
 
 _lock = threading.Lock()
-_cache = None            # (file stamp, the row as read, or None for none)
+_cache = None            # (the library's stamp, the row as read, or None for none)
 
 
-def _stored(path):
-    """The row in force as plain values, kept against the file's stamp: the
-    account card reads the list on every lookup."""
+def _stored():
+    """The row in force as plain values, kept against the library's stamp:
+    the account card reads the list on every lookup."""
     global _cache
-    stamp = sleeveRepo.fileStamp(path)
+    stamp = dbSession.changeStamp()
     if stamp is None:
         return None
     with _lock:
         if _cache is not None and _cache[0] == stamp:
             return _cache[1]
     found = None
-    conn = sleeveRepo.readOnly(path)
-    if conn is not None:
-        try:
-            row = _row(conn)
-            found = ({k: row[k] for k in ('body', 'revision', 'updatedBy', 'updatedAt')}
-                     if row is not None else None)
-        except Exception:                      # noqa: BLE001 - an older file: nothing yet
-            found = None
-        finally:
-            conn.close()
+    with dbSession.reading('library') as session:
+        if session is not None:
+            try:
+                row = _row(session)
+                found = ({k: row[k] for k in ('body', 'revision', 'updatedBy', 'updatedAt')}
+                         if row is not None else None)
+            except Exception:                  # noqa: BLE001 - an older file: nothing yet
+                found = None
     with _lock:
         _cache = (stamp, found)
     return found
@@ -102,8 +98,7 @@ def current() -> dict:
     """The list in force: {revision, restrictions, nextId, updatedBy,
     updatedAt}, a fresh copy on every call. Revision 0 is the five the desk
     started with, before the first save. A read never writes."""
-    path = sleeveRepo.dbPath()
-    row = _stored(path) if os.path.exists(path) else None
+    row = _stored()
     if row is not None:
         return dict(_parse(row['body']), revision=row['revision'], updatedBy=row['updatedBy'],
                     updatedAt=row['updatedAt'])
@@ -204,28 +199,18 @@ def _note(note) -> str:
     return note
 
 
-def _write(conn, body, action, note, user) -> None:
-    top = conn.execute('SELECT COALESCE(MAX(revision), 0) FROM policyHistory WHERE kind = ? '
-                       'AND scope = ?', (KIND, SCOPE)).fetchone()[0]
-    revision = top + 1
-    text = json.dumps(body)
-    stamp = _now()
-    conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, '
-                 'updatedAt) VALUES (?, ?, ?, ?, ?, ?)',
-                 (KIND, SCOPE, text, revision, user or '', stamp))
-    conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) '
-                 'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                 (KIND, SCOPE, revision, action, text, note, user or '', stamp))
+def _write(session, body, action, note, user) -> None:
+    policyStore.write(session, KIND, SCOPE, json.dumps(body), action, note, user, _now())
 
 
-def _refuseStale(conn, base) -> None:
+def _refuseStale(session, base) -> None:
     if base is None:
         return
     try:
         base = int(base)
     except (TypeError, ValueError):
         raise ValidationError('base', 'The revision the change was made against is a number.')
-    row = _row(conn)
+    row = _row(session)
     now = row['revision'] if row is not None else 0
     if now != base:
         raise sleeveRepo.StaleError(
@@ -233,8 +218,8 @@ def _refuseStale(conn, base) -> None:
             'change.'.format((row['updatedBy'] if row is not None else '') or 'someone'))
 
 
-def _previous(conn) -> dict:
-    existing = _row(conn)
+def _previous(session) -> dict:
+    existing = _row(session)
     return _parse(existing['body']) if existing is not None else _seeded()
 
 
@@ -244,24 +229,14 @@ def save(body, note='', user='', base=None) -> dict:
     Refused, naming the field, when the list is invalid or leaves one out,
     someone saved in between (*base*) or nothing would change."""
     note = _note(note)
-    conn = sleeveRepo.connection()
-    try:
-        conn.commit()
-        conn.execute('BEGIN IMMEDIATE')
-        try:
-            _refuseStale(conn, base)
-            previous = _previous(conn)
-            cleaned = normalise(body, previous)
-            if cleaned['restrictions'] == previous['restrictions']:
-                raise ValidationError('restrictions', 'Those are the restrictions already in force.')
-            _write(conn, cleaned, 'updated', note, user)
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        return current()
-    finally:
-        conn.close()
+    with dbSession.transaction('library') as session:
+        _refuseStale(session, base)
+        previous = _previous(session)
+        cleaned = normalise(body, previous)
+        if cleaned['restrictions'] == previous['restrictions']:
+            raise ValidationError('restrictions', 'Those are the restrictions already in force.')
+        _write(session, cleaned, 'updated', note, user)
+    return current()
 
 
 def _changes(before, after) -> list:
@@ -287,20 +262,16 @@ def _changes(before, after) -> list:
     return out
 
 
-def _rows(conn) -> list:
-    return conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? '
-                        'ORDER BY revision', (KIND, SCOPE)).fetchall()
+def _rows(session) -> list:
+    return policyStore.history(session, KIND, SCOPE)
 
 
 def history() -> list:
     """Every revision, newest first, each with what it changed. Before the
     first save there is none: the five the desk started with are revision
     0, and the first save is measured against them."""
-    conn = sleeveRepo.connection()
-    try:
-        rows = _rows(conn)
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        rows = _rows(session)
     out, previous = [], _seeded()
     top = rows[-1]['revision'] if rows else None
     for r in rows:
@@ -312,10 +283,10 @@ def history() -> list:
     return list(reversed(out))
 
 
-def feedRows(conn) -> list:
+def feedRows(session) -> list:
     """The record as the Activity feed reads it."""
     out, previous = [], _seeded()
-    for r in _rows(conn):
+    for r in _rows(session):
         body = _parse(r['body'])
         out.append({'id': r['id'], 'revision': r['revision'], 'action': r['action'], 'note': r['note'],
                     'actor': r['actor'], 'at': r['at'], 'changes': _changes(previous, body)})
@@ -328,45 +299,34 @@ def revert(revision, note='', user='', base=None) -> dict:
     restriction added since that revision is kept, retired: nothing leaves
     the list, and an id is never given to another."""
     note = _note(note)
-    conn = sleeveRepo.connection()
-    try:
-        conn.commit()
-        conn.execute('BEGIN IMMEDIATE')
+    with dbSession.transaction('library') as session:
+        _refuseStale(session, base)
         try:
-            _refuseStale(conn, base)
-            try:
-                number = int(revision)
-            except (TypeError, ValueError):
-                raise ValidationError('revision', 'Name the revision by its number.')
-            if number == 0:
-                wanted = _seeded()
-            else:
-                row = conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? AND '
-                                   'revision = ?', (KIND, SCOPE, number)).fetchone()
-                if row is None:
-                    raise ValidationError('revision', 'There is no revision {} of the restrictions.'.format(number))
-                wanted = _parse(row['body'])
-            previous = _previous(conn)
-            back = {r['id'] for r in wanted['restrictions']}
-            since = [dict(r, active=False) for r in previous['restrictions'] if r['id'] not in back]
-            # a restriction added since may carry a name the earlier list
-            # gave another: it is kept, retired, under a name of its own
-            taken = {r['name'].lower() for r in wanted['restrictions']}
-            for r in since:
-                if r['name'].lower() in taken:
-                    r['name'] = '{} ({})'.format(r['name'], r['id'])
-            cleaned = normalise({'restrictions': wanted['restrictions'] + since}, previous)
-            cleaned['nextId'] = max(cleaned['nextId'], previous['nextId'])
-            if cleaned['restrictions'] == previous['restrictions']:
-                raise ValidationError('revision', 'Those restrictions are already in force.')
-            _write(conn, cleaned, 'reverted', note or 'Restored revision {}'.format(number), user)
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        return current()
-    finally:
-        conn.close()
+            number = int(revision)
+        except (TypeError, ValueError):
+            raise ValidationError('revision', 'Name the revision by its number.')
+        if number == 0:
+            wanted = _seeded()
+        else:
+            row = policyStore.revision(session, KIND, SCOPE, number)
+            if row is None:
+                raise ValidationError('revision', 'There is no revision {} of the restrictions.'.format(number))
+            wanted = _parse(row['body'])
+        previous = _previous(session)
+        back = {r['id'] for r in wanted['restrictions']}
+        since = [dict(r, active=False) for r in previous['restrictions'] if r['id'] not in back]
+        # a restriction added since may carry a name the earlier list
+        # gave another: it is kept, retired, under a name of its own
+        taken = {r['name'].lower() for r in wanted['restrictions']}
+        for r in since:
+            if r['name'].lower() in taken:
+                r['name'] = '{} ({})'.format(r['name'], r['id'])
+        cleaned = normalise({'restrictions': wanted['restrictions'] + since}, previous)
+        cleaned['nextId'] = max(cleaned['nextId'], previous['nextId'])
+        if cleaned['restrictions'] == previous['restrictions']:
+            raise ValidationError('revision', 'Those restrictions are already in force.')
+        _write(session, cleaned, 'reverted', note or 'Restored revision {}'.format(number), user)
+    return current()
 
 
 def describe() -> dict:

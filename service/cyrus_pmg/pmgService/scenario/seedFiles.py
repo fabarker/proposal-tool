@@ -41,7 +41,9 @@ import io
 import json
 import os
 
-from . import feeCard, fees, products, sleeveRepo
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTPolicy, PMGPTSleeve
+
+from . import dbSession, feeCard, fees, products, sleeveRepo
 
 SETTINGS_FILE = 'repositorySettings.json'
 RULES_FILE = 'sleeveRules.csv'
@@ -96,17 +98,17 @@ def _csvText(rows) -> str:
 def settingsBody() -> dict:
     """Every setting as stored, in a steady order, and the sleeves switched
     off: what repositorySettings.json holds."""
-    conn = sleeveRepo.connection()
-    try:
-        held = [{'kind': row['kind'], 'scope': row['scope'], 'body': json.loads(row['body'])}
-                for row in conn.execute('SELECT kind, scope, body FROM policies ORDER BY kind, scope')
-                if row['kind'] not in _OWN_FILE_KINDS]
-        off = [{'types': sleeveRepo.fileTypes(row['variant']), 'category': row['category'],
-                'sleeve': row['name'], 'edition': row['label']}
-               for row in conn.execute("SELECT variant, category, name, label FROM sleeves "
-                                       "WHERE deletedAt = '' AND disabledAt != '' ORDER BY id")]
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        held = [{'kind': kind, 'scope': scope, 'body': json.loads(body)}
+                for kind, scope, body in session.query(
+                    PMGPTPolicy.kind, PMGPTPolicy.scope, PMGPTPolicy.body).order_by(
+                    PMGPTPolicy.kind, PMGPTPolicy.scope)
+                if kind not in _OWN_FILE_KINDS]
+        off = [{'types': sleeveRepo.fileTypes(variant), 'category': category, 'sleeve': name,
+                'edition': label}
+               for variant, category, name, label in session.query(
+                   PMGPTSleeve.variant, PMGPTSleeve.category, PMGPTSleeve.name, PMGPTSleeve.label).filter(
+                   PMGPTSleeve.deletedAt == '', PMGPTSleeve.disabledAt != '').order_by(PMGPTSleeve.id)]
     return {'settings': held, 'sleevesSwitchedOff': off}
 
 

@@ -19,7 +19,7 @@ import subprocess
 import pytest
 
 from cyrus_pmg.pmgService import dashboardRouter
-from cyrus_pmg.pmgService.scenario import (overlayRules, proposalRegister, rules, sleeveRepo,
+from cyrus_pmg.pmgService.scenario import (dbSession, overlayRules, proposalRegister, rules, sleeveRepo,
                                            universe)
 from cyrus_pmg.pmgService.scenario.types import PortfolioKey, ValidationError
 from cyrus_pmg.pmgService.scenario.workbook import buildImplementationRows
@@ -780,14 +780,14 @@ def test_the_cache_sees_every_commit(store):
     file's stat, and a local write drops it: a write through another
     connection is seen by the next read, whatever the file's mtime says."""
     ttf, svp = _house()
-    first = overlayRules._stamp(sleeveRepo.dbPath())
+    first = dbSession.changeStamp()
     raw = sqlite3.connect(sleeveRepo.dbPath())
     body = json.dumps([ttf, dict(svp, size=5.0)])
     with raw:
         raw.execute("UPDATE policies SET body = ?, revision = 2 WHERE kind = 'overlay' AND scope = '*'",
                     (body,))
     raw.close()
-    second = overlayRules._stamp(sleeveRepo.dbPath())
+    second = dbSession.changeStamp()
     assert second[-1] == first[-1] + 1, 'the change counter moved'
     assert overlayRules.current()['rules'][1]['size'] == 5.0
     overlayRules.save('*', [ttf, svp], 'back', 'alice')

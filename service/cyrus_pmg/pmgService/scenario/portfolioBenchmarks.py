@@ -48,7 +48,7 @@ import os
 import threading
 from functools import lru_cache
 
-from . import saaKeys, sleeveRepo
+from . import dbSession, policyStore, saaKeys, sleeveRepo
 from .types import PortfolioKey, ValidationError
 
 KIND = 'portfolioBenchmarks'
@@ -170,9 +170,8 @@ def rowKey(row) -> str:
 
 # --------------------------------------------------------------- storage ---
 
-def _row(conn):
-    return conn.execute('SELECT * FROM policies WHERE kind = ? AND scope = ?',
-                        (KIND, SCOPE)).fetchone()
+def _row(session):
+    return policyStore.row(session, KIND, SCOPE)
 
 
 def _parse(text) -> dict:
@@ -184,30 +183,28 @@ def _parse(text) -> dict:
 
 
 _lock = threading.Lock()
-_cache = None            # (file stamp, the row as read, or None for none)
+_cache = None            # (the library's stamp, the row as read, or None for none)
 
 
-def _stored(path):
-    """The row in force, kept against the file's stamp: every delivery
+def _stored():
+    """The row in force, kept against the library's stamp: every delivery
     reads it."""
     global _cache
-    stamp = sleeveRepo.fileStamp(path)
+    stamp = dbSession.changeStamp()
     if stamp is None:
         return None
     with _lock:
         if _cache is not None and _cache[0] == stamp:
             return _cache[1]
     found = None
-    conn = sleeveRepo.readOnly(path)
-    if conn is not None:
-        try:
-            row = _row(conn)
-            found = ({k: row[k] for k in ('body', 'revision', 'updatedBy', 'updatedAt')}
-                     if row is not None else None)
-        except Exception:                      # noqa: BLE001 - an older file: nothing yet
-            found = None
-        finally:
-            conn.close()
+    with dbSession.reading('library') as session:
+        if session is not None:
+            try:
+                row = _row(session)
+                found = ({k: row[k] for k in ('body', 'revision', 'updatedBy', 'updatedAt')}
+                         if row is not None else None)
+            except Exception:                  # noqa: BLE001 - an older file: nothing yet
+                found = None
     with _lock:
         _cache = (stamp, found)
     return found
@@ -216,8 +213,7 @@ def _stored(path):
 def current() -> dict:
     """The table in force: {revision, rows, updatedBy, updatedAt}, a fresh
     copy on every call. Revision 0 is no table. A read never writes."""
-    path = sleeveRepo.dbPath()
-    row = _stored(path) if os.path.exists(path) else None
+    row = _stored()
     if row is None:
         return {'rows': [], 'revision': 0, 'updatedBy': '', 'updatedAt': ''}
     return dict(_parse(row['body']), revision=row['revision'], updatedBy=row['updatedBy'],
@@ -545,28 +541,18 @@ def _note(note) -> str:
     return note
 
 
-def _write(conn, body, action, note, user) -> None:
-    top = conn.execute('SELECT COALESCE(MAX(revision), 0) FROM policyHistory WHERE kind = ? '
-                       'AND scope = ?', (KIND, SCOPE)).fetchone()[0]
-    revision = top + 1
-    text = json.dumps(body, separators=(',', ':'))
-    stamp = _now()
-    conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, '
-                 'updatedAt) VALUES (?, ?, ?, ?, ?, ?)',
-                 (KIND, SCOPE, text, revision, user or '', stamp))
-    conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) '
-                 'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                 (KIND, SCOPE, revision, action, text, note, user or '', stamp))
+def _write(session, body, action, note, user) -> None:
+    policyStore.write(session, KIND, SCOPE, json.dumps(body, separators=(',', ':')), action, note, user, _now())
 
 
-def _refuseStale(conn, base) -> None:
+def _refuseStale(session, base) -> None:
     if base is None:
         return
     try:
         base = int(base)
     except (TypeError, ValueError):
         raise ValidationError('base', 'The revision the change was made against is a number.')
-    row = _row(conn)
+    row = _row(session)
     now = row['revision'] if row is not None else 0
     if now != base:
         raise sleeveRepo.StaleError(
@@ -574,28 +560,18 @@ def _refuseStale(conn, base) -> None:
             'change.'.format((row['updatedBy'] if row is not None else '') or 'someone'))
 
 
-def _previous(conn) -> dict:
-    existing = _row(conn)
+def _previous(session) -> dict:
+    existing = _row(session)
     return _parse(existing['body']) if existing is not None else {'rows': []}
 
 
 def _put(cleaned, action, note, user, base) -> dict:
-    conn = sleeveRepo.connection()
-    try:
-        conn.commit()
-        conn.execute('BEGIN IMMEDIATE')
-        try:
-            _refuseStale(conn, base)
-            if cleaned['rows'] == _previous(conn)['rows']:
-                raise ValidationError('benchmarks', 'Those are the MAP benchmarks already in force.')
-            _write(conn, cleaned, action, note, user)
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        return current()
-    finally:
-        conn.close()
+    with dbSession.transaction('library') as session:
+        _refuseStale(session, base)
+        if cleaned['rows'] == _previous(session)['rows']:
+            raise ValidationError('benchmarks', 'Those are the MAP benchmarks already in force.')
+        _write(session, cleaned, action, note, user)
+    return current()
 
 
 def save(body, note='', user='', base=None) -> dict:
@@ -618,18 +594,14 @@ def importFile(name, content, note='', user='', base=None) -> dict:
     return _put(read['table'], 'imported', note or 'Loaded {}'.format(read['name']), user, base)
 
 
-def _rows(conn) -> list:
-    return conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? '
-                        'ORDER BY revision', (KIND, SCOPE)).fetchall()
+def _rows(session) -> list:
+    return policyStore.history(session, KIND, SCOPE)
 
 
 def history() -> list:
     """Every revision, newest first, each with what it changed."""
-    conn = sleeveRepo.connection()
-    try:
-        rows = _rows(conn)
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        rows = _rows(session)
     out, previous = [], {'rows': []}
     top = rows[-1]['revision'] if rows else None
     for r in rows:
@@ -643,10 +615,10 @@ def history() -> list:
     return list(reversed(out))
 
 
-def feedRows(conn) -> list:
+def feedRows(session) -> list:
     """The record as the Activity feed reads it."""
     out, previous = [], {'rows': []}
-    for r in _rows(conn):
+    for r in _rows(session):
         body = _parse(r['body'])
         out.append({'id': r['id'], 'revision': r['revision'], 'action': r['action'], 'note': r['note'],
                     'actor': r['actor'], 'at': r['at'], 'changes': _summary(_changes(previous, body))})
@@ -662,12 +634,8 @@ def revert(revision, note='', user='', base=None) -> dict:
         number = int(revision)
     except (TypeError, ValueError):
         raise ValidationError('revision', 'Name the revision by its number.')
-    conn = sleeveRepo.connection()
-    try:
-        row = conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? AND '
-                           'revision = ?', (KIND, SCOPE, number)).fetchone()
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        row = policyStore.revision(session, KIND, SCOPE, number)
     if row is None:
         raise ValidationError('revision', 'There is no revision {} of the MAP benchmarks.'.format(number))
     offered = set(cells())
