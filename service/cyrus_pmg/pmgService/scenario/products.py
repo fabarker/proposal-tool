@@ -2577,11 +2577,6 @@ def _meta(session, key, default=''):
     return dbSession.metaValue(session, PMGPTRepositoryMeta, key, default)
 
 
-def _metaRaw(conn, key, default=''):
-    row = conn.execute('SELECT value FROM meta WHERE key = ?', (key,)).fetchone()
-    return row[0] if row is not None else default
-
-
 def _read(session):
     """The catalogue on *session*, or None when it has not been loaded yet."""
     if not _meta(session, 'productsSeededAt'):
@@ -2804,17 +2799,20 @@ def history(productId: str) -> list:
 
 # ------------------------------------------------------------- the seed ---
 
-def seed(conn, feeGroups) -> None:
+def seed() -> None:
     """Fill the catalogue from the product file, once (schema 7) - race-safe
-    the way the library's seed is, asked again inside a write transaction.
-    Called on every connection to the repository's file, before the
-    library's own seed. A file that cannot be read leaves the catalogue
-    unloaded and says why on every read, and the next connection tries
-    again; with no fee card yet there is nothing to check a product's group
-    against, so it waits for the card."""
+    the way the library's seed is, asked again holding the library's write
+    lock. Asked as the library is made ready, before the library's own seed.
+    A file that cannot be read leaves the catalogue unloaded and says why on
+    every read, and the next operation tries again; with no fee card yet
+    there is nothing to check a product's group against, so it waits for the
+    card."""
     global _seedProblem
-    if _metaRaw(conn, 'productsSeededAt'):
-        return
+    from . import feeCard
+    with dbSession.transaction('library', write=False) as session:
+        if _meta(session, 'productsSeededAt'):
+            return
+        feeGroups = feeCard.groupsOn(session)
     if feeGroups is None:
         _seedProblem = 'The product catalogue waits for the fee card, which has not been loaded.'
         return
@@ -2827,28 +2825,18 @@ def seed(conn, feeGroups) -> None:
     except (BadCatalogue, OSError, ValueError) as exc:
         _seedProblem = 'The product catalogue could not be loaded from {}: {}'.format(path, exc)
         return
-    conn.commit()
-    conn.execute('BEGIN IMMEDIATE')
-    try:
-        if _metaRaw(conn, 'productsSeededAt'):
-            conn.rollback()
+    with dbSession.transaction('library') as session:
+        if _meta(session, 'productsSeededAt'):
             return
         stamp = _now()
         source = os.path.basename(path)
         for position, pid in enumerate(order):
-            row = dict(_columns(byId[pid]), productId=pid, position=position, revision=1, createdBy='seed',
-                       createdAt=stamp, updatedBy='seed', updatedAt=stamp)
-            conn.execute('INSERT INTO products ({}) VALUES ({})'.format(', '.join(row), ', '.join('?' * len(row))),
-                         tuple(row.values()))
-            _historyRaw(conn, pid, 1, 'seeded', byId[pid], 'seed', stamp, source=source)
-        conn.execute("INSERT OR REPLACE INTO meta VALUES ('productsSeededAt', ?)", (stamp,))
-        conn.execute("INSERT OR REPLACE INTO meta VALUES ('productsSeededFrom', ?)", (path,))
-        conn.execute("INSERT OR REPLACE INTO meta VALUES ('catalogueRevision', '1')")
-        conn.commit()
-        _seedProblem = None
-    except Exception:
-        conn.rollback()
-        raise
+            _insert(session, byId[pid], position, 'seed', stamp)
+            _history(session, pid, 1, 'seeded', byId[pid], 'seed', stamp, source=source)
+        dbSession.setMeta(session, PMGPTRepositoryMeta, 'productsSeededAt', stamp)
+        dbSession.setMeta(session, PMGPTRepositoryMeta, 'productsSeededFrom', path)
+        dbSession.setMeta(session, PMGPTRepositoryMeta, 'catalogueRevision', '1')
+    _seedProblem = None
 
 
 # ---------------------------------------------------------------- writes ---
@@ -2887,12 +2875,6 @@ def _update(session, record, revision, user, stamp) -> None:
 def _history(session, productId, revision, action, record, user, stamp, note='', source='') -> None:
     session.add(PMGPTProductHistory(productId=productId, revision=revision, action=action,
                                     body=json.dumps(record), note=note, source=source, actor=user, at=stamp))
-
-
-def _historyRaw(conn, productId, revision, action, record, user, stamp, note='', source='') -> None:
-    conn.execute('INSERT INTO productHistory (productId, revision, action, body, note, source, '
-                 'actor, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                 (productId, revision, action, json.dumps(record), note, source, user, stamp))
 
 
 def _bump(session) -> int:

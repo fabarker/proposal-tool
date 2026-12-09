@@ -14,8 +14,9 @@ import os
 
 import pytest
 
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTPolicy, PMGPTSleeve
 from cyrus_pmg.pmgService import dashboardRouter
-from cyrus_pmg.pmgService.scenario import (customAccess, exportLock, feeCard, fees,
+from cyrus_pmg.pmgService.scenario import (customAccess, dbSession, exportLock, feeCard, fees,
                                            implementationTypes, products, seedFiles, sleeveRepo)
 
 A_PRODUCT = 'gs-us-corporate-bond-fund'
@@ -24,23 +25,16 @@ NEW_TYPE = 'Seed Round Trip'
 
 
 def _policies():
-    conn = sleeveRepo.connection()
-    try:
-        return {(r['kind'], r['scope']): json.loads(r['body'])
-                for r in conn.execute('SELECT kind, scope, body FROM policies')
-                if r['kind'] != 'feeCard'}
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        return {(r.kind, r.scope): json.loads(r.body)
+                for r in session.query(PMGPTPolicy) if r.kind != 'feeCard'}
 
 
 def _switchedOff():
-    conn = sleeveRepo.connection()
-    try:
-        return sorted((sleeveRepo.fileTypes(r['variant']), r['category'], r['name'], r['label'])
-                      for r in conn.execute("SELECT * FROM sleeves WHERE deletedAt = '' "
-                                            "AND disabledAt != ''"))
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        return sorted((sleeveRepo.fileTypes(r.variant), r.category, r.name, r.label)
+                      for r in session.query(PMGPTSleeve).filter(PMGPTSleeve.deletedAt == '',
+                                                                 PMGPTSleeve.disabledAt != ''))
 
 
 def _picture():
@@ -61,7 +55,7 @@ def twoStores(tmp_path, monkeypatch):
                  'SCENARIO_SLEEVES_RULES', 'SCENARIO_SETTINGS_SEED'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('SCENARIO_SLEEVES_DB', str(tmp_path / 'first.db'))
-    sleeveRepo.connection().close()           # seeded from the packaged files
+    sleeveRepo.describe()                     # seeded from the packaged files
 
     seeds = tmp_path / 'project'
     (seeds / 'resources').mkdir(parents=True)
@@ -75,7 +69,7 @@ def twoStores(tmp_path, monkeypatch):
 
     def openSecond():
         monkeypatch.setenv('SCENARIO_SLEEVES_DB', str(tmp_path / 'second.db'))
-        sleeveRepo.connection().close()
+        sleeveRepo.describe()
 
     yield writeThere, openSecond
     monkeypatch.undo()
@@ -94,13 +88,8 @@ def test_a_new_install_from_the_seed_files_is_the_repository_they_were_written_f
                                     {'productId': ANOTHER, 'weight': 0.5}], user='alice')
     exportLock.setLocked(False, user='alice')
     customAccess.setPwas(True, user='alice')
-    conn = sleeveRepo.connection()
-    try:
-        switchable = conn.execute(
-            "SELECT id FROM sleeves WHERE deletedAt = '' AND category = 'Public Equity' "
-            "AND id != ? ORDER BY id LIMIT 1", (made['id'],)).fetchone()['id']
-    finally:
-        conn.close()
+    switchable = next(e['id'] for e in sorted(sleeveRepo.listAll(), key=lambda e: e['id'])
+                      if e['category'] == 'Public Equity' and e['id'] != made['id'])
     sleeveRepo.setOffered(switchable, False, user='alice')
     before = _picture()
     assert before['off'] and NEW_TYPE in json.dumps(list(before['settings'].values()))
@@ -148,7 +137,7 @@ def test_a_settings_file_that_cannot_be_read_stops_a_new_repository_with_the_rea
     monkeypatch.setenv('SCENARIO_SLEEVES_DB', str(tmp_path / 'new.db'))
     try:
         with pytest.raises(ValueError) as exc:
-            sleeveRepo.connection()
+            sleeveRepo.describe()
         assert 'could not be loaded from' in str(exc.value) and 'settings.json' in str(exc.value)
     finally:
         monkeypatch.undo()

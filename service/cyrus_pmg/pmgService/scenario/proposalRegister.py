@@ -549,12 +549,15 @@ def _where(exportedBy=None, primaryPwa=None, currency=None, variant=None,
     if until:
         clauses.append(held.exportedAt < until)
     if query:
-        like = '%' + query + '%'
+        # in any case, on whatever database: both sides lower-cased
+        like = '%' + query.lower() + '%'
+
+        def has(column):
+            return func.lower(column).like(like)
         pinned = exists().where(and_(PMGPTProposalSleeve.proposalId == held.proposalId,
-                                     PMGPTProposalSleeve.sleeveName.like(like)))
-        clauses.append(or_(held.primaryPwa.like(like), held.exportedBy.like(like),
-                           held.createdBy.like(like), held.baseKey.like(like), held.variant.like(like),
-                           held.proposalId.like(like), held.customPortfolio.like(like), pinned))
+                                     has(PMGPTProposalSleeve.sleeveName)))
+        clauses.append(or_(has(held.primaryPwa), has(held.exportedBy), has(held.createdBy), has(held.baseKey),
+                           has(held.variant), has(held.proposalId), has(held.customPortfolio), pinned))
     return clauses
 
 

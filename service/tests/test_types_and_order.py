@@ -7,6 +7,7 @@ import shutil
 import subprocess
 
 import pytest
+import storeTools
 
 from cyrus_pmg.pmgService.scenario import (assetClassOrder, entities, implementationTypes, mandateCodes,
                                            rules, sleeveRepo, sleeves)
@@ -297,21 +298,9 @@ def test_the_history_names_the_currencies(store):
     out = _ukTaxEfficient()
     out = implementationTypes.save(_with(out['types'], PMG_Standard={'currencies': ['USD', 'EUR']}),
                                    base=out['revision'], note='trial')
-    conn = sleeveRepo.connection()
-    try:
-        notes = [r['note'] for r in conn.execute("SELECT note FROM policyHistory WHERE kind = 'implementationTypes' "
-                                                 "ORDER BY revision")]
-    finally:
-        conn.close()
-    assert notes[-1] == 'PMG Standard offered in USD and EUR only. trial'
+    assert storeTools.settingNotes('implementationTypes')[-1] == 'PMG Standard offered in USD and EUR only. trial'
     out = implementationTypes.save(_with(out['types'], PMG_Standard={'currencies': []}), base=out['revision'])
-    conn = sleeveRepo.connection()
-    try:
-        last = conn.execute("SELECT note FROM policyHistory WHERE kind = 'implementationTypes' "
-                            "ORDER BY revision DESC").fetchone()['note']
-    finally:
-        conn.close()
-    assert last == 'PMG Standard offered in every base currency'
+    assert storeTools.settingNotes('implementationTypes')[-1] == 'PMG Standard offered in every base currency'
 
 
 def test_a_scenario_keeps_its_type_and_its_currency_together(store, monkeypatch):

@@ -514,32 +514,20 @@ def _row(session, scope):
     return policyStore.row(session, KIND, scope)
 
 
-def seed(conn) -> None:
+def seed() -> None:
     """The default list's baseline, once - race-safe the way the library's
-    seed is (sleeveRepo._seedOnce): asked again inside a write transaction.
-    Called on every connection to the repository's file, so the first open
-    after an upgrade writes it (schema 6)."""
-    if _row(conn, HOUSE) is not None:
-        return
-    conn.commit()
-    conn.execute('BEGIN IMMEDIATE')
-    try:
-        if _row(conn, HOUSE) is None:
-            body = json.dumps(R.baselineOverlays())
-            stamp = _now()
-            conn.execute('INSERT INTO policies (kind, scope, body, revision, updatedBy, updatedAt) '
-                         'VALUES (?, ?, ?, 1, ?, ?)', (KIND, HOUSE, body, 'system', stamp))
-            conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, '
-                         'actor, at) VALUES (?, ?, 1, ?, ?, ?, ?, ?)',
-                         (KIND, HOUSE, 'baseline', body,
-                          'The two overlays as the code applied them - the tilt, 8% of the '
-                          'portfolio from Investment Grade Fixed Income, then the premium, 7.5% of '
-                          'Investment Grade Fixed Income as the tilt left it',
-                          'system', stamp))
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+    seed is (sleeveRepo.seed): asked again holding the library's write lock.
+    Asked as the library is made ready, so the first open after an upgrade
+    writes it (schema 6)."""
+    with dbSession.transaction('library', write=False) as session:
+        if _row(session, HOUSE) is not None:
+            return
+    with dbSession.transaction('library') as session:
+        if _row(session, HOUSE) is None:
+            policyStore.write(session, KIND, HOUSE, json.dumps(R.baselineOverlays()), 'baseline',
+                              'The two overlays as the code applied them - the tilt, 8% of the '
+                              'portfolio from Investment Grade Fixed Income, then the premium, 7.5% of '
+                              'Investment Grade Fixed Income as the tilt left it', 'system', _now())
 
 
 _readCache = None            # (the library's stamp, {scope: row fields})

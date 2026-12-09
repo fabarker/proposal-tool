@@ -21,6 +21,7 @@ import shutil
 import subprocess
 
 import pytest
+import storeTools
 from openpyxl import Workbook, load_workbook
 
 from cyrus_pmg.pmgService import dashboardRouter
@@ -150,14 +151,7 @@ def test_a_table_saved_as_products_reads_as_aps_and_other(store):
     body = {'products': [{'productId': APS, 'type': 'APS', 'minimums': {'Full|Moderate|USD': 26}},
                          {'productId': 'pem', 'type': 'PEM', 'minimums': {'Full|Moderate|USD': 30, 'Full|Moderate|GBP': 20}},
                          {'productId': 'bespoke', 'type': 'Bespoke', 'minimums': {'Full|Moderate|USD': 50}}]}
-    conn = sleeveRepo.connection()
-    conn.execute('INSERT INTO policies (kind, scope, body, revision, updatedBy, updatedAt) VALUES (?, ?, ?, 1, ?, ?)',
-                 ('privateMarkets', '*', json.dumps(body), 'alice', '2026-10-24T09:00:00'))
-    conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) '
-                 'VALUES (?, ?, 1, ?, ?, ?, ?, ?)', ('privateMarkets', '*', 'imported', json.dumps(body), '', 'alice',
-                                                     '2026-10-24T09:00:00'))
-    conn.commit()
-    conn.close()
+    storeTools.putSetting('privateMarkets', '*', json.dumps(body), at='2026-10-24T09:00:00', action='imported')
     now = pm.current()
     assert now['aps'] == {'Full|Moderate|USD': 26} and now['inForce']
     assert now['other'] == {'Full|Moderate|GBP': 20, 'Full|Moderate|USD': 50}

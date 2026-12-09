@@ -13,6 +13,7 @@ import os
 import zipfile
 
 import pytest
+import storeTools
 from lxml import etree
 from pptx import Presentation
 from pptx.dml.color import RGBColor
@@ -1402,16 +1403,9 @@ def test_the_fx_hedging_follows_the_policy_and_drops_what_is_not_held(store):
     # the repository could edit it is still the one in force
     assert not hasattr(fxHedging, 'save')
     assert fxHedging.describe()['seeded']
-    from cyrus_pmg.pmgService.scenario import sleeveRepo
     kept = {'ratios': {'ISG Hedged': {'fixedIncome': 100, 'equities': 60, 'hedgeFunds': 100, 'privateAssets': 0}}}
-    conn = sleeveRepo.connection()
-    try:
-        with conn:
-            conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, updatedAt) '
-                         'VALUES (?, ?, ?, ?, ?, ?)',
-                         (fxHedging.KIND, fxHedging.SCOPE, json.dumps(kept), 1, 'alice', '2026-11-12T10:00:00'))
-    finally:
-        conn.close()
+    storeTools.putSetting(fxHedging.KIND, fxHedging.SCOPE, json.dumps(kept), at='2026-11-12T10:00:00',
+                          recorded=False)
     assert fxHedging.linesFor('ISG Hedged', every)['equities'] == '60%'
     told = fxHedging.describe()
     assert (told['revision'], told['seeded'], told['updatedBy']) == (1, False, 'alice')

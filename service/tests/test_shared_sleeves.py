@@ -4,14 +4,14 @@ an edit made under any of them is what every one of them serves. Each type
 still sees its own library: names, editions and the fixed categories are
 asked type by type. Where it is offered is a switch, not a version, and a
 type that needs it to differ is given a copy of its own."""
-import os
-import sqlite3
 
 import pytest
+import storeTools
 
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTSleeveSwitch
 from cyrus_pmg.pmgService import dashboardRouter
 from cyrus_pmg.pmgService.core import accessControl
-from cyrus_pmg.pmgService.scenario import (feeCard, products, repositoryFeed, sleeveRepo,
+from cyrus_pmg.pmgService.scenario import (dbSession, feeCard, products, repositoryFeed, sleeveRepo,
                                            sleeveTools, sleeves)
 from cyrus_pmg.pmgService.scenario.types import PortfolioKey, ValidationError
 
@@ -233,18 +233,12 @@ def test_the_record_shows_each_switch_under_each_type(store):
 
 def test_a_ninth_store_gains_the_switch_detail_in_place(store):
     sleeveRepo.describe()
-    path = os.environ['SCENARIO_SLEEVES_DB']
-    conn = sqlite3.connect(path)
-    conn.execute('ALTER TABLE sleeveSwitches DROP COLUMN detail')
-    conn.execute("UPDATE meta SET value = '9' WHERE key = 'schemaVersion'")
-    conn.commit()
-    conn.close()
+    storeTools.libraryAsLeftBy(9, 'ALTER TABLE sleeveSwitches DROP COLUMN detail')
     assert sleeveRepo.describe()['schemaVersion'] == 18
     made = _shared(variants=[MA, ESG])
     sleeveRepo.withdrawFrom(made['id'], ESG)
-    conn = sqlite3.connect(path)
-    assert conn.execute('SELECT detail FROM sleeveSwitches').fetchall() == [('PMG ESG',)]
-    conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        assert [r.detail for r in session.query(PMGPTSleeveSwitch)] == ['PMG ESG']
 
 
 def test_the_route_shares_unshares_and_splits(store, monkeypatch):

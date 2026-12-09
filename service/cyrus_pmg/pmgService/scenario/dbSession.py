@@ -40,7 +40,7 @@ from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
-from cyrus_pmg.dataModel.sqlAlchemyModel.ptModelBase import RegisterBase
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModelBase import LibraryBase, RegisterBase
 from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTRegisterMeta, PMGPTRepositoryMeta
 
 STORES = ('library', 'register')
@@ -51,6 +51,7 @@ STAMP_KEY = 'changeStamp'
 _lock = threading.RLock()
 _makers = {}             # (path, read-only) -> a session maker on that file
 _ready = {}              # (store, path) -> the file made ready, by what identifies it
+_making = threading.local()    # .stores: the stores this thread is making ready now
 
 
 def _path(store) -> str:
@@ -129,45 +130,113 @@ def ensureSchema(store, again=False) -> None:
     on the next operation, and says why until it is."""
     path = _path(store)
     key = (store, path)
-    found = _identity(path)
-    if not again and found is not None and _ready.get(key) == found:
+    if not again and _isReady(key, path):
+        return
+    if key in getattr(_making, 'stores', ()):
+        # asked by the making itself, which opens sessions of its own
         return
     with _lock:
-        filled = True
-        if store == 'library':
-            from . import feeCard, products, sleeveRepo
-            sleeveRepo._connect().close()
-            filled = feeCard._seedProblem is None and products._seedProblem is None
-        else:
-            _makeRegister(path)
+        if not again and _isReady(key, path):
+            return
+        _making.stores = getattr(_making, 'stores', ()) + (key,)
+        try:
+            filled = _makeLibrary(path) if store == 'library' else _makeRegister(path)
+        finally:
+            _making.stores = tuple(k for k in _making.stores if k != key)
         if filled:
             _ready[key] = _identity(path)
         else:
             _ready.pop(key, None)
 
 
-def _makeRegister(path) -> None:
-    """The register's file made ready: one from an earlier version brought
-    up to today's tables, the tables it lacks made, and its version
-    recorded."""
-    from . import dbUpgrades, proposalRegister
-    dbUpgrades.register(path)
-    version = str(proposalRegister.SCHEMA_VERSION)
-    session = _factory('register').getSession()
+def _isReady(key, path) -> bool:
+    found = _identity(path)
+    return found is not None and _ready.get(key) == found
+
+
+def _makeTables(session, base) -> None:
+    """Make the tables of *base* its file lacks. Asked first without the
+    file's write lock and done holding it: workers starting together each
+    find the tables missing, and one makes them while the rest wait and
+    then find them there."""
+    def lacking():
+        held = set(inspect(session.connection()).get_table_names())
+        return any(table.name not in held for table in base.metadata.sorted_tables)
+
+    if not lacking():
+        return
+    session.rollback()
+    session.execute(text('BEGIN IMMEDIATE'))
+    base.metadata.create_all(session.connection())
+    session.commit()
+
+
+def _makeLibrary(path) -> bool:
+    """The library's file made ready: one from an earlier version brought up
+    to today's tables, the tables it lacks made, its version recorded, and a
+    new one filled - its settings first, then the fee card, the catalogue,
+    the sleeves and the overlay rules, each once, each a change of its own.
+    Whether everything a new library is filled with is there."""
+    from . import (dbUpgrades, feeCard, implementationTypes, overlayRules, products, renames, seedFiles,
+                   sleeveRepo)
+    dbUpgrades.library(path)
+    session = _factory('library').getSession()
     try:
-        RegisterBase.metadata.create_all(session.get_bind())
-        held = {row.key: row.value for row in session.query(PMGPTRegisterMeta)}
-        if held.get('schemaVersion') != version or 'openedAt' not in held:
-            _claimWrite(session, 'register')
-            setMeta(session, PMGPTRegisterMeta, 'schemaVersion', version)
-            if metaValue(session, PMGPTRegisterMeta, 'openedAt', None) is None:
-                setMeta(session, PMGPTRegisterMeta, 'openedAt', proposalRegister._now())
+        _makeTables(session, LibraryBase)
+        version = str(sleeveRepo.SCHEMA_VERSION)
+        if (metaValue(session, PMGPTRepositoryMeta, 'schemaVersion', None) != version
+                or not renames.renamesDone(session, PMGPTRepositoryMeta)):
+            _claimWrite(session, 'library')
+            setMeta(session, PMGPTRepositoryMeta, 'schemaVersion', version)
+            # a renamed type's old name, wherever it is stored, once (D235)
+            renames.renameStored(session, LibraryBase, PMGPTRepositoryMeta)
         session.commit()
     except BaseException:
         session.rollback()
         raise
     finally:
         session.close()
+    # a new library's settings first (D295): a sleeve may sit under a type
+    # only the settings file holds, so the types are read into the code's
+    # lists before anything is checked
+    if seedFiles.seedSettings():
+        implementationTypes.sync(force=True)
+    # the fee card, then the catalogue (D165, D166): a product must name a
+    # group the card prices, and a sleeve names products
+    feeCard.seed()
+    products.seed()
+    sleeveRepo.seed()
+    # the overlay rules' default list (D155)
+    overlayRules.seed()
+    return feeCard._seedProblem is None and products._seedProblem is None
+
+
+def _makeRegister(path) -> bool:
+    """The register's file made ready: one from an earlier version brought
+    up to today's tables, the tables it lacks made, and its version
+    recorded."""
+    from . import dbUpgrades, proposalRegister, renames
+    dbUpgrades.register(path)
+    version = str(proposalRegister.SCHEMA_VERSION)
+    session = _factory('register').getSession()
+    try:
+        _makeTables(session, RegisterBase)
+        held = {row.key: row.value for row in session.query(PMGPTRegisterMeta)}
+        if (held.get('schemaVersion') != version or 'openedAt' not in held
+                or not renames.renamesDone(session, PMGPTRegisterMeta)):
+            _claimWrite(session, 'register')
+            setMeta(session, PMGPTRegisterMeta, 'schemaVersion', version)
+            if metaValue(session, PMGPTRegisterMeta, 'openedAt', None) is None:
+                setMeta(session, PMGPTRegisterMeta, 'openedAt', proposalRegister._now())
+            # a renamed type's old name, wherever it is stored, once (D235)
+            renames.renameStored(session, RegisterBase, PMGPTRegisterMeta)
+        session.commit()
+    except BaseException:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+    return True
 
 
 def _claimWrite(session, store) -> None:

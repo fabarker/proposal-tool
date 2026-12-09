@@ -47,7 +47,9 @@ import hashlib
 import json
 import math
 
-from . import assetEstimates, customAccess, privateMarkets, products, rules, sleeveRepo
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTSleeve, PMGPTSleeveProduct
+
+from . import assetEstimates, customAccess, dbSession, privateMarkets, products, rules, sleeveRepo
 from .types import PortfolioKey, ValidationError
 
 #: the implemented portfolio adds to 100 within half a hundredth of a point
@@ -105,17 +107,16 @@ def _sleeveCategories(variant=None) -> dict:
     alone when given - each product in the first category, in the
     repository's order, that holds it."""
     order = {c: i for i, c in enumerate(sleeveRepo.categories())}
-    conn = sleeveRepo.connection()
-    try:
-        sql = ('SELECT DISTINCT p.productId, s.category FROM sleeveProducts p JOIN sleeves s '
-               "ON s.id = p.sleeveId WHERE s.deletedAt = ''")
-        rows = conn.execute(sql + (' AND ' + sleeveRepo.underType('s.variant') if variant else ''),
-                            (sleeveRepo.typeArg(variant),) if variant else ()).fetchall()
-    finally:
-        conn.close()
+    sleeve, line = PMGPTSleeve, PMGPTSleeveProduct
+    with dbSession.transaction('library', write=False) as session:
+        query = session.query(line.productId, sleeve.category).join(sleeve, sleeve.id == line.sleeveId).filter(
+            sleeve.deletedAt == '')
+        if variant:
+            query = query.filter(sleeveRepo.underType(sleeve.variant, variant))
+        rows = query.distinct().all()
     out = {}
-    for row in sorted(rows, key=lambda r: order.get(r['category'], len(order))):
-        out.setdefault(row['productId'], rules.sleeveCategory(row['category']))
+    for productId, category in sorted(rows, key=lambda r: order.get(r[1], len(order))):
+        out.setdefault(productId, rules.sleeveCategory(category))
     return out
 
 

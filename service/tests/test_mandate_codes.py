@@ -17,6 +17,7 @@ import csv
 import io
 
 import pytest
+import storeTools
 
 from cyrus_pmg.pmgService import dashboardRouter
 from cyrus_pmg.pmgService.scenario import mandateCodes, repositoryFeed, sleeveRepo
@@ -225,14 +226,8 @@ def test_a_revision_from_before_groups_reads_a_group_a_portfolio(store):
     from nothing."""
     c1 = mandateCodes.cell(MA, 'Core', 'Moderate', 'USD', 'Hedged')
     c2 = mandateCodes.cell(ESG, 'Custom', 'All Equity', 'EUR', 'Equity Not Hedged')
-    conn = sleeveRepo.connection()
-    with conn:
-        body = '{"codes":{"%s":["KEPT","Old benchmark"],"%s":"ESG-CU","nope|x|y|z|w":"GONE"}}' % (c2, c1)
-        conn.execute("INSERT INTO policies (kind, scope, body, revision, updatedBy, updatedAt) "
-                     "VALUES ('mandateCodes', '*', ?, 1, 'alice', '2026-10-24T10:00:00')", (body,))
-        conn.execute("INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) "
-                     "VALUES ('mandateCodes', '*', 1, 'updated', ?, '', 'alice', '2026-10-24T10:00:00')", (body,))
-    conn.close()
+    body = '{"codes":{"%s":["KEPT","Old benchmark"],"%s":"ESG-CU","nope|x|y|z|w":"GONE"}}' % (c2, c1)
+    storeTools.putSetting('mandateCodes', '*', body)
     now = mandateCodes.current()
     assert [(g['name'], g['code'], g['hedgings']) for g in now['groups']] == [
         ('ESG-CU', 'ESG-CU', ['Hedged']), ('KEPT', 'KEPT', ['Equity Not Hedged'])]

@@ -11,6 +11,7 @@ import subprocess
 import sqlite3
 
 import pytest
+import storeTools
 
 from cyrus_pmg.pmgService import dashboardRouter
 from cyrus_pmg.pmgService.scenario import dbSession, fees, products, sleeveRepo, sleeveTools
@@ -434,11 +435,7 @@ def test_a_catalogue_from_before_the_category_gains_the_column_blank(store):
     """8 -> 9: the column is added to the products already there, each blank,
     and nothing else about them moves."""
     before = products.entries()
-    conn = sleeveRepo.connection()
-    conn.execute('ALTER TABLE products DROP COLUMN category')
-    conn.execute("UPDATE meta SET value = '8' WHERE key = 'schemaVersion'")
-    conn.commit()
-    conn.close()
+    storeTools.libraryAsLeftBy(8, 'ALTER TABLE products DROP COLUMN category')
     products.reload()
     assert sleeveRepo.describe()['schemaVersion'] == sleeveRepo.SCHEMA_VERSION
     after = products.entries()

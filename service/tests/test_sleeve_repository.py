@@ -8,14 +8,18 @@ run would be. Tests that write clean up after themselves.
 import csv
 import os
 import re
-import sqlite3
 
 import pytest
+import storeTools
 from starlette.requests import Request
 
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import (PMGPTPolicyHistory, PMGPTProduct,
+                                                          PMGPTProductHistory, PMGPTRepositoryMeta,
+                                                          PMGPTSleeve, PMGPTSleeveHistory,
+                                                          PMGPTSleeveProduct)
 from cyrus_pmg.pmgService import dashboardRouter
 from cyrus_pmg.pmgService.core import accessControl
-from cyrus_pmg.pmgService.scenario import (fees, products, rules, sleeveRepo, sleeveTools,
+from cyrus_pmg.pmgService.scenario import (dbSession, fees, products, rules, sleeveRepo, sleeveTools,
                                            sleeves)
 from cyrus_pmg.pmgService.scenario.types import ValidationError
 
@@ -58,24 +62,12 @@ def _outOfTheCatalogue(productId):
     first load leaves when the file it was loaded from lacked a product the
     library named. Written straight to the store, because the catalogue's
     own withdraw is refused while a sleeve holds the product (D165)."""
-    conn = sleeveRepo.connection()
-    try:
-        conn.execute("UPDATE products SET withdrawnAt = '2026-01-01T00:00:00', withdrawnBy = "
-                     "'test' WHERE productId = ?", (productId,))
-        conn.commit()
-    finally:
-        conn.close()
+    storeTools.storeProduct(productId, withdrawnAt='2026-01-01T00:00:00', withdrawnBy='test')
     products.reload()
     try:
         yield
     finally:
-        conn = sleeveRepo.connection()
-        try:
-            conn.execute("UPDATE products SET withdrawnAt = '', withdrawnBy = '' WHERE productId = ?",
-                         (productId,))
-            conn.commit()
-        finally:
-            conn.close()
+        storeTools.storeProduct(productId, withdrawnAt='', withdrawnBy='')
         products.reload()
 
 
@@ -1298,7 +1290,7 @@ def test_the_feed_and_export_endpoints_answer_as_the_console_expects(monkeypatch
     sleeveRepo.deleteSleeve(made['id'], user='alice')
 
 
-def test_four_workers_cold_starting_together_seed_the_library_once(tmp_path):
+def test_four_workers_cold_starting_together_seed_the_library_once(tmp_path, monkeypatch):
     """The host runs several uvicorn workers against one store file, so the
     first request after a deployment can find four processes creating and
     seeding an empty database at the same moment.
@@ -1330,9 +1322,9 @@ def test_four_workers_cold_starting_together_seed_the_library_once(tmp_path):
         'os.environ["SCENARIO_SLEEVES_DB"] = sys.argv[1]\n'
         'from cyrus_pmg.pmgService.scenario import sleeveRepo\n'
         'realSeed = sleeveRepo._seed\n'
-        'def slowSeed(conn):\n'
+        'def slowSeed(session):\n'
         '    time.sleep(1.0)\n'
-        '    return realSeed(conn)\n'
+        '    return realSeed(session)\n'
         'sleeveRepo._seed = slowSeed\n'
         'while time.time() < float(sys.argv[2]):\n'
         '    pass\n'
@@ -1351,16 +1343,16 @@ def test_four_workers_cold_starting_together_seed_the_library_once(tmp_path):
         assert process.returncode == 0, err[-2000:]
         assert int(out.strip()) == wantedSleeves
 
-    opened = sqlite3.connect(str(database))
-    try:
-        counted = lambda sql: opened.execute(sql).fetchone()[0]
-        assert counted('SELECT COUNT(*) FROM sleeves') == wantedSleeves
-        assert counted('SELECT COUNT(*) FROM sleeveProducts') == wantedProducts
-        # one 'seeded' revision per sleeve, not one per sleeve per worker
-        assert counted('SELECT COUNT(*) FROM sleeveHistory') == wantedSleeves
-        assert counted("SELECT COUNT(*) FROM meta WHERE key = 'seededAt'") == 1
-    finally:
-        opened.close()
+    monkeypatch.setenv('SCENARIO_SLEEVES_DB', str(database))
+    assert storeTools.count(PMGPTSleeve) == wantedSleeves
+    assert storeTools.count(PMGPTSleeveProduct) == wantedProducts
+    # one 'seeded' revision per sleeve, not one per sleeve per worker
+    assert storeTools.count(PMGPTSleeveHistory) == wantedSleeves
+    assert storeTools.count(PMGPTRepositoryMeta, key='seededAt') == 1
+    # and the catalogue and the settings beside them, once each
+    assert storeTools.count(PMGPTProductHistory, action='seeded') == storeTools.count(PMGPTProduct)
+    assert storeTools.count(PMGPTPolicyHistory, kind='feeCard') == 1
+    assert storeTools.count(PMGPTPolicyHistory, kind='overlay') == 1
 
 
 def test_the_mirror_hands_out_the_shape_the_host_hands_out(monkeypatch):
@@ -1827,3 +1819,57 @@ def test_the_endpoint_serves_the_workbook_and_refuses_bad_ids(monkeypatch):
     assert rows and {r[13] for r in rows} == {some}
     bad = dashboardRouter.exportRepositorySleeves(ids='1,x', caller=_caller('alice'))
     assert bad.status_code == 400
+
+
+# ------------------------------------------------- one change, or nothing ---
+
+def test_a_save_that_fails_part_way_leaves_the_sleeve_as_it_was(monkeypatch):
+    """A save is one change to the library (D307): the version it replaces,
+    its products, its rules and its revision are written together or not at
+    all, whatever the store - nothing is left half saved, and nothing is in
+    the archive that the history does not know of."""
+    made = _sleeve('All Or Nothing')
+    try:
+        archived = len(sleeveRepo.listArchived())
+        stamp = dbSession.changeStamp()
+
+        def fails(*args, **kwargs):
+            raise RuntimeError('after the sleeve and its products were written')
+        with monkeypatch.context() as patched:
+            patched.setattr(sleeveRepo, '_recordHistory', fails)
+            with pytest.raises(RuntimeError):
+                sleeveRepo.updateSleeve(made['id'], 'Renamed', [{'productId': ANOTHER, 'weight': 1.0}],
+                                        user='bob', base=made['revisions'])
+            with pytest.raises(RuntimeError):
+                sleeveRepo.createSleeve('PMG ESG', 'Public Equity', 'Never Made',
+                                        [{'productId': A_PRODUCT, 'weight': 1.0}], user='bob')
+            with pytest.raises(RuntimeError):
+                sleeveRepo.deleteSleeve(made['id'], user='bob')
+        now = sleeveRepo.getSleeve(made['id'])
+        assert now == made and len(sleeveRepo.history(made['id'])) == 1
+        assert len(sleeveRepo.listArchived()) == archived, 'no version kept for a save that never was'
+        assert 'Never Made' not in [e['name'] for e in sleeveRepo.listAll('PMG ESG')]
+        assert storeTools.count(PMGPTSleeve, name='Never Made') == 0
+        assert dbSession.changeStamp() == stamp, 'and the library says nothing changed'
+        # the same save, allowed to finish
+        saved = sleeveRepo.updateSleeve(made['id'], 'Renamed', [{'productId': ANOTHER, 'weight': 1.0}],
+                                        user='bob', base=made['revisions'])
+        assert saved['name'] == 'Renamed' and saved['revisions'] == 2 and dbSession.changeStamp() != stamp
+    finally:
+        sleeveRepo.deleteSleeve(made['id'], user='cleanup')
+
+
+def test_a_list_of_sleeves_reads_as_each_one_read_alone():
+    """The lists read every sleeve's products and rules once for them all;
+    what each says of a sleeve is what the sleeve says read alone."""
+    listed = sleeveRepo.listAll()
+    assert listed and listed[::9] == [sleeveRepo.getSleeve(e['id']) for e in listed[::9]]
+    with dbSession.transaction('library', write=False) as session:
+        ids = [e['id'] for e in listed]
+        together = sleeveRepo._productsOf(session, ids)
+        assert all(together[i] == sleeveRepo._productRows(session, i) for i in ids[::9])
+        rules = sleeveRepo._rulesOf(session)
+        assert all(rules.get(i, []) == sleeveRepo._ruleRows(session, i) for i in ids[::9])
+        # past the most it names one by one, a read takes them all and keeps the ones asked for
+        many = sleeveRepo._productsOf(session, ids + list(range(10 ** 6, 10 ** 6 + sleeveRepo._NAMED_MAX)))
+        assert all(many[i] == together[i] for i in ids) and many[10 ** 6] == []

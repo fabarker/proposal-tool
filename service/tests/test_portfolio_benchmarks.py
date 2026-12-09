@@ -22,6 +22,7 @@ import subprocess
 import zipfile
 
 import pytest
+import storeTools
 
 from cyrus_pmg.pmgService import dashboardRouter
 from cyrus_pmg.pmgService.scenario import portfolioBenchmarks as pb, proposalRegister, repositoryFeed, sleeveRepo
@@ -116,12 +117,8 @@ def test_equity_not_hedged_takes_the_unhedged_row(store, tmp_path):
     only = pb.preview('b.csv', _upload(tmp_path, [HEAD, ['X', 'GBP', 'Moderate', 'Equity Not Hedged', '']]))
     assert only['problems'] == ['b.csv holds no rows but ones for Equity Not Hedged.']
     # a table saved with rows for it reads without them
-    conn = sleeveRepo.connection()
-    conn.execute("UPDATE policies SET body = ? WHERE kind = 'portfolioBenchmarks'",
-                 (json.dumps({'rows': [_row('A', 'USD', 'Moderate', 'Unhedged'),
-                                       _row('Z', 'USD', 'Moderate', 'Equity Not Hedged')]}),))
-    conn.commit()
-    conn.close()
+    storeTools.setSettingBody('portfolioBenchmarks', json.dumps({'rows': [
+        _row('A', 'USD', 'Moderate', 'Unhedged'), _row('Z', 'USD', 'Moderate', 'Equity Not Hedged')]}))
     assert [r['benchmark'] for r in pb.current()['rows']] == ['A']
     assert pb.forPortfolio('USD|Moderate|Full|0', 'Equity Not Hedged') == 'A'
     assert dashboardRouter.getPortfolioBenchmarks(caller=_caller('alice'))['readsAs'] == {
@@ -223,11 +220,7 @@ def test_a_change_a_restore_and_a_table_from_before(store):
     assert pb.history()[0]['changes'] == ['Moderate · USD · Hedged: removed B (MB)']
     pb.revert(1, user='bob', base=3)
     assert pb.benchmarkFor('Moderate|USD|Hedged') == 'A'
-    conn = sleeveRepo.connection()
-    conn.execute("UPDATE policies SET body = ? WHERE kind = 'portfolioBenchmarks'",
-                 ('{"fixedIncome":{"USD":"Agg"},"weights":{"Moderate":40}}',))
-    conn.commit()
-    conn.close()
+    storeTools.setSettingBody('portfolioBenchmarks', '{"fixedIncome":{"USD":"Agg"},"weights":{"Moderate":40}}')
     assert pb.current()['rows'] == [], 'a table in another shape reads as no rows'
 
 

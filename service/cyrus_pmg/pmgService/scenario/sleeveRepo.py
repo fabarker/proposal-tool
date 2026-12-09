@@ -95,9 +95,10 @@ toggle attaches automatically - holding exactly one sleeve each. Every failure
 is a ValidationError naming the field, which the router turns into the
 {error, field} body the page already knows how to show.
 
-Reads open a connection per call. The library is a few hundred rows; there is
-nothing to cache and nothing to invalidate, and a save from one admin is seen
-by the next request from anyone.
+Reads open a session per call (dbSession). The library is a few hundred rows;
+there is nothing to cache and nothing to invalidate, and a save from one
+admin is seen by the next request from anyone. A change is one transaction
+holding the library's write lock, its checks and its revision together.
 """
 
 from __future__ import annotations
@@ -106,10 +107,16 @@ import csv
 import datetime
 import json
 import os
-import sqlite3
 import threading
 
-from . import entities, products, renames, sleeveRules, universe
+from sqlalchemy import and_, func, literal, or_
+from sqlalchemy.orm import aliased
+
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import (PMGPTRepositoryMeta, PMGPTSleeve,
+                                                          PMGPTSleeveHistory, PMGPTSleeveProduct,
+                                                          PMGPTSleeveRule, PMGPTSleeveSwitch)
+
+from . import dbSession, entities, products, renames, sleeveRules, universe
 from .types import ValidationError
 from .csvText import unwrapRows
 
@@ -193,159 +200,11 @@ ACTIONS = ['baseline', 'created', 'updated', 'reverted', 'deleted', 'restored',
 #: the library (D152)
 _VERSION_ACTIONS = ('baseline', 'created', 'updated', 'reverted', 'imported', 'seeded')
 
-_SLEEVES_TABLE = """
-CREATE TABLE IF NOT EXISTS {name} (
-    id        INTEGER PRIMARY KEY,
-    variant   TEXT NOT NULL,
-    category  TEXT NOT NULL,
-    name      TEXT NOT NULL,
-    label     TEXT NOT NULL DEFAULT '',
-    note      TEXT NOT NULL DEFAULT '',
-    createdBy TEXT NOT NULL DEFAULT '',
-    createdAt TEXT NOT NULL,
-    updatedBy TEXT NOT NULL DEFAULT '',
-    updatedAt TEXT NOT NULL,
-    deletedBy TEXT NOT NULL DEFAULT '',
-    deletedAt TEXT NOT NULL DEFAULT '',
-    firstCreatedAt TEXT NOT NULL DEFAULT '',
-    supersededBy   INTEGER NOT NULL DEFAULT 0,
-    disabledBy     TEXT NOT NULL DEFAULT '',
-    disabledAt     TEXT NOT NULL DEFAULT ''
-)
-"""
-
 # The uniqueness of a sleeve name is a rule about the LIBRARY, not about the
 # record: a deleted sleeve must not stop the same name being used again, and a
 # partial index is how SQLite says exactly that. Since D89 the unit of
 # uniqueness is the EDITION - name plus label - so a name may hold a fallback
 # (label '') and any number of labelled editions.
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS sleeveProducts (
-    sleeveId  INTEGER NOT NULL REFERENCES sleeves(id) ON DELETE CASCADE,
-    position  INTEGER NOT NULL,
-    productId TEXT NOT NULL,
-    weight    REAL NOT NULL,
-    alternative TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (sleeveId, productId)
-);
-CREATE TABLE IF NOT EXISTS sleeveRules (
-    sleeveId       INTEGER NOT NULL REFERENCES sleeves(id) ON DELETE CASCADE,
-    position       INTEGER NOT NULL,
-    currency       TEXT NOT NULL DEFAULT '',
-    riskLevel      TEXT NOT NULL DEFAULT '',
-    allocationType TEXT NOT NULL DEFAULT '',
-    entity         TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (sleeveId, position)
-);
-CREATE TABLE IF NOT EXISTS sleeveHistory (
-    id        INTEGER PRIMARY KEY,
-    sleeveId  INTEGER NOT NULL,
-    revision  INTEGER NOT NULL,
-    action    TEXT NOT NULL,
-    variant   TEXT NOT NULL,
-    category  TEXT NOT NULL,
-    name      TEXT NOT NULL,
-    label     TEXT NOT NULL DEFAULT '',
-    note      TEXT NOT NULL DEFAULT '',
-    products  TEXT NOT NULL,
-    rules     TEXT NOT NULL DEFAULT '[]',
-    actor     TEXT NOT NULL DEFAULT '',
-    at        TEXT NOT NULL,
-    UNIQUE (sleeveId, revision)
-);
-CREATE INDEX IF NOT EXISTS sleeves_by_home ON sleeves (variant, category);
-CREATE INDEX IF NOT EXISTS sleeves_live ON sleeves (deletedAt);
-CREATE UNIQUE INDEX IF NOT EXISTS sleeves_live_edition
-    ON sleeves (variant, category, name, label) WHERE deletedAt = '';
-CREATE INDEX IF NOT EXISTS history_by_sleeve ON sleeveHistory (sleeveId, revision);
-CREATE TABLE IF NOT EXISTS meta (
-    key   TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS policies (
-    kind      TEXT NOT NULL,
-    scope     TEXT NOT NULL,
-    body      TEXT NOT NULL,
-    revision  INTEGER NOT NULL,
-    updatedBy TEXT NOT NULL DEFAULT '',
-    updatedAt TEXT NOT NULL,
-    PRIMARY KEY (kind, scope)
-);
-CREATE TABLE IF NOT EXISTS policyHistory (
-    id       INTEGER PRIMARY KEY,
-    kind     TEXT NOT NULL,
-    scope    TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    action   TEXT NOT NULL,
-    body     TEXT NOT NULL,
-    note     TEXT NOT NULL DEFAULT '',
-    actor    TEXT NOT NULL DEFAULT '',
-    at       TEXT NOT NULL,
-    UNIQUE (kind, scope, revision)
-);
-CREATE TABLE IF NOT EXISTS products (
-    productId         TEXT PRIMARY KEY,
-    position          INTEGER NOT NULL,
-    name              TEXT NOT NULL,
-    provider          TEXT NOT NULL DEFAULT '',
-    ticker            TEXT NOT NULL DEFAULT '',
-    assetClass        TEXT NOT NULL DEFAULT '',
-    category          TEXT NOT NULL DEFAULT '',
-    style             TEXT NOT NULL DEFAULT '',
-    vehicle           TEXT NOT NULL DEFAULT '',
-    shareClass        TEXT NOT NULL DEFAULT '',
-    source            TEXT NOT NULL DEFAULT '',
-    liquidity         TEXT NOT NULL DEFAULT '',
-    exposureCurrency  TEXT NOT NULL DEFAULT '',
-    issueCurrency     TEXT NOT NULL DEFAULT '',
-    productCost       REAL NOT NULL,
-    feeGroup          TEXT NOT NULL,
-    distributionYield REAL,
-    minimumInvestment REAL,
-    currencies        TEXT NOT NULL DEFAULT '',
-    mandates          TEXT NOT NULL DEFAULT '',
-    benchmark         TEXT NOT NULL DEFAULT '',
-    listings          TEXT NOT NULL DEFAULT '',
-    revision          INTEGER NOT NULL,
-    createdBy         TEXT NOT NULL DEFAULT '',
-    createdAt         TEXT NOT NULL,
-    updatedBy         TEXT NOT NULL DEFAULT '',
-    updatedAt         TEXT NOT NULL,
-    withdrawnBy       TEXT NOT NULL DEFAULT '',
-    withdrawnAt       TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS productHistory (
-    id        INTEGER PRIMARY KEY,
-    productId TEXT NOT NULL,
-    revision  INTEGER NOT NULL,
-    action    TEXT NOT NULL,
-    body      TEXT NOT NULL,
-    note      TEXT NOT NULL DEFAULT '',
-    source    TEXT NOT NULL DEFAULT '',
-    actor     TEXT NOT NULL DEFAULT '',
-    at        TEXT NOT NULL,
-    UNIQUE (productId, revision)
-);
-CREATE TABLE IF NOT EXISTS sleeveSwitches (
-    id        INTEGER PRIMARY KEY,
-    sleeveId  INTEGER NOT NULL,
-    action    TEXT NOT NULL,
-    variant   TEXT NOT NULL,
-    category  TEXT NOT NULL,
-    name      TEXT NOT NULL,
-    label     TEXT NOT NULL DEFAULT '',
-    actor     TEXT NOT NULL DEFAULT '',
-    at        TEXT NOT NULL,
-    detail    TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS sleeve_switches_at ON sleeveSwitches (at);
-CREATE INDEX IF NOT EXISTS products_live ON products (withdrawnAt);
-CREATE INDEX IF NOT EXISTS product_history_at ON productHistory (at);
-"""
-
-_lock = threading.Lock()
-
-
 def dbPath() -> str:
     return os.path.abspath(os.getenv('SCENARIO_SLEEVES_DB', '') or _DEFAULT_DB)
 
@@ -433,10 +292,10 @@ def fileTypes(text) -> str:
     return ALL_TYPES if len(types) > 1 and set(types) == set(VARIANTS) else TYPE_SEP.join(types)
 
 
-def underType(column='variant') -> str:
-    """SQL that is true where *column* names the type bound to it, with
-    typeArg(variant) as the argument."""
-    return "instr('{sep}' || {col} || '{sep}', ?) > 0".format(sep=TYPE_SEP, col=column)
+def underType(column, variant):
+    """What is true where *column* names the type *variant* among the types
+    it holds."""
+    return literal(TYPE_SEP).concat(column).concat(TYPE_SEP).contains(typeArg(variant), autoescape=True)
 
 
 def typeArg(variant) -> str:
@@ -470,20 +329,17 @@ def hasSleeve(category, variant, entity=None) -> bool:
     a rule naming no custodian or this one."""
     if not variantExists(variant):
         return False
-    conn = _connect()
-    try:
-        for row in _sleeveRows(conn, variant, category):
-            if _column(row, 'disabledAt'):
-                continue
-            if entity is None:
-                return True
-            rules = _ruleRows(conn, row['id'])
+    with dbSession.transaction('library', write=False) as session:
+        rows = [r for r in _sleeveRows(session, variant, category) if not _column(r, 'disabledAt')]
+        if entity is None or not rows:
+            return bool(rows)
+        held = _rulesOf(session, [r['id'] for r in rows])
+        for row in rows:
+            rules = held.get(row['id'])
             if rules and not any(not r.get('entity') or entity in r['entity'] for r in rules):
                 continue
             return True
         return False
-    finally:
-        conn.close()
 
 
 def categories() -> list:
@@ -517,55 +373,7 @@ def categories() -> list:
     return grouped
 
 
-# ------------------------------------------------------------ connection ---
-
-def _connect() -> sqlite3.Connection:
-    """A connection with the schema in place and, the first time, the seed
-    loaded. Callers close it; use it as a context manager for the commit.
-
-    The migration runs before foreign keys are switched on, because bringing a
-    version 1 file up to version 2 rebuilds the sleeves table and the child
-    rows have to survive the swap."""
-    path = dbPath()
-    directory = os.path.dirname(path)
-    if directory and not os.path.isdir(directory):
-        os.makedirs(directory, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=10)
-    conn.row_factory = sqlite3.Row
-    with _lock:
-        _migrate(conn)
-        conn.executescript(_SCHEMA)
-        # a renamed type's old name, wherever it is stored, once (D235)
-        renames.renameStored(conn)
-        # a new repository's settings, from the settings file, first (D295):
-        # a sleeve may sit under a type only that file holds, so the types
-        # are read into the code's lists before anything is checked
-        from . import feeCard, implementationTypes, seedFiles
-        if seedFiles.seedSettings(conn):
-            implementationTypes.sync(force=True)
-        # the fee card, then the catalogue, once each (schema 7, D165, D166):
-        # a product must name a group the card prices, and a sleeve names
-        # products. Both read on this connection only - anything that opened
-        # another here would wait on the lock this holds.
-        feeCard.seed(conn)
-        products.seed(conn, feeCard.groupsOn(conn))
-        _seedOnce(conn)
-        # the overlay rules' default list, once (schema 6, D155); read from
-        # overlayRules lazily - it imports rules, which imports this module
-        from .overlayRules import seed as _seedOverlays
-        _seedOverlays(conn)
-    conn.execute('PRAGMA foreign_keys = ON')
-    # the types as saved, in the lists the code reads (D241)
-    implementationTypes.sync()
-    return conn
-
-
-def connection() -> sqlite3.Connection:
-    """A connection to the repository's file, schema in place, for the other
-    settings kept beside the sleeves (fundingSplit, D148). The caller closes
-    it."""
-    return _connect()
-
+# ------------------------------------------------------------ the stamp ---
 
 #: POSIX: one handle per file, held open for reading the header (fileStamp)
 _stampHandles = {}
@@ -627,30 +435,15 @@ def fileStamp(path=None):
     return (path, st.st_ino, st.st_size, st.st_mtime_ns, counter)
 
 
-def readOnly(path=None):
-    """A plain read-only connection to the file, or None when it cannot be
-    opened: no migration, no schema script, no seed. For the cached reads,
-    which fall back to a full connection when what they need is not there
-    yet."""
-    path = path or dbPath()
-    try:
-        conn = sqlite3.connect('file:{}?mode=ro'.format(path), uri=True, timeout=10)
-    except sqlite3.Error:
-        return None
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
-def _seedOnce(conn: sqlite3.Connection) -> None:
+def seed() -> None:
     """Fill an empty library from the seed - once, whatever else is starting.
 
     The service runs several workers, so *is the library empty?* and
-    *fill it* are asked by several processes at once against one file, and a
-    plain check-then-act lets two of them both answer yes. Asking again inside
-    a write transaction is what makes the pair atomic: BEGIN IMMEDIATE takes
-    the reserved lock first (the connection's busy timeout covers the wait),
-    so a worker that loses the race re-reads under the lock, finds the library
-    filled, and does nothing.
+    *fill it* are asked by several processes at once against one store, and a
+    plain check-then-act lets two of them both answer yes. Asking again
+    holding the library's write lock is what makes the pair atomic: a worker
+    that loses the race asks again under the lock, finds the library filled,
+    and does nothing.
 
     Measured before it was written, with four workers on an empty file: the
     sleeves themselves survive a double seed because the live-name index
@@ -659,312 +452,39 @@ def _seedOnce(conn: sqlite3.Connection) -> None:
     the half that cannot be repaired by looking at it.
 
     The lock is taken only when the library looks empty, which is once in the
-    life of a store; every other connection pays two indexed lookups.
+    life of a store; every other start pays two indexed lookups.
     """
-    if conn.execute('SELECT 1 FROM sleeves LIMIT 1').fetchone() is not None:
-        return
-    if conn.execute("SELECT 1 FROM meta WHERE key = 'seededAt'").fetchone() is not None:
-        return
-    conn.commit()                       # nothing open, so BEGIN is legal
-    conn.execute('BEGIN IMMEDIATE')
-    try:
-        empty = conn.execute('SELECT 1 FROM sleeves LIMIT 1').fetchone() is None
-        never = conn.execute(
-            "SELECT 1 FROM meta WHERE key = 'seededAt'").fetchone() is None
-        if not (empty and never):
-            conn.rollback()
+    def filled(session) -> bool:
+        return (session.query(PMGPTSleeve.id).first() is not None
+                or dbSession.metaValue(session, PMGPTRepositoryMeta, 'seededAt', None) is not None)
+
+    with dbSession.transaction('library', write=False) as session:
+        if filled(session):
             return
-        _seed(conn)                     # commits the transaction on its way out
-    except Exception:
-        conn.rollback()
-        raise
+    with dbSession.transaction('library') as session:
+        if not filled(session):
+            _seed(session)
 
 
-def _tableExists(conn, name) -> bool:
-    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-                        (name,)).fetchone() is not None
-
-
-def _migrate(conn: sqlite3.Connection) -> None:
-    """Bring the file up to SCHEMA_VERSION. A no-op on a current file and on a
-    file that does not exist yet; the work is the one-way step from 1 to 2.
-
-    Version 1 kept uniqueness as a table constraint over every row, which a
-    soft delete cannot live with - a deleted sleeve would hold its name for
-    ever. SQLite cannot drop a table constraint, so the table is rebuilt: new
-    shape, copy, drop, rename, which is the procedure the SQLite manual sets
-    out. legacy_alter_table keeps the final rename from rewriting the foreign
-    key in sleeveProducts, and foreign keys are still off at this point so the
-    child rows sit patiently through the swap.
-    """
-    if not _tableExists(conn, 'sleeves'):
-        conn.executescript(_SLEEVES_TABLE.format(name='sleeves'))
-        conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-        conn.execute("INSERT OR REPLACE INTO meta VALUES ('schemaVersion', ?)",
-                     (str(SCHEMA_VERSION),))
-        conn.commit()
-        return
-
-    columns = {r['name'] for r in conn.execute('PRAGMA table_info(sleeves)')}
-    if 'deletedAt' not in columns:
-        conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-        conn.execute('PRAGMA legacy_alter_table = ON')
-        try:
-            with conn:
-                conn.executescript(_SLEEVES_TABLE.format(name='sleevesNew'))
-                conn.execute(
-                    'INSERT INTO sleevesNew (id, variant, category, name, note, createdBy, '
-                    'createdAt, updatedBy, updatedAt, deletedBy, deletedAt) '
-                    "SELECT id, variant, category, name, note, createdBy, createdAt, "
-                    "updatedBy, updatedAt, '', '' FROM sleeves")
-                conn.execute('DROP TABLE sleeves')
-                conn.execute('ALTER TABLE sleevesNew RENAME TO sleeves')
-                conn.executescript(_SCHEMA)
-                _baseline(conn)
-                conn.execute("INSERT OR REPLACE INTO meta VALUES ('schemaVersion', ?)",
-                             (str(SCHEMA_VERSION),))
-                conn.execute("INSERT OR REPLACE INTO meta VALUES ('migratedAt', ?)", (_now(),))
-        finally:
-            conn.execute('PRAGMA legacy_alter_table = OFF')
-        columns = {r['name'] for r in conn.execute('PRAGMA table_info(sleeves)')}
-
-    # 2 -> 3 (D89): the edition label on the sleeve and its revisions, the
-    # rules on the revisions, and uniqueness widened from the name to the
-    # edition. Additive, so ALTER TABLE does it and no row is rewritten -
-    # every existing sleeve is the fallback edition of its name, which is
-    # exactly what a blank label and no rules mean. The rules table and the
-    # new index come from _SCHEMA, which every connection runs.
-    if 'label' not in columns:
-        history = {r['name'] for r in conn.execute('PRAGMA table_info(sleeveHistory)')}
-        with conn:
-            conn.execute("ALTER TABLE sleeves ADD COLUMN label TEXT NOT NULL DEFAULT ''")
-            if 'label' not in history:
-                conn.execute("ALTER TABLE sleeveHistory ADD COLUMN label TEXT NOT NULL DEFAULT ''")
-            if 'rules' not in history:
-                conn.execute("ALTER TABLE sleeveHistory ADD COLUMN rules TEXT NOT NULL DEFAULT '[]'")
-            conn.execute('DROP INDEX IF EXISTS sleeves_live_name')
-            conn.execute("INSERT OR REPLACE INTO meta VALUES ('schemaVersion', ?)",
-                         (str(SCHEMA_VERSION),))
-            conn.execute("INSERT OR REPLACE INTO meta VALUES ('migratedAt', ?)", (_now(),))
-
-    # 4 -> 5 (D152): every sleeve carries the moment its CURRENT version was
-    # created (createdAt, now re-stamped on every save) beside the moment the
-    # sleeve itself first was (firstCreatedAt), and a version a save replaced
-    # is kept in the archive pointing at the sleeve that replaced it
-    # (supersededBy). Backfilled from the history: a live sleeve's version
-    # was created by its latest revision that changed what it holds, and a
-    # sleeve with no such revision keeps the stamp it has.
-    if 'supersededBy' not in columns:
-        with conn:
-            conn.execute("ALTER TABLE sleeves ADD COLUMN firstCreatedAt TEXT NOT NULL DEFAULT ''")
-            conn.execute('ALTER TABLE sleeves ADD COLUMN supersededBy INTEGER NOT NULL DEFAULT 0')
-            conn.execute('UPDATE sleeves SET firstCreatedAt = createdAt')
-            if _tableExists(conn, 'sleeveHistory'):
-                conn.execute(
-                    "UPDATE sleeves SET createdAt = COALESCE((SELECT h.at FROM sleeveHistory h "
-                    "WHERE h.sleeveId = sleeves.id AND h.action IN ({}) "
-                    "ORDER BY h.revision DESC LIMIT 1), createdAt)".format(
-                        ','.join("'{}'".format(a) for a in _VERSION_ACTIONS)))
-
-    # 7 -> 8 (D169): a sleeve can be disabled - in the library, not offered.
-    # Additive: every sleeve already here is offered, which is what the
-    # blank stamp says. The record of the switches is a table of its own,
-    # from _SCHEMA, so a switch is not a revision and no pinned proposal
-    # reads it as the sleeve having moved.
-    if 'disabledAt' not in columns:
-        with conn:
-            conn.execute("ALTER TABLE sleeves ADD COLUMN disabledBy TEXT NOT NULL DEFAULT ''")
-            conn.execute("ALTER TABLE sleeves ADD COLUMN disabledAt TEXT NOT NULL DEFAULT ''")
-
-    # 8 -> 9 (D178): a product's own category. Additive and blank for every
-    # product already here, which the catalogue bands by its sleeves as before
-    # until a file or the form gives it one.
-    productColumns = {r['name'] for r in conn.execute('PRAGMA table_info(products)')}
-    if productColumns and 'category' not in productColumns:
-        with conn:
-            conn.execute("ALTER TABLE products ADD COLUMN category TEXT NOT NULL DEFAULT ''")
-
-    # 9 -> 10 (D179): a switch names the type it acted on. The sleeves
-    # themselves need nothing: a sleeve under one type is stored as it was.
-    if _tableExists(conn, 'sleeveSwitches'):
-        switchColumns = {r['name'] for r in conn.execute('PRAGMA table_info(sleeveSwitches)')}
-        if 'detail' not in switchColumns:
-            with conn:
-                conn.execute("ALTER TABLE sleeveSwitches ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
-
-    # 10 -> 11 (D180): a product's ticker and minimum by base currency, blank
-    # for every product already here, which reads its main ones everywhere
-    if productColumns and 'currencies' not in productColumns:
-        with conn:
-            conn.execute("ALTER TABLE products ADD COLUMN currencies TEXT NOT NULL DEFAULT ''")
-
-    # 11 -> 12 (D184): the currency a product is issued in, blank for every
-    # product already here until a file gives it
-    if productColumns and 'issueCurrency' not in productColumns:
-        with conn:
-            conn.execute("ALTER TABLE products ADD COLUMN issueCurrency TEXT NOT NULL DEFAULT ''")
-
-    # 12 -> 13 (D192): a product in a sleeve may name the product held instead
-    # where the amount reaching it is below its minimum; blank for every row
-    # already here, which holds its own product whatever the amount
-    if _tableExists(conn, 'sleeveProducts'):
-        held = {r['name'] for r in conn.execute('PRAGMA table_info(sleeveProducts)')}
-        if 'alternative' not in held:
-            with conn:
-                conn.execute("ALTER TABLE sleeveProducts ADD COLUMN alternative TEXT NOT NULL DEFAULT ''")
-
-    # 13 -> 14 (D193): a rule may name the custodians / entities an edition
-    # is for; blank for every rule already here, which is for any entity
-    if _tableExists(conn, 'sleeveRules'):
-        ruleColumns = {r['name'] for r in conn.execute('PRAGMA table_info(sleeveRules)')}
-        if 'entity' not in ruleColumns:
-            with conn:
-                conn.execute("ALTER TABLE sleeveRules ADD COLUMN entity TEXT NOT NULL DEFAULT ''")
-
-    # 14 -> 15 (D197): a separate account's SMA mandates, blank for every
-    # product already here until a mandate file or its form gives it some
-    if productColumns and 'mandates' not in productColumns:
-        with conn:
-            conn.execute("ALTER TABLE products ADD COLUMN mandates TEXT NOT NULL DEFAULT ''")
-
-    # 15 -> 16 (D204): a product's benchmark, blank for every product already
-    # here until its form or a product file gives it one
-    if productColumns and 'benchmark' not in productColumns:
-        with conn:
-            conn.execute("ALTER TABLE products ADD COLUMN benchmark TEXT NOT NULL DEFAULT ''")
-
-    # 16 -> 17 (D207): a product's listings. Each product with values by base
-    # currency or SMA mandates is listed as they read - its main values a
-    # listing, each currency's own a listing ranked first there, each mandate
-    # a listing - and the catalogue's version moves once, since what some
-    # proposals hold moves with it; every other product is one listing, its
-    # main values, which a blank column says. No revision is written: each
-    # version the history holds reads as it is listed. The columns the move
-    # reads are left as they were, unread from now on, so the code from
-    # before listings still reads the store until a product is saved again.
-    if productColumns and 'listings' not in productColumns:
-        _listProducts(conn)
-
-    # 17 -> 18 (D218): the three levels. Each product is rebuilt with its
-    # listings carrying the share class's values and the listing's own, as a
-    # revision by the upgrade: a ticker shaped like an ISIN is the ISIN, the
-    # Acc/Dist share class is the income, the asset class moves up to the
-    # product, a hedged class's exposure is the currency it is hedged to,
-    # and a UCITS or ICAV vehicle is a fund's with the word kept as the
-    # regulation. The provider column is the mark of the move, and what
-    # moved is kept, product by product, for the console to show.
-    if productColumns and 'provider' not in productColumns:
-        _levelProducts(conn)
-
-    # 3 -> 4 (D148): the policies and their history. New tables only, which
-    # _SCHEMA creates on every connection; the version is all there is to move.
-    version = conn.execute("SELECT value FROM meta WHERE key = 'schemaVersion'").fetchone()
-    if version is not None and int(version[0]) < SCHEMA_VERSION:
-        with conn:
-            conn.execute("UPDATE meta SET value = ? WHERE key = 'schemaVersion'",
-                         (str(SCHEMA_VERSION),))
-            conn.execute("INSERT OR REPLACE INTO meta VALUES ('migratedAt', ?)", (_now(),))
-
-
-def _listProducts(conn: sqlite3.Connection) -> None:
-    """The move to listings (D207), in one transaction: the column, and each
-    product that had more than its main values listed whole - the values it
-    was listed from left where they were."""
-    from . import products
-    with conn:
-        conn.execute("ALTER TABLE products ADD COLUMN listings TEXT NOT NULL DEFAULT ''")
-        moved = 0
-        for row in conn.execute("SELECT * FROM products WHERE currencies != '' OR mandates != ''").fetchall():
-            record = products._record(row)
-            conn.execute('UPDATE products SET listings = ? WHERE productId = ?',
-                         (json.dumps(record['listings']), row['productId']))
-            moved += 1
-        if moved and conn.execute("SELECT 1 FROM meta WHERE key = 'catalogueRevision'").fetchone():
-            conn.execute("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
-                         "WHERE key = 'catalogueRevision'")
-
-
-def _levelProducts(conn: sqlite3.Connection) -> None:
-    """The move to three levels (D218), in one transaction: the provider
-    column, and every product rewritten as the levels read it, one revision
-    each, with what moved noted on the revision and kept in the report."""
-    from . import products
-    with conn:
-        conn.execute("ALTER TABLE products ADD COLUMN provider TEXT NOT NULL DEFAULT ''")
-        if not _tableExists(conn, 'productHistory'):
-            return
-        stamp, report, moved = _now(), [], 0
-        for row in conn.execute('SELECT * FROM products ORDER BY position').fetchall():
-            notes = []
-            record = products._record(row, notes=notes)
-            revision = row['revision'] + 1
-            conn.execute(
-                'UPDATE products SET listings = ?, provider = ?, ticker = ?, assetClass = ?, vehicle = ?, '
-                'shareClass = ?, exposureCurrency = ?, issueCurrency = ?, productCost = ?, '
-                'distributionYield = ?, minimumInvestment = ?, benchmark = ?, revision = ?, updatedBy = ?, '
-                'updatedAt = ? WHERE productId = ?',
-                (json.dumps(record['listings']), record.get('provider') or '', '',
-                 record['assetClass'], record['vehicle'], record['shareClass'] or '',
-                 record['exposureCurrency'], record.get('issueCurrency') or '', record['productCost'],
-                 record['distributionYield'], record['minimumInvestment'], record.get('benchmark') or '',
-                 revision, 'upgrade', stamp, row['productId']))
-            note = ('Rebuilt in three levels: ' + '; '.join(notes)) if notes else \
-                'Rebuilt in three levels: the share class and its listings'
-            products._historyRaw(conn, row['productId'], revision, 'upgraded', record, 'upgrade', stamp,
-                                 note=note)
-            moved += 1
-            if notes:
-                report.append({'productId': row['productId'], 'name': row['name'], 'notes': notes})
-        conn.execute("INSERT OR REPLACE INTO meta VALUES ('levelsReport', ?)", (json.dumps(report),))
-        conn.execute("INSERT OR REPLACE INTO meta VALUES ('levelsMovedAt', ?)", (stamp,))
-        if moved and conn.execute("SELECT 1 FROM meta WHERE key = 'catalogueRevision'").fetchone():
-            conn.execute("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
-                         "WHERE key = 'catalogueRevision'")
-
-
-def _baseline(conn: sqlite3.Connection) -> None:
-    """Give every sleeve already in the store a first revision.
-
-    It is deliberately called *baseline* and not *created*: these are the
-    sleeves as they stood the day history started being kept, and whatever
-    they looked like before that was never recorded. Claiming otherwise would
-    be the one lie in the whole table. The stamp is the sleeve's own creation
-    stamp, which is the most that is honestly known about it.
-    """
-    for row in conn.execute('SELECT * FROM sleeves ORDER BY id').fetchall():
-        rows = conn.execute(
-            'SELECT productId, weight FROM sleeveProducts WHERE sleeveId = ? ORDER BY position',
-            (row['id'],)).fetchall()
-        conn.execute(
-            'INSERT INTO sleeveHistory (sleeveId, revision, action, variant, category, name, '
-            'note, products, actor, at) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?)',
-            (row['id'], 'baseline', row['variant'], row['category'], row['name'], row['note'],
-             _packProducts([(r['productId'], r['weight']) for r in rows]),
-             row['createdBy'], row['createdAt']))
-
-
-def _seed(conn: sqlite3.Connection) -> None:
+def _seed(session) -> None:
     path = seedPath()
     stamp = _now()
     if not os.path.exists(path):
         # an empty library is a legitimate start; record that it was one
-        conn.execute("INSERT OR REPLACE INTO meta VALUES ('seededAt', ?)", (stamp,))
-        conn.execute("INSERT OR REPLACE INTO meta VALUES ('seededFrom', '')")
-        conn.commit()
+        dbSession.setMeta(session, PMGPTRepositoryMeta, 'seededAt', stamp)
+        dbSession.setMeta(session, PMGPTRepositoryMeta, 'seededFrom', '')
         return
     rows = list(readSeedRows(path))
     rulesFile = path if workbookRules(path) else rulesPath()
     ruleRows = list(readRuleRows(rulesFile)) if os.path.exists(rulesFile) else []
-    _importInto(conn, rows, replace=False, user='seed', strict=False, action='seeded',
+    _importInto(session, rows, replace=False, user='seed', strict=False, action='seeded',
                 ruleRows=ruleRows)
     # the sleeves the settings file has switched off, off again (D295)
     from . import seedFiles
-    seedFiles.switchOff(conn, stamp)
-    conn.execute("INSERT OR REPLACE INTO meta VALUES ('seededAt', ?)", (stamp,))
-    conn.execute("INSERT OR REPLACE INTO meta VALUES ('seededFrom', ?)", (path,))
-    conn.execute("INSERT OR REPLACE INTO meta VALUES ('rulesFrom', ?)",
-                 (rulesFile if ruleRows else '',))
-    conn.commit()
+    seedFiles.switchOff(session, stamp)
+    dbSession.setMeta(session, PMGPTRepositoryMeta, 'seededAt', stamp)
+    dbSession.setMeta(session, PMGPTRepositoryMeta, 'seededFrom', path)
+    dbSession.setMeta(session, PMGPTRepositoryMeta, 'rulesFrom', rulesFile if ruleRows else '')
 
 
 # ------------------------------------------------------------- the seed ---
@@ -1116,12 +636,12 @@ def _refuseClashingNames(near, siblings, category, name, label, types) -> None:
                     name, category, typesLabel(_sharing(sib, types))))
 
 
-def _refuseOverlappingEditions(conn, rules, siblings) -> None:
+def _refuseOverlappingEditions(session, rules, siblings) -> None:
     """Two labelled editions of one name may not claim the same portfolio -
     the clash is named, portfolio by portfolio, because it is computed rather
     than guessed (D89)."""
     for sib in siblings:
-        sibRules = _ruleRows(conn, sib['id'])
+        sibRules = _ruleRows(session, sib['id'])
         if not sibRules:
             continue
         shared = sleeveRules.overlap(rules, sibRules)
@@ -1164,7 +684,7 @@ def _sleeveProducts(productRows) -> list:
     return cleaned
 
 
-def _validate(conn, variant, category, name, note, productRows, sleeveId=None,
+def _validate(session, variant, category, name, note, productRows, sleeveId=None,
               label='', rules=None):
     """Everything an edition has to satisfy to be saved. Raises the first
     failure as a ValidationError naming the field; returns the cleaned
@@ -1197,13 +717,11 @@ def _validate(conn, variant, category, name, note, productRows, sleeveId=None,
 
     # every live sleeve of the category offered under one of these types
     # too, and of those the editions of this name - the ones it meets
-    near = [r for r in conn.execute(
-        "SELECT * FROM sleeves WHERE category = ? AND deletedAt = '' AND id != ?",
-        (category, sleeveId if sleeveId is not None else -1)).fetchall() if _sharing(r, types)]
+    near = [r for r in _liveIn(session, category) if r['id'] != sleeveId and _sharing(r, types)]
     siblings = [r for r in near if r['name'] == name]
     _refuseClashingNames(near, siblings, category, name, label, types)
     if rules:
-        _refuseOverlappingEditions(conn, rules, siblings)
+        _refuseOverlappingEditions(session, rules, siblings)
     if category in fixedCategories():
         # one NAME per type - its editions are all that one sleeve
         if any(r['name'] != name for r in near):
@@ -1269,46 +787,136 @@ def _pctText(pct) -> str:
 
 # --------------------------------------------------------------- reading ---
 
-def _sleeveRows(conn, variant=None, category=None, deleted=False):
+def _sleeve(session, sleeveId):
+    """One sleeve's row as plain values, or None."""
+    return dbSession.rowDict(session.query(PMGPTSleeve).filter_by(id=sleeveId).first())
+
+
+def _addSleeve(session, **values) -> int:
+    """A new row in the library; its id."""
+    made = PMGPTSleeve(**values)
+    session.add(made)
+    session.flush()
+    return made.id
+
+
+def _setSleeve(session, sleeveId, **values) -> None:
+    """Change one sleeve's row."""
+    held = session.query(PMGPTSleeve).filter_by(id=sleeveId).one()
+    for key, value in values.items():
+        setattr(held, key, value)
+    session.flush()
+
+
+def _liveIn(session, category) -> list:
+    """Every live sleeve of *category*, oldest first."""
+    return dbSession.rowDicts(session.query(PMGPTSleeve).filter(
+        PMGPTSleeve.category == category, PMGPTSleeve.deletedAt == '').order_by(PMGPTSleeve.id), PMGPTSleeve)
+
+
+def _editionsOf(session, category, name) -> list:
+    """The live editions of one name in a category, oldest first: each one's
+    id, label and types."""
+    held = PMGPTSleeve
+    return [{'id': sleeveId, 'label': label, 'variant': variant}
+            for sleeveId, label, variant in session.query(held.id, held.label, held.variant).filter(
+                held.category == category, held.name == name, held.deletedAt == '').order_by(held.id)]
+
+
+def _sleeveRows(session, variant=None, category=None, deleted=False):
     """Live sleeves by default. *deleted* True lists the removed ones instead -
     the two are never mixed, because every consumer wants one or the other.
     *variant* lists the sleeves offered under that type, shared ones too."""
-    sql = 'SELECT * FROM sleeves'
-    clauses, args = ["deletedAt {} ''".format('!=' if deleted else '=')], []
+    held = PMGPTSleeve
+    query = session.query(held).filter(held.deletedAt != '' if deleted else held.deletedAt == '')
     if variant is not None:
-        clauses.append(underType()); args.append(typeArg(variant))
+        query = query.filter(underType(held.variant, variant))
     if category is not None:
-        clauses.append('category = ?'); args.append(category)
-    sql += ' WHERE ' + ' AND '.join(clauses)
-    sql += ' ORDER BY {}variant, category, id'.format('deletedAt DESC, ' if deleted else '')
-    rows = conn.execute(sql, args).fetchall()
+        query = query.filter(held.category == category)
+    order = ([held.deletedAt.desc()] if deleted else []) + [held.variant, held.category, held.id]
+    rows = dbSession.rowDicts(query.order_by(*order), held)
     # a live sleeve only a removed type held is hidden until it is put back (D241)
     return rows if deleted else [r for r in rows if typesOf(r['variant'])]
 
 
-def _productRows(conn, sleeveId):
-    return conn.execute(
-        'SELECT productId, weight, position, alternative FROM sleeveProducts WHERE sleeveId = ? '
-        'ORDER BY position',
-        (sleeveId,)).fetchall()
+#: the most sleeves a read names one by one; past it, it reads them all
+_NAMED_MAX = 500
 
 
-def _ruleRows(conn, sleeveId) -> list:
-    """An edition's rules in the canonical shape: [] for the fallback."""
-    out = []
-    for r in conn.execute('SELECT currency, riskLevel, allocationType, entity FROM sleeveRules '
-                          'WHERE sleeveId = ? ORDER BY position', (sleeveId,)):
-        rule = {}
-        for field in sleeveRules.FIELDS:
-            values = sleeveRules.parseCell(r[field])
-            if values:
-                rule[field] = values
-        if rule:
-            out.append(rule)
+def _productsOf(session, sleeveIds) -> dict:
+    """``{sleeveId: its product rows, in order}`` for every sleeve named,
+    in one read - a list of sleeves asks once, not sleeve by sleeve."""
+    held = PMGPTSleeveProduct
+    out = {sleeveId: [] for sleeveId in sleeveIds}
+    if not out:
+        return out
+    query = session.query(held.sleeveId, held.productId, held.weight, held.position, held.alternative)
+    if len(out) <= _NAMED_MAX:
+        query = query.filter(held.sleeveId.in_(list(out)))
+    for sleeveId, productId, weight, position, alternative in query.order_by(held.sleeveId, held.position):
+        if sleeveId in out:
+            out[sleeveId].append({'productId': productId, 'weight': weight, 'position': position,
+                                  'alternative': alternative})
     return out
 
 
-def _resolveEdition(conn, rows, key, entity=None):
+def _productRows(session, sleeveId):
+    return _productsOf(session, [sleeveId])[sleeveId]
+
+
+def _rulesOf(session, sleeveIds=None) -> dict:
+    """``{sleeveId: its rules in the canonical shape}`` for every sleeve
+    named that has any - or, with none named, for every sleeve that has -
+    in one read."""
+    held = PMGPTSleeveRule
+    query = session.query(held.sleeveId, *[getattr(held, field) for field in sleeveRules.FIELDS])
+    if sleeveIds is not None:
+        wanted = set(sleeveIds)
+        if not wanted:
+            return {}
+        if len(wanted) <= _NAMED_MAX:
+            query = query.filter(held.sleeveId.in_(list(wanted)))
+    out = {}
+    for cells in query.order_by(held.sleeveId, held.position):
+        if sleeveIds is not None and cells[0] not in wanted:
+            continue
+        rule = {}
+        for field, cell in zip(sleeveRules.FIELDS, cells[1:]):
+            values = sleeveRules.parseCell(cell)
+            if values:
+                rule[field] = values
+        if rule:
+            out.setdefault(cells[0], []).append(rule)
+    return out
+
+
+def _ruleRows(session, sleeveId) -> list:
+    """An edition's rules in the canonical shape: [] for the fallback."""
+    return _rulesOf(session, [sleeveId]).get(sleeveId, [])
+
+
+class _Known:
+    """What a list of sleeves asks of the library once rather than sleeve by
+    sleeve: every sleeve's rules, and the live editions of every name."""
+
+    def __init__(self, session):
+        held = PMGPTSleeve
+        self._rules = _rulesOf(session)
+        self._editions = {}
+        for sleeveId, label, variant, category, name in session.query(
+                held.id, held.label, held.variant, held.category, held.name).filter(
+                held.deletedAt == '').order_by(held.id):
+            self._editions.setdefault((category, name), []).append(
+                {'id': sleeveId, 'label': label, 'variant': variant})
+
+    def rules(self, sleeveId) -> list:
+        return self._rules.get(sleeveId, [])
+
+    def editions(self, category, name) -> list:
+        return self._editions.get((category, name), [])
+
+
+def _resolveEdition(rows, rules, key, entity=None):
     """The one row of a name to serve for *key*: the edition whose rules
     match, else the fallback, else None. With no key only the fallback can
     answer. More than one match is a library fault - the universe moved under
@@ -1316,11 +924,11 @@ def _resolveEdition(conn, rows, key, entity=None):
     rather than one of them chosen; the console lists both as broken."""
     fallback, hits = None, []
     for row in rows:
-        rules = _ruleRows(conn, row['id'])
-        if not rules:
+        own = rules.get(row['id'])
+        if not own:
             if fallback is None:
                 fallback = row
-        elif key is not None and sleeveRules.matches(rules, key, entity):
+        elif key is not None and sleeveRules.matches(own, key, entity):
             hits.append(row)
     if len(hits) == 1:
         return hits[0]
@@ -1347,8 +955,18 @@ def _served(row, productRows):
     return {'id': row['id'], 'name': row['name'], 'note': row['note'], 'products': served}
 
 
-def _entry(conn, row, productRows, revisions=None):
-    """The console's view of a sleeve: everything, including what is wrong."""
+def _entries(session, rows) -> list:
+    """The console's view of each of *rows*, with what they need of the
+    library read once for them all."""
+    counts = _revisionCounts(session)
+    held, known = _productsOf(session, [row['id'] for row in rows]), _Known(session)
+    return [_entry(session, row, held[row['id']], counts.get(row['id'], 0), known) for row in rows]
+
+
+def _entry(session, row, productRows, revisions=None, known=None):
+    """The console's view of a sleeve: everything, including what is wrong.
+    *known* is what a list of sleeves read once for them all; one sleeve
+    alone asks for its own."""
     problems = []
     hydrated = []
     total = 0.0
@@ -1369,11 +987,11 @@ def _entry(conn, row, productRows, revisions=None):
         problems.append('The sleeve has no products.')
     elif abs(total - 1.0) > WEIGHT_TOLERANCE:
         problems.append('Weights sum to {:.2f}%, not 100%.'.format(total * 100.0))
-    rules = _ruleRows(conn, row['id'])
+    rulesOf = known.rules if known is not None else (lambda sleeveId: _ruleRows(session, sleeveId))
+    rules = rulesOf(row['id'])
     types = typesOf(row['variant'])
-    sameName = conn.execute(
-        "SELECT id, label, variant FROM sleeves WHERE category = ? AND name = ? "
-        "AND deletedAt = '' ORDER BY id", (row['category'], row['name'])).fetchall()
+    sameName = known.editions(row['category'], row['name']) if known is not None \
+        else _editionsOf(session, row['category'], row['name'])
     if rules:
         # an overlap can only arise after the fact - the universe changed
         # under two editions that were disjoint when saved - and it is shown
@@ -1381,7 +999,7 @@ def _entry(conn, row, productRows, revisions=None):
         for sib in sameName:
             if sib['id'] == row['id'] or not _sharing(sib, types):
                 continue
-            shared = sleeveRules.overlap(rules, _ruleRows(conn, sib['id']))
+            shared = sleeveRules.overlap(rules, rulesOf(sib['id']))
             if shared:
                 problems.append('Overlaps the {} edition on {} portfolio{}: {}{}.'.format(
                     sib['label'], len(shared), '' if len(shared) == 1 else 's',
@@ -1418,7 +1036,7 @@ def _entry(conn, row, productRows, revisions=None):
         # in the library but not offered to PWAs (D169)
         'disabled': bool(_column(row, 'disabledAt')),
         'disabledBy': _column(row, 'disabledBy') or '', 'disabledAt': _column(row, 'disabledAt') or '',
-        'revisions': revisions if revisions is not None else _revisionCount(conn, row['id']),
+        'revisions': revisions if revisions is not None else _revisionCount(session, row['id']),
     }
 
 
@@ -1454,28 +1072,27 @@ def listSleeves(category: str, variant: str, key=None, entity=None) -> list:
     and the one resolved is the edition for this one, else the fallback."""
     if not variantExists(variant):
         return []
-    conn = _connect()
-    try:
+    with dbSession.transaction('library', write=False) as session:
         byName, order = {}, []
-        for row in _sleeveRows(conn, variant, category):
+        for row in _sleeveRows(session, variant, category):
             if _column(row, 'disabledAt'):
                 continue
             if row['name'] not in byName:
                 byName[row['name']] = []
                 order.append(row['name'])
             byName[row['name']].append(row)
+        # the rules of every edition here, then the products of those chosen
+        rules = _rulesOf(session, [row['id'] for rows in byName.values() for row in rows])
+        chosen = [row for row in (_resolveEdition(byName[name], rules, key, entity) for name in order)
+                  if row is not None]
+        held = _productsOf(session, [row['id'] for row in chosen])
         out = []
-        for name in order:
-            row = _resolveEdition(conn, byName[name], key, entity)
-            if row is None:
-                continue
-            served = _served(row, _productRows(conn, row['id']))
+        for row in chosen:
+            served = _served(row, held[row['id']])
             if served is None:
                 continue
             out.append(served)
         return out
-    finally:
-        conn.close()
 
 
 def sleeveExists(category: str, name, variant: str, key=None, entity=None) -> bool:
@@ -1485,25 +1102,15 @@ def sleeveExists(category: str, name, variant: str, key=None, entity=None) -> bo
 
 def listAll(variant: str = None) -> list:
     """Every live sleeve, broken ones included, for the console and the census."""
-    conn = _connect()
-    try:
-        counts = _revisionCounts(conn)
-        return [_entry(conn, row, _productRows(conn, row['id']), counts.get(row['id'], 0))
-                for row in _sleeveRows(conn, variant)]
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        return _entries(session, _sleeveRows(session, variant))
 
 
 def listArchived(variant: str = None) -> list:
     """The sleeves an admin has taken out of the library. They are still here,
     still carry their whole history, and can be put back."""
-    conn = _connect()
-    try:
-        counts = _revisionCounts(conn)
-        return [_entry(conn, row, _productRows(conn, row['id']), counts.get(row['id'], 0))
-                for row in _sleeveRows(conn, variant, deleted=True)]
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        return _entries(session, _sleeveRows(session, variant, deleted=True))
 
 
 def revisionMap() -> dict:
@@ -1511,36 +1118,27 @@ def revisionMap() -> dict:
     Two reads and no hydration: the register asks this of the whole library at
     once, where asking a sleeve at a time is a query per pinned sleeve per
     proposal (D116)."""
-    conn = _connect()
-    try:
-        counts = _revisionCounts(conn)
-        return {row['id']: (counts.get(row['id'], 0), bool(row['deletedAt']))
-                for row in conn.execute('SELECT id, deletedAt FROM sleeves')}
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        counts = _revisionCounts(session)
+        return {sleeveId: (counts.get(sleeveId, 0), bool(deletedAt))
+                for sleeveId, deletedAt in session.query(PMGPTSleeve.id, PMGPTSleeve.deletedAt)}
 
 
 def getSleeve(sleeveId: int):
-    conn = _connect()
-    try:
-        row = conn.execute('SELECT * FROM sleeves WHERE id = ?', (sleeveId,)).fetchone()
-        return _entry(conn, row, _productRows(conn, row['id'])) if row else None
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        row = _sleeve(session, sleeveId)
+        return _entry(session, row, _productRows(session, row['id'])) if row else None
 
 
 def describe() -> dict:
-    conn = _connect()
-    try:
-        meta = {r['key']: r['value'] for r in conn.execute('SELECT key, value FROM meta')}
-        live = conn.execute("SELECT COUNT(*) FROM sleeves WHERE deletedAt = ''").fetchone()[0]
-        gone = conn.execute("SELECT COUNT(*) FROM sleeves WHERE deletedAt != ''").fetchone()[0]
-        revisions = conn.execute('SELECT COUNT(*) FROM sleeveHistory').fetchone()[0]
-        return {'path': dbPath(), 'sleeves': live, 'archived': gone, 'revisions': revisions,
-                'schemaVersion': int(meta.get('schemaVersion', SCHEMA_VERSION)),
-                'seededFrom': meta.get('seededFrom', ''), 'seededAt': meta.get('seededAt', '')}
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        meta = {row.key: row.value for row in session.query(PMGPTRepositoryMeta)}
+        live = session.query(func.count(PMGPTSleeve.id)).filter(PMGPTSleeve.deletedAt == '').scalar()
+        gone = session.query(func.count(PMGPTSleeve.id)).filter(PMGPTSleeve.deletedAt != '').scalar()
+        revisions = session.query(func.count(PMGPTSleeveHistory.id)).scalar()
+    return {'path': dbPath(), 'sleeves': live, 'archived': gone, 'revisions': revisions,
+            'schemaVersion': int(meta.get('schemaVersion', SCHEMA_VERSION)),
+            'seededFrom': meta.get('seededFrom', ''), 'seededAt': meta.get('seededAt', '')}
 
 
 # --------------------------------------------------------------- history ---
@@ -1567,31 +1165,29 @@ def _unpackProducts(packed):
         return []
 
 
-def _revisionCount(conn, sleeveId) -> int:
-    return conn.execute('SELECT COUNT(*) FROM sleeveHistory WHERE sleeveId = ?',
-                        (sleeveId,)).fetchone()[0]
+def _revisionCount(session, sleeveId) -> int:
+    return session.query(func.count(PMGPTSleeveHistory.id)).filter(
+        PMGPTSleeveHistory.sleeveId == sleeveId).scalar()
 
 
-def _revisionCounts(conn) -> dict:
+def _revisionCounts(session) -> dict:
     """Every sleeve's revision count in one query, for the list views."""
-    return {r['sleeveId']: r['n'] for r in conn.execute(
-        'SELECT sleeveId, COUNT(*) AS n FROM sleeveHistory GROUP BY sleeveId')}
+    held = PMGPTSleeveHistory
+    return dict(session.query(held.sleeveId, func.count(held.id)).group_by(held.sleeveId).all())
 
 
-def _recordHistory(conn, sleeveId, action, variant, category, name, note, cleaned,
+def _recordHistory(session, sleeveId, action, variant, category, name, note, cleaned,
                    actor, at=None, label='', rules=None) -> int:
     """Append one revision. Called inside the caller's transaction, always -
     a write that reached the library but not the history would be worse than
     either failing. The label and rules ride along (D89) so a revert puts
     back the whole edition, not only its products."""
-    revision = conn.execute(
-        'SELECT COALESCE(MAX(revision), 0) FROM sleeveHistory WHERE sleeveId = ?',
-        (sleeveId,)).fetchone()[0] + 1
-    conn.execute(
-        'INSERT INTO sleeveHistory (sleeveId, revision, action, variant, category, name, '
-        'label, note, products, rules, actor, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        (sleeveId, revision, action, variant, category, name, label or '', note,
-         _packProducts(cleaned), sleeveRules.pack(rules), actor, at or _now()))
+    held = PMGPTSleeveHistory
+    revision = (session.query(func.max(held.revision)).filter(held.sleeveId == sleeveId).scalar() or 0) + 1
+    session.add(held(sleeveId=sleeveId, revision=revision, action=action, variant=variant, category=category,
+                     name=name, label=label or '', note=note, products=_packProducts(cleaned),
+                     rules=sleeveRules.pack(rules), actor=actor, at=at or _now()))
+    session.flush()
     return revision
 
 
@@ -1670,36 +1266,29 @@ def history(sleeveId: int) -> list:
 
     Present for a deleted sleeve exactly as for a live one - that is the whole
     reason a delete is soft."""
-    conn = _connect()
-    try:
-        rows = conn.execute(
-            'SELECT * FROM sleeveHistory WHERE sleeveId = ? ORDER BY revision',
-            (sleeveId,)).fetchall()
-        if not rows:
-            return []
-        top = rows[-1]['revision']
-        out = [_historyEntry(row, rows[i - 1] if i else None, top)
-               for i, row in enumerate(rows)]
-        out.reverse()
-        return out
-    finally:
-        conn.close()
+    held = PMGPTSleeveHistory
+    with dbSession.transaction('library', write=False) as session:
+        rows = dbSession.rowDicts(session.query(held).filter(held.sleeveId == sleeveId).order_by(
+            held.revision), held)
+    if not rows:
+        return []
+    top = rows[-1]['revision']
+    out = [_historyEntry(row, rows[i - 1] if i else None, top)
+           for i, row in enumerate(rows)]
+    out.reverse()
+    return out
 
 
 def revision(sleeveId: int, number: int):
     """One stored revision, or None."""
-    conn = _connect()
-    try:
-        rows = conn.execute(
-            'SELECT * FROM sleeveHistory WHERE sleeveId = ? AND revision <= ? ORDER BY revision',
-            (sleeveId, number)).fetchall()
+    held = PMGPTSleeveHistory
+    with dbSession.transaction('library', write=False) as session:
+        rows = dbSession.rowDicts(session.query(held).filter(
+            held.sleeveId == sleeveId, held.revision <= number).order_by(held.revision), held)
         if not rows or rows[-1]['revision'] != number:
             return None
-        top = conn.execute('SELECT COALESCE(MAX(revision), 0) FROM sleeveHistory '
-                           'WHERE sleeveId = ?', (sleeveId,)).fetchone()[0]
-        return _historyEntry(rows[-1], rows[-2] if len(rows) > 1 else None, top)
-    finally:
-        conn.close()
+        top = session.query(func.max(held.revision)).filter(held.sleeveId == sleeveId).scalar() or 0
+    return _historyEntry(rows[-1], rows[-2] if len(rows) > 1 else None, top)
 
 
 # -------------------------------------------------------------- the feed ---
@@ -1712,27 +1301,27 @@ _FEED_SCAN_CAP = 5000      # rows read before a text query narrows them
 
 
 def _feedWhere(actions=None, variant=None, category=None, actor=None,
-               since=None, until=None, exclude=None):
+               since=None, until=None, exclude=None) -> list:
     """The SQL for a filter set, with one dimension left out so a facet can
     count what it would offer, not only what is chosen (the catalogue's
     convention, D63)."""
-    clauses, args = [], []
+    held = PMGPTSleeveHistory
+    clauses = []
     if actions and exclude != 'action':
         wanted = [a for a in actions if a in ACTIONS]
         if wanted:
-            clauses.append('h.action IN ({})'.format(','.join('?' * len(wanted))))
-            args.extend(wanted)
+            clauses.append(held.action.in_(wanted))
     if variant and exclude != 'variant':
-        clauses.append(underType('h.variant')); args.append(typeArg(variant))
+        clauses.append(underType(held.variant, variant))
     if category and exclude != 'category':
-        clauses.append('h.category = ?'); args.append(category)
+        clauses.append(held.category == category)
     if actor and exclude != 'actor':
-        clauses.append('h.actor = ?'); args.append(actor)
+        clauses.append(held.actor == actor)
     if since:
-        clauses.append('h.at >= ?'); args.append(since)
+        clauses.append(held.at >= since)
     if until:
-        clauses.append('h.at < ?'); args.append(until)
-    return (' AND '.join(clauses) or '1 = 1'), args
+        clauses.append(held.at < until)
+    return clauses
 
 
 def _feedMatches(entry, query) -> bool:
@@ -1752,17 +1341,18 @@ def _cursor(row) -> str:
     return '{}|{}'.format(row['at'], row['id'])
 
 
-def _cursorClause(before):
+def _cursorClause(before) -> list:
     """Newest first means 'before' is strictly older: an earlier stamp, or the
     same stamp and a lower id (a batch writes several rows at one stamp)."""
     if not before or '|' not in before:
-        return '1 = 1', []
+        return []
     at, _, ident = before.partition('|')
     try:
         ident = int(ident)
     except ValueError:
-        return '1 = 1', []
-    return '(h.at < ? OR (h.at = ? AND h.id < ?))', [at, at, ident]
+        return []
+    held = PMGPTSleeveHistory
+    return [or_(held.at < at, and_(held.at == at, held.id < ident))]
 
 
 def activity(actions=None, variant=None, category=None, actor=None, since=None,
@@ -1778,30 +1368,31 @@ def activity(actions=None, variant=None, category=None, actor=None, since=None,
     library."""
     limit = max(1, min(int(limit or 100), FEED_LIMIT_MAX))
     query = (query or '').strip()
-    where, args = _feedWhere(actions, variant, category, actor, since, until)
-    cursorSql, cursorArgs = _cursorClause(before)
-    conn = _connect()
-    try:
-        sql = ('SELECT h.*, p.name AS prevName, p.note AS prevNote, p.products AS prevProducts, '
-               'p.label AS prevLabel, p.rules AS prevRules, '
-               "COALESCE(s.deletedAt, '') AS sleeveDeletedAt, "
-               '(SELECT MAX(revision) FROM sleeveHistory m WHERE m.sleeveId = h.sleeveId) AS top '
-               'FROM sleeveHistory h '
-               'LEFT JOIN sleeveHistory p ON p.sleeveId = h.sleeveId AND p.revision = h.revision - 1 '
-               'LEFT JOIN sleeves s ON s.id = h.sleeveId '
-               'WHERE {} AND {} ORDER BY h.at DESC, h.id DESC LIMIT ?').format(where, cursorSql)
+    where = _feedWhere(actions, variant, category, actor, since, until)
+    held, earlier, sleeve = PMGPTSleeveHistory, aliased(PMGPTSleeveHistory), PMGPTSleeve
+    names = [c.key for c in held.__table__.columns]
+    with dbSession.transaction('library', write=False) as session:
+        # each revision with the one before it, and whether its sleeve is
+        # still in the library
         scan = (_FEED_SCAN_CAP if query else limit) + 1
-        rows = conn.execute(sql, args + cursorArgs + [scan]).fetchall()
+        found = session.query(*([getattr(held, name) for name in names] + [
+            earlier.name, earlier.note, earlier.products, earlier.label, earlier.rules,
+            sleeve.deletedAt])).outerjoin(
+            earlier, and_(earlier.sleeveId == held.sleeveId, earlier.revision == held.revision - 1)).outerjoin(
+            sleeve, sleeve.id == held.sleeveId).filter(*(where + _cursorClause(before))).order_by(
+            held.at.desc(), held.id.desc()).limit(scan).all()
+        tops = dict(session.query(held.sleeveId, func.max(held.revision)).group_by(held.sleeveId).all())
 
         entries, nextCursor = [], None
-        for row in rows:
+        for cells in found:
+            row = dict(zip(names, cells))
+            prevName, prevNote, prevProducts, prevLabel, prevRules, sleeveDeletedAt = cells[len(names):]
             previous = None
-            if row['prevProducts'] is not None:
-                previous = {'name': row['prevName'], 'note': row['prevNote'],
-                            'products': row['prevProducts'], 'label': row['prevLabel'],
-                            'rules': row['prevRules']}
-            entry = _historyEntry(row, previous, row['top'])
-            entry['sleeveArchived'] = bool(row['sleeveDeletedAt'])
+            if prevProducts is not None:
+                previous = {'name': prevName, 'note': prevNote, 'products': prevProducts,
+                            'label': prevLabel, 'rules': prevRules}
+            entry = _historyEntry(row, previous, tops.get(row['sleeveId']))
+            entry['sleeveArchived'] = bool(sleeveDeletedAt)
             entry['cursor'] = _cursor(row)
             if query and not _feedMatches(entry, query):
                 continue
@@ -1809,30 +1400,26 @@ def activity(actions=None, variant=None, category=None, actor=None, since=None,
                 nextCursor = entries[-1]['cursor']
                 break
             entries.append(entry)
-        if not query and len(rows) > limit and nextCursor is None:
+        if not query and len(found) > limit and nextCursor is None:
             nextCursor = entries[-1]['cursor'] if entries else None
 
         def count(dimension):
-            w, a = _feedWhere(actions, variant, category, actor, since, until, exclude=dimension)
-            column = {'action': 'h.action', 'actor': 'h.actor', 'variant': 'h.variant'}[dimension]
+            column = getattr(held, dimension)
+            among = _feedWhere(actions, variant, category, actor, since, until, exclude=dimension)
             out = {}
-            for r in conn.execute('SELECT {} AS k, COUNT(*) AS n FROM sleeveHistory h WHERE {} '
-                                  'GROUP BY k ORDER BY n DESC, k'.format(column, w), a):
+            for k, n in session.query(column, func.count(held.id)).filter(*among).group_by(column):
                 # a shared sleeve's revision counts under each of its types
-                for k in (typesOf(r['k']) if dimension == 'variant' else [r['k']]):
-                    out[k] = out.get(k, 0) + r['n']
+                for name in (typesOf(k) if dimension == 'variant' else [k]):
+                    out[name] = out.get(name, 0) + n
             return dict(sorted(out.items(), key=lambda kv: (-kv[1], kv[0])))
 
-        total = conn.execute('SELECT COUNT(*) FROM sleeveHistory h WHERE {}'.format(where),
-                             args).fetchone()[0]
+        total = session.query(func.count(held.id)).filter(*where).scalar()
         return {
             'entries': entries, 'next': nextCursor, 'total': total,
             'facets': {'action': count('action'), 'actor': count('actor'),
                        'variant': count('variant')},
-            'earliest': (conn.execute('SELECT MIN(at) FROM sleeveHistory').fetchone()[0] or ''),
+            'earliest': session.query(func.min(held.at)).scalar() or '',
         }
-    finally:
-        conn.close()
 
 
 # ------------------------------------------------------------- the export ---
@@ -1876,24 +1463,26 @@ def activityRows(**filters) -> list:
 
 # --------------------------------------------------------------- writing ---
 
-def _writeProducts(conn, sleeveId, cleaned):
-    conn.execute('DELETE FROM sleeveProducts WHERE sleeveId = ?', (sleeveId,))
-    conn.executemany(
-        'INSERT INTO sleeveProducts (sleeveId, position, productId, weight, alternative) '
-        'VALUES (?, ?, ?, ?, ?)',
-        [(sleeveId, position, held[0], held[1], held[2] if len(held) > 2 else '')
-         for position, held in enumerate(cleaned)])
+def _writeProducts(session, sleeveId, cleaned):
+    table = PMGPTSleeveProduct.__table__
+    session.execute(table.delete().where(table.c.sleeveId == sleeveId))
+    if cleaned:
+        session.execute(table.insert(), [
+            {'sleeveId': sleeveId, 'position': position, 'productId': held[0], 'weight': held[1],
+             'alternative': held[2] if len(held) > 2 else ''}
+            for position, held in enumerate(cleaned)])
 
 
-def _writeRules(conn, sleeveId, rules):
-    conn.execute('DELETE FROM sleeveRules WHERE sleeveId = ?', (sleeveId,))
-    conn.executemany(
-        'INSERT INTO sleeveRules (sleeveId, position, currency, riskLevel, allocationType, entity) '
-        'VALUES (?, ?, ?, ?, ?, ?)',
-        [(sleeveId, position, sleeveRules.cell(r.get('currency')),
-          sleeveRules.cell(r.get('riskLevel')), sleeveRules.cell(r.get('allocationType')),
-          sleeveRules.cell(r.get('entity')))
-         for position, r in enumerate(rules or [])])
+def _writeRules(session, sleeveId, rules):
+    table = PMGPTSleeveRule.__table__
+    session.execute(table.delete().where(table.c.sleeveId == sleeveId))
+    if rules:
+        session.execute(table.insert(), [
+            {'sleeveId': sleeveId, 'position': position, 'currency': sleeveRules.cell(r.get('currency')),
+             'riskLevel': sleeveRules.cell(r.get('riskLevel')),
+             'allocationType': sleeveRules.cell(r.get('allocationType')),
+             'entity': sleeveRules.cell(r.get('entity'))}
+            for position, r in enumerate(rules)])
 
 
 def createSleeves(variants, category, name, productRows, note='', user='', label='',
@@ -1914,27 +1503,19 @@ def createSleeves(variants, category, name, productRows, note='', user='', label
         # type that does not exist has made a mistake worth hearing about
         if not variantExists(variant):
             raise ValidationError('variant', '{!r} is not an implementation type.'.format(variant))
-    conn = _connect()
-    try:
+    with dbSession.transaction('library') as session:
         cleanName, cleanNote, cleaned, cleanLabel, cleanRules, stored = _validate(
-            conn, requested, category, name, note, productRows, label=label, rules=rules)
+            session, requested, category, name, note, productRows, label=label, rules=rules)
         stamp = _now()
-        with conn:
-            cur = conn.execute(
-                'INSERT INTO sleeves (variant, category, name, label, note, createdBy, '
-                'createdAt, updatedBy, updatedAt, firstCreatedAt) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                (stored, category, cleanName, cleanLabel, cleanNote, user, stamp, user,
-                 stamp, stamp))
-            _writeProducts(conn, cur.lastrowid, cleaned)
-            _writeRules(conn, cur.lastrowid, cleanRules)
-            _recordHistory(conn, cur.lastrowid, 'created', stored, category,
-                           cleanName, cleanNote, cleaned, user, stamp,
-                           label=cleanLabel, rules=cleanRules)
-        row = conn.execute('SELECT * FROM sleeves WHERE id = ?', (cur.lastrowid,)).fetchone()
-        return [_entry(conn, row, _productRows(conn, row['id']))]
-    finally:
-        conn.close()
+        made = _addSleeve(session, variant=stored, category=category, name=cleanName, label=cleanLabel,
+                          note=cleanNote, createdBy=user, createdAt=stamp, updatedBy=user,
+                          updatedAt=stamp, firstCreatedAt=stamp)
+        _writeProducts(session, made, cleaned)
+        _writeRules(session, made, cleanRules)
+        _recordHistory(session, made, 'created', stored, category,
+                       cleanName, cleanNote, cleaned, user, stamp,
+                       label=cleanLabel, rules=cleanRules)
+        return [_entry(session, _sleeve(session, made), _productRows(session, made))]
 
 
 def createSleeve(variant, category, name, productRows, note='', user='', label='',
@@ -1950,18 +1531,14 @@ def addEdition(sleeveId, label, rules, productRows, note='', user='') -> dict:
     it has and changing the products and the portfolios it is for. The same
     create path, so it meets the same rules - a label the name already
     carries, or rules that overlap a sibling's, are refused."""
-    conn = _connect()
-    try:
-        row = conn.execute('SELECT * FROM sleeves WHERE id = ?', (sleeveId,)).fetchone()
-        if row is None:
-            raise ValidationError('id', 'That sleeve no longer exists.')
-        if row['deletedAt']:
-            raise ValidationError('id', 'That sleeve was removed from the library. '
-                                        'Restore it before adding an edition.')
-        variant, category, name = row['variant'], row['category'], row['name']
-    finally:
-        conn.close()
-    return createSleeve(variant, category, name, productRows, note=note, user=user,
+    with dbSession.transaction('library', write=False) as session:
+        row = _sleeve(session, sleeveId)
+    if row is None:
+        raise ValidationError('id', 'That sleeve no longer exists.')
+    if row['deletedAt']:
+        raise ValidationError('id', 'That sleeve was removed from the library. '
+                                    'Restore it before adding an edition.')
+    return createSleeve(row['variant'], row['category'], row['name'], productRows, note=note, user=user,
                         label=label, rules=rules)
 
 
@@ -1975,13 +1552,13 @@ def _base(base):
     return base
 
 
-def _refuseStale(conn, row, base) -> None:
+def _refuseStale(session, row, base) -> None:
     """Optimistic concurrency (D156): a save names the revision count the
     editor opened, and a sleeve saved by someone else since then is refused
     rather than silently overwritten - last save no longer wins."""
     if base is None:
         return
-    now = _revisionCount(conn, row['id'])
+    now = _revisionCount(session, row['id'])
     if now != base:
         raise StaleError(
             'base', '{} was changed by {} at {} since you opened it (now revision {}). '
@@ -2000,63 +1577,50 @@ def updateSleeve(sleeveId, name, productRows, note='', user='', action='updated'
     check and the write happen under SQLite's write lock, and a sleeve saved
     by someone else in between raises StaleError instead of being overwritten."""
     base = _base(base)
-    conn = _connect()
-    try:
-        if base is not None:
-            conn.commit()                       # nothing open, so BEGIN is legal
-            conn.execute('BEGIN IMMEDIATE')
-        row = conn.execute('SELECT * FROM sleeves WHERE id = ?', (sleeveId,)).fetchone()
+    with dbSession.transaction('library') as session:
+        row = _sleeve(session, sleeveId)
         if row is None:
             raise ValidationError('id', 'That sleeve no longer exists.')
         if row['deletedAt']:
             raise ValidationError('id', 'That sleeve was removed from the library. '
                                         'Restore it before editing it.')
-        _refuseStale(conn, row, base)
+        _refuseStale(session, row, base)
         if label is None:
             label = row['label']
         if rules is None:
-            rules = _ruleRows(conn, sleeveId)
+            rules = _ruleRows(session, sleeveId)
         name, note, cleaned, label, rules, _ = _validate(
-            conn, row['variant'], row['category'], name, note, productRows, sleeveId=sleeveId,
+            session, row['variant'], row['category'], name, note, productRows, sleeveId=sleeveId,
             label=label, rules=rules)
         stamp = _now()
-        before = _held(_productRows(conn, sleeveId))
-        beforeRules = _ruleRows(conn, sleeveId)
+        before = _held(_productRows(session, sleeveId))
+        beforeRules = _ruleRows(session, sleeveId)
         changed = (name != row['name'] or label != row['label'] or note != row['note']
                    or sleeveRules.pack(rules) != sleeveRules.pack(beforeRules)
                    or len(before) != len(cleaned)
                    or any(a[0] != b[0] or not _weightsMatch(a[1], b[1]) or a[2] != b[2]
                           for a, b in zip(before, cleaned)))
         kept = None
-        with conn:
-            if changed:
-                kept = _archiveVersion(conn, row, before, beforeRules, user, stamp)
-                conn.execute('UPDATE sleeves SET name = ?, label = ?, note = ?, updatedBy = ?, '
-                             'updatedAt = ?, createdBy = ?, createdAt = ?, '
-                             "firstCreatedAt = CASE firstCreatedAt WHEN '' THEN ? "
-                             'ELSE firstCreatedAt END WHERE id = ?',
-                             (name, label, note, user, stamp, user, stamp, row['createdAt'],
-                              sleeveId))
-            else:
-                conn.execute('UPDATE sleeves SET updatedBy = ?, updatedAt = ? WHERE id = ?',
-                             (user, stamp, sleeveId))
-            _writeProducts(conn, sleeveId, cleaned)
-            _writeRules(conn, sleeveId, rules)
-            _recordHistory(conn, sleeveId, action, row['variant'], row['category'],
-                           name, note, cleaned, user, stamp, label=label, rules=rules)
-        row = conn.execute('SELECT * FROM sleeves WHERE id = ?', (sleeveId,)).fetchone()
-        out = _entry(conn, row, _productRows(conn, row['id']))
+        if changed:
+            kept = _archiveVersion(session, row, before, beforeRules, user, stamp)
+            _setSleeve(session, sleeveId, name=name, label=label, note=note, updatedBy=user,
+                       updatedAt=stamp, createdBy=user, createdAt=stamp,
+                       firstCreatedAt=row['firstCreatedAt'] or row['createdAt'])
+        else:
+            _setSleeve(session, sleeveId, updatedBy=user, updatedAt=stamp)
+        _writeProducts(session, sleeveId, cleaned)
+        _writeRules(session, sleeveId, rules)
+        _recordHistory(session, sleeveId, action, row['variant'], row['category'],
+                       name, note, cleaned, user, stamp, label=label, rules=rules)
+        out = _entry(session, _sleeve(session, sleeveId), _productRows(session, sleeveId))
         # the version the save replaced, as the archive lists it, so the
         # console can show it there without reloading the library (D152)
         if kept is not None:
-            keptRow = conn.execute('SELECT * FROM sleeves WHERE id = ?', (kept,)).fetchone()
-            out['archivedVersion'] = _entry(conn, keptRow, _productRows(conn, kept), 0)
+            out['archivedVersion'] = _entry(session, _sleeve(session, kept), _productRows(session, kept), 0)
         return out
-    finally:
-        conn.close()
 
 
-def _archiveVersion(conn, row, cleaned, rules, user, stamp):
+def _archiveVersion(session, row, cleaned, rules, user, stamp):
     """Keep the version a save is about to replace, in the archive (D152).
 
     A row of its own, archived at *stamp* by whoever saved, carrying the
@@ -2065,16 +1629,15 @@ def _archiveVersion(conn, row, cleaned, rules, user, stamp):
     revision - and it is restored like any archived sleeve, which the live
     edition of its name will refuse until that is renamed or archived.
     Inside the caller's transaction."""
-    cur = conn.execute(
-        'INSERT INTO sleeves (variant, category, name, label, note, createdBy, createdAt, '
-        'updatedBy, updatedAt, deletedBy, deletedAt, firstCreatedAt, supersededBy) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        (row['variant'], row['category'], row['name'], row['label'], row['note'],
-         row['createdBy'], row['createdAt'], row['updatedBy'], row['updatedAt'],
-         user, stamp, _column(row, 'firstCreatedAt') or row['createdAt'], row['id']))
-    _writeProducts(conn, cur.lastrowid, cleaned)
-    _writeRules(conn, cur.lastrowid, rules)
-    return cur.lastrowid
+    kept = _addSleeve(session, variant=row['variant'], category=row['category'], name=row['name'],
+                      label=row['label'], note=row['note'], createdBy=row['createdBy'],
+                      createdAt=row['createdAt'], updatedBy=row['updatedBy'], updatedAt=row['updatedAt'],
+                      deletedBy=user, deletedAt=stamp,
+                      firstCreatedAt=_column(row, 'firstCreatedAt') or row['createdAt'],
+                      supersededBy=row['id'])
+    _writeProducts(session, kept, cleaned)
+    _writeRules(session, kept, rules)
+    return kept
 
 
 def deleteSleeve(sleeveId, user='') -> dict:
@@ -2086,28 +1649,23 @@ def deleteSleeve(sleeveId, user='') -> dict:
     is what makes restoring it possible, and what makes the question "what did
     we used to offer here?" answerable at all.
     """
-    conn = _connect()
-    try:
-        row = conn.execute('SELECT * FROM sleeves WHERE id = ?', (sleeveId,)).fetchone()
+    with dbSession.transaction('library') as session:
+        row = _sleeve(session, sleeveId)
         if row is None:
             raise ValidationError('id', 'That sleeve no longer exists.')
         if row['deletedAt']:
             raise ValidationError('id', 'That sleeve is already out of the library.')
-        cleaned = _held(_productRows(conn, sleeveId))
+        cleaned = _held(_productRows(session, sleeveId))
         stamp = _now()
-        with conn:
-            conn.execute('UPDATE sleeves SET deletedBy = ?, deletedAt = ? WHERE id = ?',
-                         (user, stamp, sleeveId))
-            revisionNumber = _recordHistory(conn, sleeveId, 'deleted', row['variant'],
-                                            row['category'], row['name'], row['note'],
-                                            cleaned, user, stamp, label=row['label'],
-                                            rules=_ruleRows(conn, sleeveId))
-        return {'id': sleeveId, 'variant': typesLabel(row['variant']),
-                'variants': typesOf(row['variant']), 'category': row['category'],
-                'name': row['name'], 'archivedAt': stamp, 'archivedBy': user,
-                'revision': revisionNumber}
-    finally:
-        conn.close()
+        _setSleeve(session, sleeveId, deletedBy=user, deletedAt=stamp)
+        revisionNumber = _recordHistory(session, sleeveId, 'deleted', row['variant'],
+                                        row['category'], row['name'], row['note'],
+                                        cleaned, user, stamp, label=row['label'],
+                                        rules=_ruleRows(session, sleeveId))
+    return {'id': sleeveId, 'variant': typesLabel(row['variant']),
+            'variants': typesOf(row['variant']), 'category': row['category'],
+            'name': row['name'], 'archivedAt': stamp, 'archivedBy': user,
+            'revision': revisionNumber}
 
 
 def setOffered(sleeveId, offered: bool, user='') -> dict:
@@ -2122,9 +1680,8 @@ def setOffered(sleeveId, offered: bool, user='') -> dict:
     for a fixed category's, which an overlay attaches to every proposal: a
     type that is not to offer the overlay stops offering the sleeve, or it is
     archived (D191)."""
-    conn = _connect()
-    try:
-        row = conn.execute('SELECT * FROM sleeves WHERE id = ?', (sleeveId,)).fetchone()
+    with dbSession.transaction('library') as session:
+        row = _sleeve(session, sleeveId)
         if row is None:
             raise ValidationError('id', 'That sleeve no longer exists.')
         if row['deletedAt']:
@@ -2138,18 +1695,10 @@ def setOffered(sleeveId, offered: bool, user='') -> dict:
             raise ValidationError('offered', '{} is already {}.'.format(
                 row['name'], 'offered to PWAs' if offered else 'disabled'))
         stamp = _now()
-        with conn:
-            conn.execute('UPDATE sleeves SET disabledBy = ?, disabledAt = ? WHERE id = ?',
-                         ('' if offered else user, '' if offered else stamp, sleeveId))
-            conn.execute(
-                'INSERT INTO sleeveSwitches (sleeveId, action, variant, category, name, label, '
-                'actor, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                (sleeveId, 'enabled' if offered else 'disabled', row['variant'],
-                 row['category'], row['name'], row['label'], user, stamp))
-        row = conn.execute('SELECT * FROM sleeves WHERE id = ?', (sleeveId,)).fetchone()
-        return _entry(conn, row, _productRows(conn, sleeveId))
-    finally:
-        conn.close()
+        _setSleeve(session, sleeveId, disabledBy='' if offered else user,
+                   disabledAt='' if offered else stamp)
+        _switch(session, row, 'enabled' if offered else 'disabled', row['variant'], '', user, stamp)
+        return _entry(session, _sleeve(session, sleeveId), _productRows(session, sleeveId))
 
 
 # ------------------------------------------------- where it is offered ---
@@ -2164,16 +1713,17 @@ def setOffered(sleeveId, offered: bool, user='') -> dict:
 TYPE_ACTIONS = ('shared', 'unshared', 'split')
 
 
-def _typeGroup(conn, sleeveId):
+def _typeGroup(session, sleeveId):
     """The live sleeve and every edition of its name under the same types."""
-    row = conn.execute('SELECT * FROM sleeves WHERE id = ?', (sleeveId,)).fetchone()
+    row = _sleeve(session, sleeveId)
     if row is None:
         raise ValidationError('id', 'That sleeve no longer exists.')
     if row['deletedAt']:
         raise ValidationError('id', 'That sleeve is in the Archive. Restore it first.')
-    group = conn.execute(
-        "SELECT * FROM sleeves WHERE category = ? AND name = ? AND variant = ? AND deletedAt = '' "
-        'ORDER BY id', (row['category'], row['name'], row['variant'])).fetchall()
+    held = PMGPTSleeve
+    group = dbSession.rowDicts(session.query(held).filter(
+        held.category == row['category'], held.name == row['name'], held.variant == row['variant'],
+        held.deletedAt == '').order_by(held.id), held)
     return row, group
 
 
@@ -2183,37 +1733,24 @@ def _typeChange(sleeveId, variant, user, work):
     them."""
     if not variantExists(variant):
         raise ValidationError('variant', '{!r} is not an implementation type.'.format(variant))
-    conn = _connect()
-    try:
-        conn.commit()                       # nothing open, so BEGIN is legal
-        conn.execute('BEGIN IMMEDIATE')
-        try:
-            row, group = _typeGroup(conn, sleeveId)
-            touched = work(conn, row, group, typesOf(row['variant']), variant, _now())
-        except Exception:
-            conn.rollback()
-            raise
-        conn.commit()
-        return [_entry(conn, r, _productRows(conn, r['id']))
-                for r in (conn.execute('SELECT * FROM sleeves WHERE id = ?', (i,)).fetchone()
-                          for i in touched)]
-    finally:
-        conn.close()
+    with dbSession.transaction('library') as session:
+        row, group = _typeGroup(session, sleeveId)
+        touched = work(session, row, group, typesOf(row['variant']), variant, _now())
+        return [_entry(session, _sleeve(session, i), _productRows(session, i)) for i in touched]
 
 
-def _switch(conn, row, action, variant, detail, user, stamp):
-    conn.execute(
-        'INSERT INTO sleeveSwitches (sleeveId, action, variant, category, name, label, '
-        'actor, at, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        (row['id'], action, variant, row['category'], row['name'], row['label'], user, stamp,
-         detail))
+def _switch(session, row, action, variant, detail, user, stamp):
+    session.add(PMGPTSleeveSwitch(sleeveId=row['id'], action=action, variant=variant,
+                                  category=row['category'], name=row['name'], label=row['label'],
+                                  actor=user, at=stamp, detail=detail))
+    session.flush()
 
 
-def _revalidate(conn, row, variant):
+def _revalidate(session, row, variant):
     """The edition as it stands, checked as offered under *variant*."""
-    productRows = _asRows(_productRows(conn, row['id']))
-    return _validate(conn, variant, row['category'], row['name'], row['note'], productRows,
-                     sleeveId=row['id'], label=row['label'], rules=_ruleRows(conn, row['id']))
+    productRows = _asRows(_productRows(session, row['id']))
+    return _validate(session, variant, row['category'], row['name'], row['note'], productRows,
+                     sleeveId=row['id'], label=row['label'], rules=_ruleRows(session, row['id']))
 
 
 def offerUnder(sleeveId, variant, user='') -> list:
@@ -2221,21 +1758,20 @@ def offerUnder(sleeveId, variant, user='') -> list:
     Refused where that type already has a sleeve of the name of its own -
     the two would be one name twice - and wherever the sleeve would break a
     rule there, as a save would be."""
-    def work(conn, row, group, types, variant, stamp):
+    def work(session, row, group, types, variant, stamp):
         if variant in types:
             raise ValidationError('variant', '{} is already offered under {}.'.format(row['name'], variant))
-        for other in conn.execute("SELECT * FROM sleeves WHERE category = ? AND deletedAt = ''",
-                                  (row['category'],)).fetchall():
+        for other in _liveIn(session, row['category']):
             if variant in typesOf(other['variant']) and _nameKey(other['name']) == _nameKey(row['name']):
                 raise ValidationError(
                     'variant', '{} already has its own {} in {}. To share this one there instead, '
                     'archive that one first.'.format(variant, other['name'], row['category']))
         wider = typesText(types + [variant])
         for member in group:
-            conn.execute('UPDATE sleeves SET variant = ? WHERE id = ?', (wider, member['id']))
+            _setSleeve(session, member['id'], variant=wider)
         for member in group:
-            _revalidate(conn, member, wider)
-            _switch(conn, member, 'shared', wider, variant, user, stamp)
+            _revalidate(session, member, wider)
+            _switch(session, member, 'shared', wider, variant, user, stamp)
         return [m['id'] for m in group]
     return _typeChange(sleeveId, variant, user, work)
 
@@ -2245,7 +1781,7 @@ def withdrawFrom(sleeveId, variant, user='') -> list:
     keep it. Its only type is not withdrawn - that is archiving it. A fixed
     category's sleeve may be: the type is left without one, and its overlay
     is not applied there (D191)."""
-    def work(conn, row, group, types, variant, stamp):
+    def work(session, row, group, types, variant, stamp):
         if variant not in types:
             raise ValidationError('variant', '{} is not offered under {}.'.format(row['name'], variant))
         if len(types) == 1:
@@ -2253,8 +1789,8 @@ def withdrawFrom(sleeveId, variant, user='') -> list:
                                              'out of the library.'.format(row['name'], variant))
         narrower = typesText([t for t in types if t != variant])
         for member in group:
-            conn.execute('UPDATE sleeves SET variant = ? WHERE id = ?', (narrower, member['id']))
-            _switch(conn, member, 'unshared', member['variant'], variant, user, stamp)
+            _setSleeve(session, member['id'], variant=narrower)
+            _switch(session, member, 'unshared', member['variant'], variant, user, stamp)
         return [m['id'] for m in group]
     return _typeChange(sleeveId, variant, user, work)
 
@@ -2266,7 +1802,7 @@ def splitOff(sleeveId, variant, user='') -> list:
     history that starts here. The shared sleeve stays shared by the rest.
     From then on the two are separate: an edit to either changes it alone.
     Returns the shared editions, then the copies."""
-    def work(conn, row, group, types, variant, stamp):
+    def work(session, row, group, types, variant, stamp):
         if variant not in types:
             raise ValidationError('variant', '{} is not offered under {}.'.format(row['name'], variant))
         if len(types) == 1:
@@ -2274,29 +1810,28 @@ def splitOff(sleeveId, variant, user='') -> list:
                                              'already.'.format(row['name'], variant))
         narrower = typesText([t for t in types if t != variant])
         for member in group:
-            conn.execute('UPDATE sleeves SET variant = ? WHERE id = ?', (narrower, member['id']))
+            _setSleeve(session, member['id'], variant=narrower)
         made = []
         for member in group:
-            name, note, cleaned, label, rules, stored = _revalidate(conn, member, variant)
-            cur = conn.execute(
-                'INSERT INTO sleeves (variant, category, name, label, note, createdBy, createdAt, '
-                'updatedBy, updatedAt, firstCreatedAt, disabledBy, disabledAt) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                (stored, member['category'], name, label, note, user, stamp, user, stamp, stamp,
-                 _column(member, 'disabledBy') or '', _column(member, 'disabledAt') or ''))
-            _writeProducts(conn, cur.lastrowid, cleaned)
-            _writeRules(conn, cur.lastrowid, rules)
-            _recordHistory(conn, cur.lastrowid, 'created', stored, member['category'], name,
+            name, note, cleaned, label, rules, stored = _revalidate(session, member, variant)
+            copy = _addSleeve(session, variant=stored, category=member['category'], name=name, label=label,
+                              note=note, createdBy=user, createdAt=stamp, updatedBy=user, updatedAt=stamp,
+                              firstCreatedAt=stamp, disabledBy=_column(member, 'disabledBy') or '',
+                              disabledAt=_column(member, 'disabledAt') or '')
+            _writeProducts(session, copy, cleaned)
+            _writeRules(session, copy, rules)
+            _recordHistory(session, copy, 'created', stored, member['category'], name,
                            note, cleaned, user, stamp, label=label, rules=rules)
-            _switch(conn, member, 'split', member['variant'], variant, user, stamp)
-            made.append(cur.lastrowid)
+            _switch(session, member, 'split', member['variant'], variant, user, stamp)
+            made.append(copy)
         return [m['id'] for m in group] + made
     return _typeChange(sleeveId, variant, user, work)
 
 
-def switches(conn) -> list:
+def switches(session) -> list:
     """Every disable and enable, oldest first, for the activity feed (D169)."""
-    return [dict(r) for r in conn.execute('SELECT * FROM sleeveSwitches ORDER BY id')]
+    return dbSession.rowDicts(session.query(PMGPTSleeveSwitch).order_by(PMGPTSleeveSwitch.id),
+                              PMGPTSleeveSwitch)
 
 
 def restoreSleeve(sleeveId, user='') -> dict:
@@ -2307,27 +1842,22 @@ def restoreSleeve(sleeveId, user='') -> dict:
     and a product the sleeve holds may have left the catalogue. A restore that
     cannot be clean is refused with the reason rather than forced.
     """
-    conn = _connect()
-    try:
-        row = conn.execute('SELECT * FROM sleeves WHERE id = ?', (sleeveId,)).fetchone()
+    with dbSession.transaction('library') as session:
+        row = _sleeve(session, sleeveId)
         if row is None:
             raise ValidationError('id', 'That sleeve no longer exists.')
         if not row['deletedAt']:
             raise ValidationError('id', 'That sleeve is already in the library.')
-        productRows = _asRows(_productRows(conn, sleeveId))
+        productRows = _asRows(_productRows(session, sleeveId))
         name, note, cleaned, label, rules, _ = _validate(
-            conn, row['variant'], row['category'], row['name'], row['note'], productRows,
-            sleeveId=sleeveId, label=row['label'], rules=_ruleRows(conn, sleeveId))
+            session, row['variant'], row['category'], row['name'], row['note'], productRows,
+            sleeveId=sleeveId, label=row['label'], rules=_ruleRows(session, sleeveId))
         stamp = _now()
-        with conn:
-            conn.execute("UPDATE sleeves SET deletedBy = '', deletedAt = '', supersededBy = 0, "
-                         'updatedBy = ?, updatedAt = ? WHERE id = ?', (user, stamp, sleeveId))
-            _recordHistory(conn, sleeveId, 'restored', row['variant'], row['category'],
-                           name, note, cleaned, user, stamp, label=label, rules=rules)
-        row = conn.execute('SELECT * FROM sleeves WHERE id = ?', (sleeveId,)).fetchone()
-        return _entry(conn, row, _productRows(conn, sleeveId))
-    finally:
-        conn.close()
+        _setSleeve(session, sleeveId, deletedBy='', deletedAt='', supersededBy=0, updatedBy=user,
+                   updatedAt=stamp)
+        _recordHistory(session, sleeveId, 'restored', row['variant'], row['category'],
+                       name, note, cleaned, user, stamp, label=label, rules=rules)
+        return _entry(session, _sleeve(session, sleeveId), _productRows(session, sleeveId))
 
 
 def restoreSleeves(ids, user='') -> list:
@@ -2342,19 +1872,18 @@ def restoreSleeves(ids, user='') -> list:
     wanted = list(dict.fromkeys(int(i) for i in (ids or [])))
     if not wanted:
         raise ValidationError('ids', 'Choose at least one archived sleeve.')
-    conn = _connect()
-    try:
+    with dbSession.transaction('library') as session:
         checked, names, slots = [], set(), {}
         for sleeveId in wanted:
-            row = conn.execute('SELECT * FROM sleeves WHERE id = ?', (sleeveId,)).fetchone()
+            row = _sleeve(session, sleeveId)
             if row is None:
                 raise ValidationError('ids', 'Sleeve {} no longer exists.'.format(sleeveId))
             if not row['deletedAt']:
                 raise ValidationError('ids', '{} is already in the library.'.format(row['name']))
-            productRows = _asRows(_productRows(conn, sleeveId))
+            productRows = _asRows(_productRows(session, sleeveId))
             name, note, cleaned, label, rules, _ = _validate(
-                conn, row['variant'], row['category'], row['name'], row['note'], productRows,
-                sleeveId=sleeveId, label=row['label'], rules=_ruleRows(conn, sleeveId))
+                session, row['variant'], row['category'], row['name'], row['note'], productRows,
+                sleeveId=sleeveId, label=row['label'], rules=_ruleRows(session, sleeveId))
             # asked type by type: two shared sleeves collide where they share one
             for variant in typesOf(row['variant']):
                 key = (variant, row['category'], name.lower(), label.lower())
@@ -2372,19 +1901,13 @@ def restoreSleeves(ids, user='') -> list:
                     slots[slot] = name.lower()
             checked.append((row, name, note, cleaned, label, rules))
         stamp = _now()
-        with conn:
-            for row, name, note, cleaned, label, rules in checked:
-                conn.execute("UPDATE sleeves SET deletedBy = '', deletedAt = '', supersededBy = 0, "
-                             'updatedBy = ?, updatedAt = ? WHERE id = ?', (user, stamp, row['id']))
-                _recordHistory(conn, row['id'], 'restored', row['variant'], row['category'],
-                               name, note, cleaned, user, stamp, label=label, rules=rules)
-        out = []
-        for row, _, _, _, _, _ in checked:
-            fresh = conn.execute('SELECT * FROM sleeves WHERE id = ?', (row['id'],)).fetchone()
-            out.append(_entry(conn, fresh, _productRows(conn, row['id'])))
-        return out
-    finally:
-        conn.close()
+        for row, name, note, cleaned, label, rules in checked:
+            _setSleeve(session, row['id'], deletedBy='', deletedAt='', supersededBy=0, updatedBy=user,
+                       updatedAt=stamp)
+            _recordHistory(session, row['id'], 'restored', row['variant'], row['category'],
+                           name, note, cleaned, user, stamp, label=label, rules=rules)
+        return [_entry(session, _sleeve(session, row['id']), _productRows(session, row['id']))
+                for row, _, _, _, _, _ in checked]
 
 
 def revertSleeve(sleeveId, number: int, user='', base=None) -> dict:
@@ -2412,35 +1935,33 @@ def exportRows() -> list:
     """The whole library in the interchange shape, one row per product, with
     the edition label (SEED_COLUMNS_EDITIONS) and the product held instead
     below the minimum, or '' (ALTERNATIVE_COLUMN, D192)."""
-    conn = _connect()
-    try:
+    with dbSession.transaction('library', write=False) as session:
+        rows = _sleeveRows(session)
+        held = _productsOf(session, [row['id'] for row in rows])
         out = []
-        for row in _sleeveRows(conn):
-            for pr in _productRows(conn, row['id']):
+        for row in rows:
+            for pr in held[row['id']]:
                 out.append((fileTypes(row['variant']), row['category'], row['name'], row['label'],
                             pr['productId'], pr['weight'], pr['alternative'] or ''))
         return out
-    finally:
-        conn.close()
 
 
 def exportRuleRows() -> list:
     """Every live edition's rules in the interchange shape (RULE_COLUMNS and
     ENTITY_COLUMN, the entities by name), one row per rule; a fallback has
     none and appears nowhere here."""
-    conn = _connect()
-    try:
+    with dbSession.transaction('library', write=False) as session:
+        rows = _sleeveRows(session)
+        held = _rulesOf(session, [row['id'] for row in rows])
         out = []
-        for row in _sleeveRows(conn):
-            for rule in _ruleRows(conn, row['id']):
+        for row in rows:
+            for rule in held.get(row['id'], []):
                 out.append((fileTypes(row['variant']), row['category'], row['name'], row['label'],
                             sleeveRules.cell(rule.get('currency')),
                             sleeveRules.cell(rule.get('riskLevel')),
                             sleeveRules.cell(rule.get('allocationType')),
                             sleeveRules.cell([entities.name(e) for e in rule.get('entity') or []])))
         return out
-    finally:
-        conn.close()
 
 
 #: the library workbook's long table: the interchange columns first, so the
@@ -2524,7 +2045,7 @@ def libraryWorkbook(ids=None) -> bytes:
     return buf.getvalue()
 
 
-def _importInto(conn, rows, replace, user, strict, action='imported', ruleRows=None):
+def _importInto(session, rows, replace, user, strict, action='imported', ruleRows=None):
     """Load interchange rows. Grouped by (variant, category, sleeve, edition);
     a group is one edition. With *strict* every group goes through the same
     validation as a save and the first failure aborts the whole load; the
@@ -2569,52 +2090,47 @@ def _importInto(conn, rows, replace, user, strict, action='imported', ruleRows=N
                                       typesLabel(key[0])))
         rulesFor.setdefault(key, []).append({f: r[f] for f in sleeveRules.FIELDS if r.get(f)})
     stamp = _now()
-    with conn:
-        if replace:
-            # 'clears the library first' means exactly that, and no more: the
-            # sleeves leave the library the same way a hand delete takes them
-            # out, each recording its own final state, none of them destroyed
-            for row in _sleeveRows(conn):
-                conn.execute('UPDATE sleeves SET deletedBy = ?, deletedAt = ? WHERE id = ?',
-                             (user, stamp, row['id']))
-                _recordHistory(conn, row['id'], 'deleted', row['variant'], row['category'],
-                               row['name'], row['note'],
-                               _held(_productRows(conn, row['id'])),
-                               user, stamp, label=row['label'], rules=_ruleRows(conn, row['id']))
-        for key in order:
-            variant, category, name, label = key
-            productRows = grouped[key]
-            rules = rulesFor.get(key, [])
-            existing = conn.execute(
-                "SELECT id FROM sleeves WHERE variant = ? AND category = ? AND name = ? "
-                "AND label = ? AND deletedAt = ''", (variant, category, name, label)).fetchone()
-            if strict:
-                name, _, cleaned, label, rules, _ = _validate(
-                    conn, variant, category, name, '', productRows,
-                    sleeveId=existing['id'] if existing else None, label=label, rules=rules)
-            else:
-                cleaned = [(p['productId'], float(p['weight']), p.get('alternative') or '')
-                           for p in productRows]
-                rules = sleeveRules.normalise(rules)
-                _refuseCustodianElsewhere(rules, typesOf(typesText(variant)))
-                if rules and not label:
-                    raise ValidationError('rules', 'The fallback edition of {} in {} under {} '
-                                          'carries rules; give it an Edition label.'.format(
-                                              name, category, typesLabel(variant)))
-            if existing:
-                sleeveId = existing['id']
-                conn.execute('UPDATE sleeves SET updatedBy = ?, updatedAt = ? WHERE id = ?',
-                             (user, stamp, sleeveId))
-            else:
-                cur = conn.execute(
-                    'INSERT INTO sleeves (variant, category, name, label, note, createdBy, '
-                    'createdAt, updatedBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                    (variant, category, name, label, '', user, stamp, user, stamp))
-                sleeveId = cur.lastrowid
-            _writeProducts(conn, sleeveId, cleaned)
-            _writeRules(conn, sleeveId, rules)
-            _recordHistory(conn, sleeveId, action, variant, category, name, '',
-                           cleaned, user, stamp, label=label, rules=rules)
+    held = PMGPTSleeve
+    if replace:
+        # 'clears the library first' means exactly that, and no more: the
+        # sleeves leave the library the same way a hand delete takes them
+        # out, each recording its own final state, none of them destroyed
+        for row in _sleeveRows(session):
+            _setSleeve(session, row['id'], deletedBy=user, deletedAt=stamp)
+            _recordHistory(session, row['id'], 'deleted', row['variant'], row['category'],
+                           row['name'], row['note'],
+                           _held(_productRows(session, row['id'])),
+                           user, stamp, label=row['label'], rules=_ruleRows(session, row['id']))
+    for key in order:
+        variant, category, name, label = key
+        productRows = grouped[key]
+        rules = rulesFor.get(key, [])
+        existing = session.query(held.id).filter(
+            held.variant == variant, held.category == category, held.name == name, held.label == label,
+            held.deletedAt == '').scalar()
+        if strict:
+            name, _, cleaned, label, rules, _ = _validate(
+                session, variant, category, name, '', productRows,
+                sleeveId=existing, label=label, rules=rules)
+        else:
+            cleaned = [(p['productId'], float(p['weight']), p.get('alternative') or '')
+                       for p in productRows]
+            rules = sleeveRules.normalise(rules)
+            _refuseCustodianElsewhere(rules, typesOf(typesText(variant)))
+            if rules and not label:
+                raise ValidationError('rules', 'The fallback edition of {} in {} under {} '
+                                      'carries rules; give it an Edition label.'.format(
+                                          name, category, typesLabel(variant)))
+        if existing is not None:
+            sleeveId = existing
+            _setSleeve(session, sleeveId, updatedBy=user, updatedAt=stamp)
+        else:
+            sleeveId = _addSleeve(session, variant=variant, category=category, name=name, label=label,
+                                  note='', createdBy=user, createdAt=stamp, updatedBy=user, updatedAt=stamp)
+        _writeProducts(session, sleeveId, cleaned)
+        _writeRules(session, sleeveId, rules)
+        _recordHistory(session, sleeveId, action, variant, category, name, '',
+                       cleaned, user, stamp, label=label, rules=rules)
     return len(order)
 
 
@@ -2622,12 +2138,9 @@ def importRows(rows, replace=False, user='import', ruleRows=None) -> int:
     """Load interchange rows through full validation. Returns the number of
     editions written. Existing editions of the same name and label are
     overwritten; *replace* clears the library first."""
-    conn = _connect()
-    try:
-        return _importInto(conn, list(rows), replace=replace, user=user, strict=True,
+    with dbSession.transaction('library') as session:
+        return _importInto(session, list(rows), replace=replace, user=user, strict=True,
                            ruleRows=list(ruleRows or []))
-    finally:
-        conn.close()
 
 
 def applicabilityPreview(variant, category, name, label, rules, sleeveId=None) -> dict:
@@ -2640,18 +2153,14 @@ def applicabilityPreview(variant, category, name, label, rules, sleeveId=None) -
     existing edition's own are used when *sleeveId* names one."""
     rules = sleeveRules.normalise(rules)
     keys = sleeveRules.applicability(rules)
-    conn = _connect()
-    try:
-        own = conn.execute('SELECT variant FROM sleeves WHERE id = ?',
-                           (sleeveId,)).fetchone() if sleeveId is not None else None
+    with dbSession.transaction('library', write=False) as session:
+        own = _sleeve(session, sleeveId) if sleeveId is not None else None
         types = typesOf(own['variant']) if own else [v for v in parseTypes(variant) if variantExists(v)]
         overlaps = []
-        for sib in conn.execute(
-                "SELECT id, label, variant FROM sleeves WHERE category = ? AND name = ? "
-                "AND deletedAt = '' ORDER BY id", (category, name or '')).fetchall():
+        for sib in _editionsOf(session, category, name or ''):
             if sib['id'] == sleeveId or not _sharing(sib, types):
                 continue
-            sibRules = _ruleRows(conn, sib['id'])
+            sibRules = _ruleRows(session, sib['id'])
             if not sibRules:
                 continue
             shared = sleeveRules.overlap(rules, sibRules)
@@ -2660,8 +2169,6 @@ def applicabilityPreview(variant, category, name, label, rules, sleeveId=None) -
                                  'count': len(shared), 'keys': shared})
         return {'rules': rules, 'applies': len(keys), 'appliesTo': keys,
                 'universe': len(universe.keys()), 'overlaps': overlaps}
-    finally:
-        conn.close()
 
 
 def orphanProducts() -> list:

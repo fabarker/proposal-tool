@@ -49,7 +49,9 @@ from __future__ import annotations
 
 import math
 
-from . import customAccess, products, sleeveRepo
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTSleeve, PMGPTSleeveProduct
+
+from . import customAccess, dbSession, products, sleeveRepo
 from .types import ValidationError
 
 MODES = ('sleeve', 'portfolio')
@@ -101,14 +103,11 @@ def categoryProductIds(category, variant) -> list:
     puts in *category* (D296), and every product *category*'s library sleeves
     hold under *variant* - every edition, disabled sleeves included, archived
     ones (and the superseded versions in the archive) not."""
-    conn = sleeveRepo.connection()
-    try:
-        held = {r['productId'] for r in conn.execute(
-            'SELECT DISTINCT p.productId FROM sleeveProducts p JOIN sleeves s ON s.id = p.sleeveId '
-            "WHERE s.deletedAt = '' AND {} AND s.category = ?".format(sleeveRepo.underType('s.variant')),
-            (sleeveRepo.typeArg(variant), category))}
-    finally:
-        conn.close()
+    sleeve, line = PMGPTSleeve, PMGPTSleeveProduct
+    with dbSession.transaction('library', write=False) as session:
+        held = {r[0] for r in session.query(line.productId).join(sleeve, sleeve.id == line.sleeveId).filter(
+            sleeve.deletedAt == '', sleeveRepo.underType(sleeve.variant, variant),
+            sleeve.category == category).distinct()}
     # the category as the catalogue shows it: the product's own, else that
     # of the sleeves holding it (D178)
     filed = {e['productId'] for e in products.entries() if e.get('category') == category}

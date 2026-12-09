@@ -35,7 +35,13 @@ from __future__ import annotations
 
 import json
 
-from . import (assetClassOrder, customAccess, exportLock, feeCard, fxHedging, implementationTypes, fundingSplit, mandateCodes, overlayRules, portfolioBenchmarks,
+from sqlalchemy import func
+
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import (PMGPTPolicyHistory, PMGPTProduct,
+                                                          PMGPTProductHistory, PMGPTSleeve)
+
+from . import (assetClassOrder, customAccess, dbSession, exportLock, feeCard, fxHedging, implementationTypes,
+               fundingSplit, mandateCodes, overlayRules, policyStore, portfolioBenchmarks,
                privateMarkets, products, restrictions, sleeveRepo, sleeveRules)
 
 AREAS = ['sleeves', 'products', 'fees', 'overlays', 'funding', 'availability', 'access', 'minimums',
@@ -83,14 +89,14 @@ def _key(entry):
 
 # ------------------------------------------------------------- the areas ---
 
-def _productEntries(conn) -> list:
+def _productEntries(session) -> list:
     """Every product revision, a file's load or import as one entry."""
-    rows = conn.execute('SELECT * FROM productHistory ORDER BY id').fetchall()
+    held = PMGPTProductHistory
+    rows = dbSession.rowDicts(session.query(held).order_by(held.id), held)
     previous, out, batches = {}, [], {}
-    tops = {r['productId']: r['revision'] for r in conn.execute(
-        'SELECT productId, MAX(revision) AS revision FROM productHistory GROUP BY productId')}
-    names = {r['productId']: (r['name'], bool(r['withdrawnAt']))
-             for r in conn.execute('SELECT productId, name, withdrawnAt FROM products')}
+    tops = dict(session.query(held.productId, func.max(held.revision)).group_by(held.productId).all())
+    names = {productId: (name, bool(withdrawnAt)) for productId, name, withdrawnAt in session.query(
+        PMGPTProduct.productId, PMGPTProduct.name, PMGPTProduct.withdrawnAt)}
     for r in rows:
         body = json.loads(r['body'])
         moved = products.changes(previous.get(r['productId']), body)
@@ -146,8 +152,8 @@ def _productEntries(conn) -> list:
     return out
 
 
-def _feeEntries(conn) -> list:
-    rows = feeCard.feedRows(conn)
+def _feeEntries(session) -> list:
+    rows = feeCard.feedRows(session)
     top = rows[-1]['revision'] if rows else None
     return [{'area': 'fees', 'feedId': r['id'], 'at': r['at'], 'action': r['action'],
              'actor': r['actor'], 'name': 'Fee card', 'revision': r['revision'],
@@ -157,23 +163,24 @@ def _feeEntries(conn) -> list:
             for r in rows]
 
 
-def _scopes(conn, kind) -> list:
-    return [r['scope'] for r in conn.execute(
-        'SELECT DISTINCT scope FROM policyHistory WHERE kind = ? ORDER BY scope', (kind,))]
+def _scopes(session, kind) -> list:
+    held = PMGPTPolicyHistory
+    return [r[0] for r in session.query(held.scope).filter(held.kind == kind).distinct().order_by(held.scope)]
 
 
-def _idsFor(conn, kind) -> dict:
-    return {(r['scope'], r['revision']): r['id'] for r in conn.execute(
-        'SELECT id, scope, revision FROM policyHistory WHERE kind = ?', (kind,))}
+def _idsFor(session, kind) -> dict:
+    held = PMGPTPolicyHistory
+    return {(scope, revision): rowId for rowId, scope, revision in session.query(
+        held.id, held.scope, held.revision).filter(held.kind == kind)}
 
 
 def _scopeName(scope) -> str:
     return 'Default' if scope == '*' else scope
 
 
-def _overlayEntries(conn) -> list:
-    out, ids = [], _idsFor(conn, overlayRules.KIND)
-    for scope in _scopes(conn, overlayRules.KIND):
+def _overlayEntries(session) -> list:
+    out, ids = [], _idsFor(session, overlayRules.KIND)
+    for scope in _scopes(session, overlayRules.KIND):
         for h in overlayRules.history(scope):
             out.append({'area': 'overlays', 'feedId': ids.get((scope, h['revision']), 0),
                         'at': h['at'], 'action': h['action'], 'actor': h['actor'],
@@ -188,9 +195,9 @@ def _splitWords(destinations) -> str:
     return ' · '.join('{} {:g}%'.format(d['category'], d['weightPct']) for d in destinations or [])
 
 
-def _fundingEntries(conn) -> list:
-    out, ids = [], _idsFor(conn, fundingSplit.KIND)
-    for scope in _scopes(conn, fundingSplit.KIND):
+def _fundingEntries(session) -> list:
+    out, ids = [], _idsFor(session, fundingSplit.KIND)
+    for scope in _scopes(session, fundingSplit.KIND):
         for h in fundingSplit.history(scope):
             if h['action'] == 'removed':
                 words = ['Back on the default split']
@@ -212,14 +219,15 @@ _SWITCH_WORDS = {'disabled': 'Not offered to PWAs', 'enabled': 'Offered to PWAs 
                  'split': '{} given a copy of its own; the rest still share this one'}
 
 
-def _switchEntries(conn) -> list:
+def _switchEntries(session) -> list:
     """Every sleeve disabled or enabled again (D169), and every type a
     sleeve was shared with, taken from or given a copy for (D179). Not
     revisions of the sleeve, so an area of their own rather than the
     sleeves' feed."""
-    live = {r['id']: not r['deletedAt'] for r in conn.execute('SELECT id, deletedAt FROM sleeves')}
+    live = {sleeveId: not deletedAt
+            for sleeveId, deletedAt in session.query(PMGPTSleeve.id, PMGPTSleeve.deletedAt)}
     out = []
-    for r in sleeveRepo.switches(conn):
+    for r in sleeveRepo.switches(session):
         words = _SWITCH_WORDS.get(r['action'], r['action'])
         out.append({'area': 'availability', 'feedId': r['id'], 'at': r['at'],
                     'action': r['action'], 'actor': r['actor'], 'name': r['name'],
@@ -228,33 +236,32 @@ def _switchEntries(conn) -> list:
                     'category': r['category'], 'label': r['label'],
                     'sleeveId': r['sleeveId'], 'live': live.get(r['sleeveId'], False),
                     'revision': None, 'note': '',
-                    'changes': [words.format(r['detail'] if 'detail' in r.keys() else '')]})
+                    'changes': [words.format(r['detail'])]})
     return out
 
 
-def _accessEntries(conn) -> list:
+def _accessEntries(session) -> list:
     """Every time the custom workflows were opened to PWAs or closed (D172)."""
-    rows = conn.execute('SELECT * FROM policyHistory WHERE kind = ? ORDER BY revision',
-                        (customAccess.KIND,)).fetchall()
+    rows = policyStore.history(session, customAccess.KIND)
     return [{'area': 'access', 'feedId': r['id'], 'at': r['at'], 'action': r['action'],
              'actor': r['actor'], 'name': 'Custom workflows for PWAs', 'variant': '',
              'revision': r['revision'], 'note': '', 'changes': [r['note']] if r['note'] else []}
             for r in rows]
 
 
-def _settingEntries(conn, kind, area) -> list:
+def _settingEntries(session, kind, area) -> list:
     """Every revision of a setting kept whole - the implementation types
     (D241), the asset class order (D240) - with what moved, in words."""
-    rows = conn.execute('SELECT * FROM policyHistory WHERE kind = ? ORDER BY revision', (kind,)).fetchall()
+    rows = policyStore.history(session, kind)
     return [{'area': area, 'feedId': r['id'], 'at': r['at'], 'action': r['action'],
              'actor': r['actor'], 'name': AREA_LABELS[area], 'variant': '',
              'revision': r['revision'], 'note': '', 'changes': [r['note']] if r['note'] else []}
             for r in rows]
 
 
-def _minimumEntries(conn) -> list:
+def _minimumEntries(session) -> list:
     """Every revision of the private markets minimums (D200), with each value that moved."""
-    rows = privateMarkets.feedRows(conn)
+    rows = privateMarkets.feedRows(session)
     top = rows[-1]['revision'] if rows else None
     return [{'area': 'minimums', 'feedId': r['id'], 'at': r['at'], 'action': r['action'],
              'actor': r['actor'], 'name': 'Private markets minimums', 'variant': '',
@@ -263,9 +270,9 @@ def _minimumEntries(conn) -> list:
             for r in rows]
 
 
-def _restrictionEntries(conn) -> list:
+def _restrictionEntries(session) -> list:
     """Every revision of the investment restrictions (D203), with what changed."""
-    rows = restrictions.feedRows(conn)
+    rows = restrictions.feedRows(session)
     top = rows[-1]['revision'] if rows else None
     return [{'area': 'restrictions', 'feedId': r['id'], 'at': r['at'], 'action': r['action'],
              'actor': r['actor'], 'name': 'Investment restrictions', 'variant': '',
@@ -274,9 +281,9 @@ def _restrictionEntries(conn) -> list:
             for r in rows]
 
 
-def _mandateCodeEntries(conn) -> list:
+def _mandateCodeEntries(session) -> list:
     """Every revision of the mandate codes (D205), with what moved."""
-    rows = mandateCodes.feedRows(conn)
+    rows = mandateCodes.feedRows(session)
     top = rows[-1]['revision'] if rows else None
     return [{'area': 'mandateCodes', 'feedId': r['id'], 'at': r['at'], 'action': r['action'],
              'actor': r['actor'], 'name': 'Mandate codes', 'variant': '',
@@ -285,9 +292,9 @@ def _mandateCodeEntries(conn) -> list:
             for r in rows]
 
 
-def _benchmarkEntries(conn) -> list:
+def _benchmarkEntries(session) -> list:
     """Every revision of the portfolio benchmarks (D211), with what moved."""
-    rows = portfolioBenchmarks.feedRows(conn)
+    rows = portfolioBenchmarks.feedRows(session)
     top = rows[-1]['revision'] if rows else None
     return [{'area': 'benchmarks', 'feedId': r['id'], 'at': r['at'], 'action': r['action'],
              'actor': r['actor'], 'name': 'Portfolio benchmarks', 'variant': '',
@@ -296,15 +303,15 @@ def _benchmarkEntries(conn) -> list:
             for r in rows]
 
 
-def _others(conn) -> list:
-    return (_productEntries(conn) + _feeEntries(conn) + _overlayEntries(conn)
-            + _fundingEntries(conn) + _switchEntries(conn) + _accessEntries(conn)
-            + _settingEntries(conn, implementationTypes.KIND, 'types')
-            + _settingEntries(conn, assetClassOrder.KIND, 'classOrder')
-            + _settingEntries(conn, fxHedging.KIND, 'fxHedging')
-            + _settingEntries(conn, exportLock.KIND, 'exportLock')
-            + _minimumEntries(conn) + _restrictionEntries(conn) + _mandateCodeEntries(conn)
-            + _benchmarkEntries(conn))
+def _others(session) -> list:
+    return (_productEntries(session) + _feeEntries(session) + _overlayEntries(session)
+            + _fundingEntries(session) + _switchEntries(session) + _accessEntries(session)
+            + _settingEntries(session, implementationTypes.KIND, 'types')
+            + _settingEntries(session, assetClassOrder.KIND, 'classOrder')
+            + _settingEntries(session, fxHedging.KIND, 'fxHedging')
+            + _settingEntries(session, exportLock.KIND, 'exportLock')
+            + _minimumEntries(session) + _restrictionEntries(session) + _mandateCodeEntries(session)
+            + _benchmarkEntries(session))
 
 
 # ------------------------------------------------------------ filtering ---
@@ -393,11 +400,8 @@ def activity(areas=None, actions=None, variant=None, category=None, actor=None, 
             e = dict(e, area='sleeves', feedId=int(e['cursor'].split('|')[1]))
             candidates.append(e)
 
-    conn = sleeveRepo.connection()
-    try:
-        others = _others(conn)
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        others = _others(session)
     shown = [e for e in others if _passes(e, f) and (not f['query'] or _matches(e, f['query']))]
     if cursor is not None:
         shown = [e for e in shown if _key(e) < cursor]

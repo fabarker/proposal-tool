@@ -24,7 +24,7 @@ from sqlalchemy.schema import CreateIndex, CreateTable
 
 import olderStores
 from cyrus_pmg.dataModel.sqlAlchemyModel import ptModelBase, ptModels
-from cyrus_pmg.pmgService.scenario import dbSession, proposalRegister, sleeveRepo
+from cyrus_pmg.pmgService.scenario import dbSession, dbUpgrades, proposalRegister, sleeveRepo
 
 LIBRARY = [ptModels.PMGPTSleeve, ptModels.PMGPTSleeveProduct, ptModels.PMGPTSleeveRule,
            ptModels.PMGPTSleeveHistory, ptModels.PMGPTSleeveSwitch, ptModels.PMGPTProduct,
@@ -97,20 +97,33 @@ def _made(base, path) -> str:
     return str(path)
 
 
-def test_the_classes_build_the_library_as_todays_scripts_do(tmp_path, monkeypatch):
-    """One file from today's scripts, one from the classes: the same tables,
-    and in each the same columns, storage classes, defaults, nullability,
-    keys, indexes and foreign keys."""
-    monkeypatch.setenv('SCENARIO_SLEEVES_DB', str(tmp_path / 'scripted.db'))
+def test_an_older_library_brought_up_to_date_is_what_the_classes_build(tmp_path, monkeypatch):
+    """A library whose tables the last scripted version made, opened now:
+    the same tables as one the classes make - each column, storage class,
+    default, key, index and foreign key - and filled as a new one is."""
+    old = tmp_path / 'old.db'
+    conn = sqlite3.connect(str(old))
+    conn.executescript(dbUpgrades._SLEEVES_TABLE.format(name='sleeves'))
+    conn.executescript(dbUpgrades._LIBRARY_SCRIPT)
+    conn.execute("INSERT INTO meta VALUES ('schemaVersion', '18')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv('SCENARIO_SLEEVES_DB', str(old))
     try:
-        sleeveRepo.connection().close()
+        dbSession.ensureSchema('library')
+        upgraded = _shape(old)
+        classes = _shape(_made(ptModelBase.LibraryBase, tmp_path / 'classes.db'))
+        assert sorted(classes) == sorted(upgraded) and len(classes) == 10
+        for table in upgraded:
+            assert classes[table] == upgraded[table], table
+        assert sleeveRepo.describe()['sleeves'] > 50, 'filled, as a new one is'
+        # and opened again it is left as it is
+        dbSession.ensureSchema('library', again=True)
+        assert _shape(old) == upgraded
     finally:
         monkeypatch.undo()
-    scripted = _shape(tmp_path / 'scripted.db')
-    classes = _shape(_made(ptModelBase.LibraryBase, tmp_path / 'classes.db'))
-    assert sorted(classes) == sorted(scripted) and len(classes) == 10
-    for table in scripted:
-        assert classes[table] == scripted[table], table
+        from cyrus_pmg.pmgService.scenario import implementationTypes
+        implementationTypes.sync(force=True)
 
 
 def test_an_older_register_brought_up_to_date_is_what_the_classes_build(tmp_path, monkeypatch):
@@ -259,7 +272,7 @@ def _sameRows(path, models):
 
 
 def test_every_row_of_the_library_reads_through_its_class_as_it_is_stored(tmp_path):
-    sleeveRepo.connection().close()
+    dbSession.ensureSchema('library')
     copy = tmp_path / 'sleeves.db'
     shutil.copyfile(sleeveRepo.dbPath(), copy)
     assert _sameRows(copy, LIBRARY) > 300          # the seeded library, catalogue and settings
@@ -424,7 +437,7 @@ def test_reading_makes_nothing_and_says_so_when_there_is_no_store(tmp_path, monk
 
 
 def test_reading_cannot_write(tmp_path):
-    sleeveRepo.connection().close()
+    dbSession.ensureSchema('library')
     from sqlalchemy.exc import SQLAlchemyError
     with dbSession.reading('library') as session:
         assert session.query(ptModels.PMGPTPolicy).count() >= 1
@@ -453,6 +466,10 @@ def test_a_new_store_is_made_and_filled_by_its_first_session(tmp_path, monkeypat
             assert session.query(ptModels.PMGPTSleeve).count() > 50
             assert session.query(ptModels.PMGPTProduct).count() > 50
             assert dbSession.metaValue(session, ptModels.PMGPTRepositoryMeta, 'seededAt')
+            assert dbSession.metaValue(session, ptModels.PMGPTRepositoryMeta, 'schemaVersion') == str(
+                sleeveRepo.SCHEMA_VERSION)
+        assert _shape(tmp_path / 'fresh' / 'sleeves.db') == _shape(
+            _made(ptModelBase.LibraryBase, tmp_path / 'classes.db'))
         with dbSession.transaction('register', write=False) as session:
             assert session.query(ptModels.PMGPTProposal).count() == 0
             assert dbSession.metaValue(session, ptModels.PMGPTRegisterMeta, 'schemaVersion')

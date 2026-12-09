@@ -11,10 +11,10 @@ import csv
 import json
 import os
 import shutil
-import sqlite3
 import subprocess
 
 import pytest
+import storeTools
 
 from cyrus_pmg.pmgService.scenario import products, proposalRegister, rules, sleeveRepo, sleeves
 from cyrus_pmg.pmgService.scenario.fixturesAdapter import FixturesScenarioPort
@@ -502,13 +502,6 @@ def test_the_layout_before_listings_is_still_read(store, tmp_path):
 
 # ------------------------------------------------- a store from before them ---
 
-def _rawStore(path):
-    conn = sleeveRepo.connection()
-    conn.close()
-    raw = sqlite3.connect(str(path))
-    raw.row_factory = sqlite3.Row
-    return raw
-
 
 def test_a_quotation_unit_in_a_file_or_a_stored_listing_is_not_kept(store, tmp_path):
     """D219: the quotation unit is gone. A file that still has the column
@@ -519,12 +512,8 @@ def test_a_quotation_unit_in_a_file_or_a_stored_listing_is_not_kept(store, tmp_p
     byId, _ = products.readFile(_file(tmp_path, rows))
     assert [l['sedol'] for l in byId[pid]['listings']] == ['BPRBL01', 'BPRBP02', 'BPRBX03', 'BPRBH04']
     assert not any('quotationUnit' in l for p in byId.values() for l in p['listings'])
-    raw = _rawStore(store / 'sleeves.db')
-    stored = json.loads(raw.execute('SELECT listings FROM products WHERE productId = ?', (pid,)).fetchone()[0])
-    with raw:
-        raw.execute('UPDATE products SET listings = ? WHERE productId = ?',
-                    (json.dumps([dict(l, quotationUnit='GBX') for l in stored]), pid))
-    raw.close()
+    stored = storeTools.storedListings(pid)
+    storeTools.storeListings(pid, [dict(l, quotationUnit='GBX') for l in stored])
     products.reload()
     assert not any('quotationUnit' in l for l in products.entry(pid)['listings'])
     assert 'QuotationUnit' not in products.exportRows()[0]
@@ -558,14 +547,11 @@ def test_a_file_or_a_listing_with_a_ticker_and_a_regulation_reads_as_now(store, 
     preview = products.importPreview(path, _upload(path))
     assert preview['tickersDropped'] == 4 and preview['regulationRead'] is True
     # a stored listing with a ticker and a regulation
-    raw = _rawStore(store / 'sleeves.db')
-    stored = json.loads(raw.execute('SELECT listings FROM products WHERE productId = ?', (pid,)).fetchone()[0])
+    stored = storeTools.storedListings(pid)
     old = [{k: v for k, v in l.items() if k not in ('ucits', 'cusip', 'sedol')} for l in stored]
     old[0].update(ticker='PRBL', regulation='UCITS', isin='')
     old.append(dict(old[0], ticker='IE0000000039', regulation='AIF', issueCurrency='CHF', productCost=0.3))
-    with raw:
-        raw.execute('UPDATE products SET listings = ? WHERE productId = ?', (json.dumps(old), pid))
-    raw.close()
+    storeTools.storeListings(pid, old)
     products.reload()
     now = products.entry(pid)['listings']
     assert [(l['isin'], l['ucits'], l['sedol']) for l in now[-2:]] == [('', 'Yes', ''), ('IE0000000039', 'No', '')]
@@ -585,14 +571,9 @@ def test_a_store_from_before_the_levels_is_moved_on_its_first_open(store):
            'shareClass': 'Accumulating', 'exposureCurrency': 'USD', 'assetClass': before['assetClass'],
            'productCost': 0.12, 'distributionYield': None, 'minimumInvestment': None, 'benchmark': 'Bench'}
     hedged = dict(old, ticker='IE0000000039', issueCurrency='GBP', hedging='Hedged', productCost=0.15)
-    raw = _rawStore(store / 'sleeves.db')
-    with raw:
-        raw.execute("UPDATE products SET listings = ?, vehicle = 'UCITS', ticker = 'IE0000000021' WHERE productId = ?",
-                    (json.dumps([old, hedged]), pid))
-        revision = int(raw.execute("SELECT value FROM meta WHERE key = 'catalogueRevision'").fetchone()[0])
-        raw.execute('ALTER TABLE products DROP COLUMN provider')
-        raw.execute("UPDATE meta SET value = '17' WHERE key = 'schemaVersion'")
-    raw.close()
+    storeTools.storeListings(pid, [old, hedged], vehicle='UCITS', ticker='IE0000000021')
+    revision = int(storeTools.meta('catalogueRevision'))
+    storeTools.libraryAsLeftBy(17, 'ALTER TABLE products DROP COLUMN provider')
     products.reload()
     # the first read moves the file rather than read it as it was, so the
     # report is there from the start
@@ -601,19 +582,15 @@ def test_a_store_from_before_the_levels_is_moved_on_its_first_open(store):
     assert early['vehicle'] == ('ETF' if 'ETF' in fundName else 'Mutual Fund') and early['ucits'] == 'Yes'
     assert any(r['productId'] == pid for r in products.describeSource()['levelsReport'])
     # the move
-    conn = sleeveRepo.connection()
-    try:
-        assert int(conn.execute("SELECT value FROM meta WHERE key = 'schemaVersion'").fetchone()[0]) == 18
-        stored = conn.execute('SELECT listings, provider, vehicle FROM products WHERE productId = ?', (pid,)).fetchone()
-        listed = json.loads(stored['listings'])
-        assert (listed[0]['isin'], listed[0]['sedol'], listed[0]['income'], listed[0]['shareClass']) == (
-            'IE0000000021', '', 'Accumulating', '')
-        assert 'ticker' not in listed[0] and listed[0]['ucits'] == 'Yes'
-        assert (listed[1]['classCurrency'], listed[1]['exposureCurrency']) == ('GBP', 'GBP'), 'hedged to GBP'
-        assert stored['provider'] == '' and stored['vehicle'] != 'UCITS'
-        assert int(conn.execute("SELECT value FROM meta WHERE key = 'catalogueRevision'").fetchone()[0]) == revision + 1
-    finally:
-        conn.close()
+    assert sleeveRepo.describe()['schemaVersion'] == 18
+    stored = storeTools.productRow(pid)
+    listed = json.loads(stored['listings'])
+    assert (listed[0]['isin'], listed[0]['sedol'], listed[0]['income'], listed[0]['shareClass']) == (
+        'IE0000000021', '', 'Accumulating', '')
+    assert 'ticker' not in listed[0] and listed[0]['ucits'] == 'Yes'
+    assert (listed[1]['classCurrency'], listed[1]['exposureCurrency']) == ('GBP', 'GBP'), 'hedged to GBP'
+    assert stored['provider'] == '' and stored['vehicle'] != 'UCITS'
+    assert int(storeTools.meta('catalogueRevision')) == revision + 1
     products.reload()
     after = products.entry(pid)
     assert after['revision'] == before['revision'] + 1 and after['lastEditedBy'] == 'upgrade'
@@ -853,16 +830,9 @@ def test_the_sample_files_sma_comes_in_three_named_mandates(store):
 def test_a_product_stored_before_mandate_names_reads_exports_and_saves(store, tmp_path):
     """A listing stored before D222 has no name at all: it reads as blank
     everywhere - the catalogue, the export, a save - with no upgrade."""
-    import json as _json
     sma = next(p['productId'] for p in products.all() if products.isSma(p))
-    conn = sleeveRepo.connection()
-    try:
-        row = conn.execute('SELECT listings FROM products WHERE productId = ?', (sma,)).fetchone()
-        old = [{k: v for k, v in l.items() if k != 'className'} for l in _json.loads(row['listings'])]
-        conn.execute('UPDATE products SET listings = ? WHERE productId = ?', (_json.dumps(old), sma))
-        conn.commit()
-    finally:
-        conn.close()
+    storeTools.storeListings(sma, [{k: v for k, v in l.items() if k != 'className'}
+                                   for l in storeTools.storedListings(sma)])
     products.reload()
     assert products.get(sma)['className'] == ''
     assert all(l['className'] == '' for l in products.entry(sma)['listings'])
@@ -881,21 +851,14 @@ def test_a_hedging_stored_as_a_word_reads_as_its_percentage(store):
     Unhedged, ISG Hedged - reads as the percentage, ISG Hedged ticked ISG,
     everywhere: the catalogue, the export, a save, and a proposal's line
     recorded holding it still finds it."""
-    import json as _json
     sma = next(p['productId'] for p in products.all() if products.isSma(p))
     _list(sma, {'code': 'W1', 'issueCurrency': 'USD'}, {'code': 'W2', 'issueCurrency': 'GBP'},
           {'code': 'W3', 'issueCurrency': 'GBP'})
-    conn = sleeveRepo.connection()
-    try:
-        row = conn.execute('SELECT listings FROM products WHERE productId = ?', (sma,)).fetchone()
-        old = _json.loads(row['listings'])
-        for listing, word in zip(old, ('Unhedged', 'Hedged', 'ISG Hedged')):
-            listing['hedging'] = word
-            listing.pop('isg', None)
-        conn.execute('UPDATE products SET listings = ? WHERE productId = ?', (_json.dumps(old), sma))
-        conn.commit()
-    finally:
-        conn.close()
+    old = storeTools.storedListings(sma)
+    for listing, word in zip(old, ('Unhedged', 'Hedged', 'ISG Hedged')):
+        listing['hedging'] = word
+        listing.pop('isg', None)
+    storeTools.storeListings(sma, old)
     products.reload()
     listed = products.entry(sma)['listings']
     assert [(l['code'], l['hedging'], l['isg']) for l in listed] == [
@@ -1039,16 +1002,9 @@ def test_a_domicile_is_the_countrys_name(store, tmp_path):
     with pytest.raises(ValidationError, match='is not a country') as refused:
         _list(pid, {'domicile': 'Luxemborg'})
     assert refused.value.field == 'listing0domicile'
-    import json as _json
     _list(pid, {'domicile': 'Ireland'})
-    conn = sleeveRepo.connection()
-    try:
-        row = conn.execute('SELECT listings FROM products WHERE productId = ?', (pid,)).fetchone()
-        old = [dict(l, domicile='IE', exchangeCountry='GB') for l in _json.loads(row['listings'])]
-        conn.execute('UPDATE products SET listings = ? WHERE productId = ?', (_json.dumps(old), pid))
-        conn.commit()
-    finally:
-        conn.close()
+    storeTools.storeListings(pid, [dict(l, domicile='IE', exchangeCountry='GB')
+                                   for l in storeTools.storedListings(pid)])
     products.reload()
     assert products.entry(pid)['listings'][0]['domicile'] == 'Ireland'
     assert products.entry(pid)['listings'][0]['exchangeCountry'] == 'United Kingdom'
@@ -1203,20 +1159,13 @@ def test_a_mandate_name_stored_before_the_data_sheet_is_its_name(store, tmp_path
     """A listing stored between D222 and D225 kept its mandate's name as
     mandateName: it reads as the Name, and a file that changes the Name
     changes it - the column is read, not kept from the catalogue."""
-    import json as _json
     sma = next(p['productId'] for p in products.all() if products.isSma(p))
-    conn = sleeveRepo.connection()
-    try:
-        row = conn.execute('SELECT listings FROM products WHERE productId = ?', (sma,)).fetchone()
-        old = []
-        for l in _json.loads(row['listings']):
-            l = {k: v for k, v in l.items() if k not in ('className', 'ric', 'exchangeCountry')}
-            l['mandateName'] = 'Stored Variant'
-            old.append(l)
-        conn.execute('UPDATE products SET listings = ? WHERE productId = ?', (_json.dumps(old), sma))
-        conn.commit()
-    finally:
-        conn.close()
+    old = []
+    for l in storeTools.storedListings(sma):
+        l = {k: v for k, v in l.items() if k not in ('className', 'ric', 'exchangeCountry')}
+        l['mandateName'] = 'Stored Variant'
+        old.append(l)
+    storeTools.storeListings(sma, old)
     products.reload()
     assert all(l['className'] == 'Stored Variant' and 'mandateName' not in l
                for l in products.entry(sma)['listings'])

@@ -8,6 +8,7 @@ the catalogue holds as they are.
 """
 
 import pytest
+import storeTools
 
 from cyrus_pmg.pmgService.scenario import products, sleeveRepo
 from cyrus_pmg.pmgService.scenario.types import ValidationError
@@ -101,11 +102,7 @@ def test_a_product_file_without_the_column_leaves_the_benchmarks_as_they_are(sto
 def test_a_store_from_before_the_benchmark_gains_the_column_blank(store):
     pid, _, _ = _held()
     before = products.entry(pid)
-    conn = sleeveRepo.connection()
-    conn.execute('ALTER TABLE products DROP COLUMN benchmark')
-    conn.execute("UPDATE meta SET value = '15' WHERE key = 'schemaVersion'")
-    conn.commit()
-    conn.close()
+    storeTools.libraryAsLeftBy(15, 'ALTER TABLE products DROP COLUMN benchmark')
     products.reload()
     assert sleeveRepo.describe()['schemaVersion'] == sleeveRepo.SCHEMA_VERSION
     after = products.entry(pid)

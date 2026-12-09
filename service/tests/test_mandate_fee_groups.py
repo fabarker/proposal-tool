@@ -10,10 +10,10 @@ import csv
 import json
 import os
 import shutil
-import sqlite3
 import subprocess
 
 import pytest
+import storeTools
 
 from cyrus_pmg.pmgService.scenario import feeCard, fees, products, rules, sleeveRepo, sleeves
 from cyrus_pmg.pmgService.scenario.fixturesAdapter import FixturesScenarioPort
@@ -177,14 +177,11 @@ def test_a_mandate_stored_before_it_named_a_fee_group_reads_at_the_products(stor
     reading it is no change."""
     sma, _ = _heldSma()
     _list(sma, dict(USD, feeGroup='Core Active'), dict(GBP, feeGroup='Core Active'))
-    conn = sqlite3.connect(os.environ['SCENARIO_SLEEVES_DB'])
-    kept = json.loads(conn.execute('SELECT listings FROM products WHERE productId = ?', (sma,)).fetchone()[0])
+    kept = storeTools.storedListings(sma)
     assert all(l['feeGroup'] == 'Core Active' for l in kept), 'a save keeps each mandate\'s'
     for listing in kept:
         del listing['feeGroup']
-    conn.execute('UPDATE products SET listings = ? WHERE productId = ?', (json.dumps(kept), sma))
-    conn.commit()
-    conn.close()
+    storeTools.storeListings(sma, kept)
     products.reload()
     entry = products.entry(sma)
     assert [l['feeGroup'] for l in entry['listings']] == ['Core Active', 'Core Active']

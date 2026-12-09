@@ -494,8 +494,7 @@ _ROUTES = ("from cyrus_pmg.pmgService.dashboardRouter import router; "
 _UPGRADE = '''
 import json
 from cyrus_pmg.pmgService.scenario import accountRequests, fees, products, proposalRegister, sleeveRepo
-c = sleeveRepo.connection()
-c.close()
+sleeveRepo.describe()
 proposalRegister.describe()
 accountRequests.describe()
 out = {}

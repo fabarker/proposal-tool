@@ -188,14 +188,14 @@ def _stored(body) -> dict:
 
 # ------------------------------------------------------------- the seed ---
 
-def _rowOn(db):
-    return policyStore.row(db, KIND, SCOPE)
+def _rowOn(session):
+    return policyStore.row(session, KIND, SCOPE)
 
 
-def groupsOn(db):
+def groupsOn(session):
     """The fee groups of the card in force, or None before the card has been
     loaded - for the catalogue's checks inside a write."""
-    row = _rowOn(db)
+    row = _rowOn(session)
     return list(json.loads(row['body'])['feeGroups']) if row is not None else None
 
 
@@ -207,13 +207,14 @@ def _seedNote(path) -> str:
     return 'Loaded from {}'.format(named)
 
 
-def seed(conn) -> None:
+def seed() -> None:
     """The card in force, once, from the file it used to be read from. A file
     that cannot be read leaves the card unloaded - every price then says why
-    - and the next connection tries again."""
+    - and the next operation tries again."""
     global _seedProblem
-    if _rowOn(conn) is not None:
-        return
+    with dbSession.transaction('library', write=False) as session:
+        if _rowOn(session) is not None:
+            return
     path = fees.ratesPath()
     try:
         delivered = fees._readDelivery(path)
@@ -223,27 +224,21 @@ def seed(conn) -> None:
     except (OSError, ValueError) as exc:
         _seedProblem = 'The fee card could not be loaded from {}: {}'.format(path, exc)
         return
-    conn.commit()
-    conn.execute('BEGIN IMMEDIATE')
-    try:
-        if _rowOn(conn) is None:
-            policyStore.write(conn, KIND, SCOPE, json.dumps(body), 'seeded', _seedNote(path), 'seed', _now())
-        conn.commit()
-        _seedProblem = None
-    except Exception:
-        conn.rollback()
-        raise
+    with dbSession.transaction('library') as session:
+        if _rowOn(session) is None:
+            policyStore.write(session, KIND, SCOPE, json.dumps(body), 'seeded', _seedNote(path), 'seed', _now())
+    _seedProblem = None
 
 
 # ------------------------------------------------------------ the reads ---
 
-def _readOn(db):
-    row = _rowOn(db)
+def _readOn(session):
+    row = _rowOn(session)
     if row is None:
         return None
     body = json.loads(row['body'])
     parsed = _parse(body)
-    held = policyStore.revision(db, KIND, SCOPE, row['revision'])
+    held = policyStore.revision(session, KIND, SCOPE, row['revision'])
     parsed.update(revision=row['revision'], lastEditedAt=row['updatedAt'],
                   lastEditedBy=row['updatedBy'], body=_stored(body),
                   action=held['action'] if held else '', note=held['note'] if held else '',
@@ -741,10 +736,10 @@ def history() -> list:
     return out
 
 
-def feedRows(db) -> list:
+def feedRows(session) -> list:
     """Every version as the record's feed reads it, oldest first."""
     out, previous = [], None
-    for r in policyStore.history(db, KIND, SCOPE):
+    for r in policyStore.history(session, KIND, SCOPE):
         body = json.loads(r['body'])
         out.append({'id': r['id'], 'revision': r['revision'], 'action': r['action'],
                     'actor': r['actor'], 'at': r['at'], 'note': r['note'],

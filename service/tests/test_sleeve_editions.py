@@ -17,6 +17,7 @@ import os
 import sqlite3
 
 import pytest
+import storeTools
 
 from cyrus_pmg.pmgService import dashboardRouter
 from cyrus_pmg.pmgService.core import accessControl
@@ -211,10 +212,7 @@ def test_a_fixed_category_holds_one_name_but_may_hold_its_editions():
     finally:
         # a fixed-category edition cannot be deleted through the ordinary
         # path (the category always holds one); retire it directly
-        conn = sqlite3.connect(sleeveRepo.dbPath())
-        conn.execute("UPDATE sleeves SET deletedAt = 'cleanup', deletedBy = 'cleanup' WHERE id = ?",
-                     (edition['id'],))
-        conn.commit(); conn.close()
+        storeTools.storeSleeve(edition['id'], deletedAt='cleanup', deletedBy='cleanup')
 
 
 def test_history_carries_the_edition_and_a_revert_puts_it_back():
@@ -256,9 +254,7 @@ def test_an_overlap_that_arrives_after_the_fact_withholds_the_name_and_flags_bot
     try:
         # force the clash without touching the universe: write B's rule as
         # Moderate straight into the table, past validation
-        conn = sqlite3.connect(sleeveRepo.dbPath())
-        conn.execute("UPDATE sleeveRules SET riskLevel = 'Moderate' WHERE sleeveId = ?", (b['id'],))
-        conn.commit(); conn.close()
+        storeTools.storeRules(b['id'], riskLevel='Moderate')
         served = [s['name'] for s in sleeves.listSleeves(C, V, GBP_MOD_FULL)]
         assert 'SMA Sov. Agency' not in served, 'ambiguous, so withheld'
         assert 'SMA Sov. Agency' in [s['name'] for s in sleeves.listSleeves(C, V, USD_MOD_FULL)]

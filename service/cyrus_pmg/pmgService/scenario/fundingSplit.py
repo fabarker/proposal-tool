@@ -34,7 +34,7 @@ note, who and when. A restore adds a revision; nothing is rewritten. The
 default split is seeded, once, the first time anything reads it: a *baseline*
 revision recording D136's thirds, so an upgrade changes no figure.
 
-Reads open a connection per call, like the sleeves: the split is read when
+Reads open a session per call, like the sleeves: the split is read when
 a model or a schema is built, a handful of rows, and a save from one admin is
 seen by the next request from anyone - which is decision 5: a change reaches
 scenarios in progress at once. A delivered proposal keeps the split it was

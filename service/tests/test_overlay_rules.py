@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 
 import pytest
+import storeTools
 
 from cyrus_pmg.pmgService import dashboardRouter
 from cyrus_pmg.pmgService.scenario import (dbSession, overlayRules, proposalRegister, rules, sleeveRepo,
@@ -141,20 +142,12 @@ def test_the_default_list_is_seeded_with_the_two_overlays_as_the_code_had_them(s
 
 
 def test_a_schema_5_file_is_brought_to_6_and_seeded(store):
-    path = store / 'sleeves.db'
-    conn = sleeveRepo.connection()
-    conn.close()
-    raw = sqlite3.connect(str(path))
-    raw.execute("DELETE FROM policies WHERE kind = 'overlay'")
-    raw.execute("DELETE FROM policyHistory WHERE kind = 'overlay'")
-    raw.execute("UPDATE meta SET value = '5' WHERE key = 'schemaVersion'")
-    raw.commit()
-    raw.close()
+    sleeveRepo.describe()
+    storeTools.libraryAsLeftBy(5, "DELETE FROM policies WHERE kind = 'overlay'",
+                               "DELETE FROM policyHistory WHERE kind = 'overlay'")
     assert overlayRules.current()['rules'] == rules.baselineOverlays()
-    raw = sqlite3.connect(str(path))
-    version = raw.execute("SELECT value FROM meta WHERE key = 'schemaVersion'").fetchone()[0]
-    raw.close()
-    assert int(version) == sleeveRepo.SCHEMA_VERSION == 18         # the catalogue's (D165), the switch (D169), the product's category (D178), shared sleeves (D179), the tickers by currency (D180), the issue currency (D184), the SMA mandates (D197), the benchmark (D204), the listings (D207), the three levels (D218)
+    version = sleeveRepo.describe()['schemaVersion']
+    assert version == sleeveRepo.SCHEMA_VERSION == 18         # the catalogue's (D165), the switch (D169), the product's category (D178), shared sleeves (D179), the tickers by currency (D180), the issue currency (D184), the SMA mandates (D197), the benchmark (D204), the listings (D207), the three levels (D218)
 
 
 # ------------------------------------------------------------ the engine ---

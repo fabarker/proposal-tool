@@ -4,7 +4,7 @@ An implementation type's name is stored wherever a sleeve, a setting or a
 proposal names it - the sleeves and their history, the settings kept beside
 them, the proposal register - and a file or a saved scenario may still say
 the old one. RENAMED maps each old name to its new one: what is stored is
-renamed once per file, and what is read is renamed on the way in, so a
+renamed once per store, and what is read is renamed on the way in, so a
 library or a proposal made under the old name carries on under the new.
 
 An admin renames a type in the repository too (D287,
@@ -15,10 +15,14 @@ one in whatever still says it - a sleeve file, a saved scenario.
 
 import json
 
+from sqlalchemy import String, and_
+
+from . import dbSession
+
 #: old name -> new name
 RENAMED = {'PMG Multi-Asset Portfolio': 'PMG Standard'}
 
-#: the meta key a file records the renames it has had under
+#: the meta key a store records the renames it has had under
 _META_KEY = 'typesRenamed'
 
 
@@ -61,40 +65,43 @@ def currentText(text):
     return text
 
 
-def renameStored(conn) -> int:
-    """Rename every old name in every text value of every table of *conn*'s
-    file, once: the file's meta table records the renames done, so a later
-    open only reads that row. Returns how many values changed. Runs inside
-    the caller's lock; commits."""
-    done = _done(conn)
-    if done == sorted(RENAMED.items()):
+def renamesDone(session, metaModel) -> bool:
+    """Whether the store *session* is on has had every rename there is."""
+    return _done(session, metaModel) == sorted(RENAMED.items())
+
+
+def renameStored(session, base, metaModel) -> int:
+    """Rename every old name in every text value of every table of *base*,
+    once: the store's meta table (*metaModel*) records the renames done, so
+    a later start only reads that row. Each value is read, changed and
+    written back through its table. Returns how many values changed. Runs
+    in the caller's change, holding its write lock."""
+    if renamesDone(session, metaModel):
         return 0
     changed = 0
-    tables = [r[0] for r in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
-    for table in tables:
-        # every column SQLite keeps as text, however its type is written
-        columns = [r[1] for r in conn.execute('PRAGMA table_info("{}")'.format(table))
-                   if any(word in str(r[2] or '').upper() for word in ('TEXT', 'CHAR', 'CLOB'))]
-        for column in columns:
+    for table in base.metadata.sorted_tables:
+        key = list(table.primary_key.columns)
+        for column in table.columns:
+            if not isinstance(getattr(column.type, 'impl', column.type), String):
+                continue
             for old, new in RENAMED.items():
-                changed += conn.execute(
-                    'UPDATE "{t}" SET "{c}" = replace("{c}", ?, ?) WHERE instr("{c}", ?) > 0'.format(
-                        t=table, c=column), (old, new, old)).rowcount
-    conn.execute('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)',
-                 (_META_KEY, json.dumps(sorted(RENAMED.items()))))
-    conn.commit()
+                found = session.query(*(key + [column])).filter(column.contains(old, autoescape=True)).all()
+                for row in found:
+                    value = row[-1]
+                    if old not in value:
+                        continue                   # found without regard to case
+                    session.execute(table.update().where(and_(*[k == v for k, v in zip(key, row)])).values(
+                        {column: value.replace(old, new)}))
+                    changed += 1
+    dbSession.setMeta(session, metaModel, _META_KEY, json.dumps(sorted(RENAMED.items())))
     return changed
 
 
-def _done(conn):
-    try:
-        row = conn.execute('SELECT value FROM meta WHERE key = ?', (_META_KEY,)).fetchone()
-    except Exception:
-        return None
-    if not row:
+def _done(session, metaModel):
+    held = dbSession.metaValue(session, metaModel, _META_KEY, None)
+    if not held:
         return None
     try:
-        return [tuple(pair) for pair in json.loads(row[0])]
+        return [tuple(pair) for pair in json.loads(held)]
     except ValueError:
         return None

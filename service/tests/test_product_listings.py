@@ -10,9 +10,9 @@ rankings it once kept."""
 import base64
 import csv
 import json
-import sqlite3
 
 import pytest
+import storeTools
 
 from cyrus_pmg.pmgService import dashboardRouter
 from cyrus_pmg.pmgService.scenario import products, proposalRegister, rules, sleeveRepo, sleeves
@@ -464,34 +464,22 @@ def test_the_mandate_file_and_its_routes_are_gone(store):
 
 # --------------------------------------------- a store from before them ---
 
-def _legacyStore(path):
-    """A sleeve store of schema 16 with a product's values by currency and
-    an SMA's mandates - the shape the move to listings reads."""
-    conn = sleeveRepo.connection()
-    conn.close()
-    raw = sqlite3.connect(str(path))
-    raw.row_factory = sqlite3.Row
-    return raw
-
 
 def test_a_store_from_before_listings_is_listed_as_it_read(store):
     pid, _, _ = _held()
     sma = next(p for p in products.all() if products.isSma(p) and p['ownCategory'] == products.EQUITY_CATEGORY)
-    raw = _legacyStore(store / 'sleeves.db')
-    with raw:
-        raw.execute("UPDATE products SET listings = '', currencies = ?, ticker = 'BMXN001' WHERE productId = ?",
-                    (json.dumps({'GBP': {'ticker': 'GBX', 'minimumInvestment': 750000.0, 'offered': True},
-                                 'CHF': {'offered': False}}), pid))
-        raw.execute("UPDATE products SET listings = '', mandates = ? WHERE productId = ?", (json.dumps([
-            {'code': 'EQ-U', 'currency': 'USD', 'hedging': 'Unhedged', 'productCost': None,
-             'minimumInvestment': None, 'distributionYield': None, 'benchmark': ''},
-            {'code': 'EQ-H', 'currency': 'USD', 'hedging': 'Hedged', 'productCost': 0.7,
-             'minimumInvestment': None, 'distributionYield': None, 'benchmark': 'MSCI H'}]), sma['productId']))
-        revision = int(raw.execute("SELECT value FROM meta WHERE key = 'catalogueRevision'").fetchone()[0])
-        # as a store of schema 16 had it: no listings column at all
-        raw.execute('ALTER TABLE products DROP COLUMN listings')
-        raw.execute("UPDATE meta SET value = '16' WHERE key = 'schemaVersion'")
-    raw.close()
+    # a store of schema 16, with a product's values by currency and an SMA's
+    # mandates - the shape the move to listings reads
+    storeTools.storeProduct(pid, listings='', ticker='BMXN001', currencies=json.dumps(
+        {'GBP': {'ticker': 'GBX', 'minimumInvestment': 750000.0, 'offered': True}, 'CHF': {'offered': False}}))
+    storeTools.storeProduct(sma['productId'], listings='', mandates=json.dumps([
+        {'code': 'EQ-U', 'currency': 'USD', 'hedging': 'Unhedged', 'productCost': None,
+         'minimumInvestment': None, 'distributionYield': None, 'benchmark': ''},
+        {'code': 'EQ-H', 'currency': 'USD', 'hedging': 'Hedged', 'productCost': 0.7,
+         'minimumInvestment': None, 'distributionYield': None, 'benchmark': 'MSCI H'}]))
+    revision = int(storeTools.meta('catalogueRevision'))
+    # as a store of schema 16 had it: no listings column at all
+    storeTools.libraryAsLeftBy(16, 'ALTER TABLE products DROP COLUMN listings')
     products.reload()
     # read before the move, through a read-only connection: listed as it reads
     early = products.get(pid)
@@ -499,16 +487,12 @@ def test_a_store_from_before_listings_is_listed_as_it_read(store):
     assert not any('ticker' in l for l in early['listings']), 'a ticker is not kept (D220)'
     assert not any('ranks' in l for l in early['listings'])
     # the move: the column, each product with more than its main values listed
-    conn = sleeveRepo.connection()
-    try:
-        assert int(conn.execute("SELECT value FROM meta WHERE key = 'schemaVersion'").fetchone()[0]) == sleeveRepo.SCHEMA_VERSION
-        stored = conn.execute('SELECT listings, currencies, ticker FROM products WHERE productId = ?', (pid,)).fetchone()
-        assert json.loads(stored['listings'])[1]['minimumInvestment'] == 750000.0
-        # what it was listed from is left where it was, for the code before listings
-        assert json.loads(stored['currencies'])['GBP']['ticker'] == 'GBX' and stored['ticker'] == 'BMXN001'
-        assert int(conn.execute("SELECT value FROM meta WHERE key = 'catalogueRevision'").fetchone()[0]) == revision + 1
-    finally:
-        conn.close()
+    assert sleeveRepo.describe()['schemaVersion'] == sleeveRepo.SCHEMA_VERSION
+    stored = storeTools.productRow(pid)
+    assert json.loads(stored['listings'])[1]['minimumInvestment'] == 750000.0
+    # what it was listed from is left where it was, for the code before listings
+    assert json.loads(stored['currencies'])['GBP']['ticker'] == 'GBX' and stored['ticker'] == 'BMXN001'
+    assert int(storeTools.meta('catalogueRevision')) == revision + 1
     products.reload()
     equity = products.entry(sma['productId'])
     assert [(l['code'], l['hedging']) for l in equity['listings']] == [('EQ-H', 100.0), ('EQ-U', 0.0)], \
@@ -520,11 +504,7 @@ def test_a_store_from_before_listings_is_listed_as_it_read(store):
     # the next save writes the listings alone
     _list(pid, {'sedol': 'BMXN001'}, {'sedol': 'BGBX001', 'issueCurrency': 'GBP', 'minimumInvestment': 750000.0},
           {'sedol': 'BGBY001', 'issueCurrency': 'EUR'})
-    conn = sleeveRepo.connection()
-    try:
-        assert conn.execute('SELECT currencies FROM products WHERE productId = ?', (pid,)).fetchone()[0] == ''
-    finally:
-        conn.close()
+    assert storeTools.productRow(pid)['currencies'] == ''
 
 
 def test_the_vocabulary_offers_every_listings_words(store):

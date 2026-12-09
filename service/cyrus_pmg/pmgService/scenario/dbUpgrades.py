@@ -14,6 +14,8 @@ A file already at today's version is read and left exactly as it is.
 
 from __future__ import annotations
 
+import datetime
+import json
 import os
 import sqlite3
 
@@ -113,10 +115,6 @@ def register(path) -> None:
     conn.row_factory = sqlite3.Row
     try:
         held = _tables(conn)
-        if 'meta' in held:
-            # a renamed implementation type's old name, once (D235)
-            from . import renames
-            renames.renameStored(conn)
         if 'proposals' in held:
             _proposals(conn)
         if 'proposalSleeves' in held:
@@ -236,3 +234,439 @@ def _accountRequests(conn) -> None:
             conn.execute('ALTER TABLE accountRequests ADD COLUMN {} TEXT'.format(column))
     conn.executescript(_REQUEST_INDEXES)
     conn.commit()
+
+
+# ----------------------------------------------------------- the library ---
+
+#: the last version of the library a script made: the classes make a new one
+LIBRARY_SCRIPTED = 18
+
+#: the actions that made a new version of a sleeve, as version 5 read them
+_VERSION_ACTIONS = ('baseline', 'created', 'updated', 'reverted', 'imported', 'seeded')
+
+
+def _now() -> str:
+    return datetime.datetime.now().isoformat(timespec='seconds')
+
+
+def library(path) -> None:
+    """Bring the tables the library at *path* has up to the last version a
+    script made. Nothing to do where there is no file, or no library in it
+    yet."""
+    if not os.path.isfile(path):
+        return
+    conn = sqlite3.connect(path, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        if _tableExists(conn, 'sleeves'):
+            _libraryTables(conn)
+            conn.executescript(_LIBRARY_SCRIPT)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+#: the library's tables as version 18 made them: what an older file is
+#: brought to, and what its upgrade steps are written against
+_SLEEVES_TABLE = """
+CREATE TABLE IF NOT EXISTS {name} (
+    id        INTEGER PRIMARY KEY,
+    variant   TEXT NOT NULL,
+    category  TEXT NOT NULL,
+    name      TEXT NOT NULL,
+    label     TEXT NOT NULL DEFAULT '',
+    note      TEXT NOT NULL DEFAULT '',
+    createdBy TEXT NOT NULL DEFAULT '',
+    createdAt TEXT NOT NULL,
+    updatedBy TEXT NOT NULL DEFAULT '',
+    updatedAt TEXT NOT NULL,
+    deletedBy TEXT NOT NULL DEFAULT '',
+    deletedAt TEXT NOT NULL DEFAULT '',
+    firstCreatedAt TEXT NOT NULL DEFAULT '',
+    supersededBy   INTEGER NOT NULL DEFAULT 0,
+    disabledBy     TEXT NOT NULL DEFAULT '',
+    disabledAt     TEXT NOT NULL DEFAULT ''
+)
+"""
+
+_LIBRARY_SCRIPT = """
+CREATE TABLE IF NOT EXISTS sleeveProducts (
+    sleeveId  INTEGER NOT NULL REFERENCES sleeves(id) ON DELETE CASCADE,
+    position  INTEGER NOT NULL,
+    productId TEXT NOT NULL,
+    weight    REAL NOT NULL,
+    alternative TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (sleeveId, productId)
+);
+CREATE TABLE IF NOT EXISTS sleeveRules (
+    sleeveId       INTEGER NOT NULL REFERENCES sleeves(id) ON DELETE CASCADE,
+    position       INTEGER NOT NULL,
+    currency       TEXT NOT NULL DEFAULT '',
+    riskLevel      TEXT NOT NULL DEFAULT '',
+    allocationType TEXT NOT NULL DEFAULT '',
+    entity         TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (sleeveId, position)
+);
+CREATE TABLE IF NOT EXISTS sleeveHistory (
+    id        INTEGER PRIMARY KEY,
+    sleeveId  INTEGER NOT NULL,
+    revision  INTEGER NOT NULL,
+    action    TEXT NOT NULL,
+    variant   TEXT NOT NULL,
+    category  TEXT NOT NULL,
+    name      TEXT NOT NULL,
+    label     TEXT NOT NULL DEFAULT '',
+    note      TEXT NOT NULL DEFAULT '',
+    products  TEXT NOT NULL,
+    rules     TEXT NOT NULL DEFAULT '[]',
+    actor     TEXT NOT NULL DEFAULT '',
+    at        TEXT NOT NULL,
+    UNIQUE (sleeveId, revision)
+);
+CREATE INDEX IF NOT EXISTS sleeves_by_home ON sleeves (variant, category);
+CREATE INDEX IF NOT EXISTS sleeves_live ON sleeves (deletedAt);
+CREATE UNIQUE INDEX IF NOT EXISTS sleeves_live_edition
+    ON sleeves (variant, category, name, label) WHERE deletedAt = '';
+CREATE INDEX IF NOT EXISTS history_by_sleeve ON sleeveHistory (sleeveId, revision);
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS policies (
+    kind      TEXT NOT NULL,
+    scope     TEXT NOT NULL,
+    body      TEXT NOT NULL,
+    revision  INTEGER NOT NULL,
+    updatedBy TEXT NOT NULL DEFAULT '',
+    updatedAt TEXT NOT NULL,
+    PRIMARY KEY (kind, scope)
+);
+CREATE TABLE IF NOT EXISTS policyHistory (
+    id       INTEGER PRIMARY KEY,
+    kind     TEXT NOT NULL,
+    scope    TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    action   TEXT NOT NULL,
+    body     TEXT NOT NULL,
+    note     TEXT NOT NULL DEFAULT '',
+    actor    TEXT NOT NULL DEFAULT '',
+    at       TEXT NOT NULL,
+    UNIQUE (kind, scope, revision)
+);
+CREATE TABLE IF NOT EXISTS products (
+    productId         TEXT PRIMARY KEY,
+    position          INTEGER NOT NULL,
+    name              TEXT NOT NULL,
+    provider          TEXT NOT NULL DEFAULT '',
+    ticker            TEXT NOT NULL DEFAULT '',
+    assetClass        TEXT NOT NULL DEFAULT '',
+    category          TEXT NOT NULL DEFAULT '',
+    style             TEXT NOT NULL DEFAULT '',
+    vehicle           TEXT NOT NULL DEFAULT '',
+    shareClass        TEXT NOT NULL DEFAULT '',
+    source            TEXT NOT NULL DEFAULT '',
+    liquidity         TEXT NOT NULL DEFAULT '',
+    exposureCurrency  TEXT NOT NULL DEFAULT '',
+    issueCurrency     TEXT NOT NULL DEFAULT '',
+    productCost       REAL NOT NULL,
+    feeGroup          TEXT NOT NULL,
+    distributionYield REAL,
+    minimumInvestment REAL,
+    currencies        TEXT NOT NULL DEFAULT '',
+    mandates          TEXT NOT NULL DEFAULT '',
+    benchmark         TEXT NOT NULL DEFAULT '',
+    listings          TEXT NOT NULL DEFAULT '',
+    revision          INTEGER NOT NULL,
+    createdBy         TEXT NOT NULL DEFAULT '',
+    createdAt         TEXT NOT NULL,
+    updatedBy         TEXT NOT NULL DEFAULT '',
+    updatedAt         TEXT NOT NULL,
+    withdrawnBy       TEXT NOT NULL DEFAULT '',
+    withdrawnAt       TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS productHistory (
+    id        INTEGER PRIMARY KEY,
+    productId TEXT NOT NULL,
+    revision  INTEGER NOT NULL,
+    action    TEXT NOT NULL,
+    body      TEXT NOT NULL,
+    note      TEXT NOT NULL DEFAULT '',
+    source    TEXT NOT NULL DEFAULT '',
+    actor     TEXT NOT NULL DEFAULT '',
+    at        TEXT NOT NULL,
+    UNIQUE (productId, revision)
+);
+CREATE TABLE IF NOT EXISTS sleeveSwitches (
+    id        INTEGER PRIMARY KEY,
+    sleeveId  INTEGER NOT NULL,
+    action    TEXT NOT NULL,
+    variant   TEXT NOT NULL,
+    category  TEXT NOT NULL,
+    name      TEXT NOT NULL,
+    label     TEXT NOT NULL DEFAULT '',
+    actor     TEXT NOT NULL DEFAULT '',
+    at        TEXT NOT NULL,
+    detail    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS sleeve_switches_at ON sleeveSwitches (at);
+CREATE INDEX IF NOT EXISTS products_live ON products (withdrawnAt);
+CREATE INDEX IF NOT EXISTS product_history_at ON productHistory (at);
+"""
+
+
+def _tableExists(conn, name) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                        (name,)).fetchone() is not None
+
+
+def _libraryTables(conn) -> None:
+    """Bring the tables an older library has up to version 18, the last a
+    script made. A no-op on one already there; the first step is the one-way
+    move from 1 to 2.
+
+    Version 1 kept uniqueness as a table constraint over every row, which a
+    soft delete cannot live with - a deleted sleeve would hold its name for
+    ever. SQLite cannot drop a table constraint, so the table is rebuilt: new
+    shape, copy, drop, rename, which is the procedure the SQLite manual sets
+    out. legacy_alter_table keeps the final rename from rewriting the foreign
+    key in sleeveProducts, and foreign keys are off on this connection so the
+    child rows sit patiently through the swap.
+    """
+    columns = {r['name'] for r in conn.execute('PRAGMA table_info(sleeves)')}
+    if 'deletedAt' not in columns:
+        conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute('PRAGMA legacy_alter_table = ON')
+        try:
+            with conn:
+                conn.executescript(_SLEEVES_TABLE.format(name='sleevesNew'))
+                conn.execute(
+                    'INSERT INTO sleevesNew (id, variant, category, name, note, createdBy, '
+                    'createdAt, updatedBy, updatedAt, deletedBy, deletedAt) '
+                    "SELECT id, variant, category, name, note, createdBy, createdAt, "
+                    "updatedBy, updatedAt, '', '' FROM sleeves")
+                conn.execute('DROP TABLE sleeves')
+                conn.execute('ALTER TABLE sleevesNew RENAME TO sleeves')
+                conn.executescript(_LIBRARY_SCRIPT)
+                _baseline(conn)
+                conn.execute("INSERT OR REPLACE INTO meta VALUES ('schemaVersion', ?)",
+                             (str(LIBRARY_SCRIPTED),))
+                conn.execute("INSERT OR REPLACE INTO meta VALUES ('migratedAt', ?)", (_now(),))
+        finally:
+            conn.execute('PRAGMA legacy_alter_table = OFF')
+        columns = {r['name'] for r in conn.execute('PRAGMA table_info(sleeves)')}
+
+    # 2 -> 3 (D89): the edition label on the sleeve and its revisions, the
+    # rules on the revisions, and uniqueness widened from the name to the
+    # edition. Additive, so ALTER TABLE does it and no row is rewritten -
+    # every existing sleeve is the fallback edition of its name, which is
+    # exactly what a blank label and no rules mean. The rules table and the
+    # new index come from the script, run after this.
+    if 'label' not in columns:
+        history = {r['name'] for r in conn.execute('PRAGMA table_info(sleeveHistory)')}
+        with conn:
+            conn.execute("ALTER TABLE sleeves ADD COLUMN label TEXT NOT NULL DEFAULT ''")
+            if 'label' not in history:
+                conn.execute("ALTER TABLE sleeveHistory ADD COLUMN label TEXT NOT NULL DEFAULT ''")
+            if 'rules' not in history:
+                conn.execute("ALTER TABLE sleeveHistory ADD COLUMN rules TEXT NOT NULL DEFAULT '[]'")
+            conn.execute('DROP INDEX IF EXISTS sleeves_live_name')
+            conn.execute("INSERT OR REPLACE INTO meta VALUES ('schemaVersion', ?)",
+                         (str(LIBRARY_SCRIPTED),))
+            conn.execute("INSERT OR REPLACE INTO meta VALUES ('migratedAt', ?)", (_now(),))
+
+    # 4 -> 5 (D152): every sleeve carries the moment its CURRENT version was
+    # created (createdAt, now re-stamped on every save) beside the moment the
+    # sleeve itself first was (firstCreatedAt), and a version a save replaced
+    # is kept in the archive pointing at the sleeve that replaced it
+    # (supersededBy). Backfilled from the history: a live sleeve's version
+    # was created by its latest revision that changed what it holds, and a
+    # sleeve with no such revision keeps the stamp it has.
+    if 'supersededBy' not in columns:
+        with conn:
+            conn.execute("ALTER TABLE sleeves ADD COLUMN firstCreatedAt TEXT NOT NULL DEFAULT ''")
+            conn.execute('ALTER TABLE sleeves ADD COLUMN supersededBy INTEGER NOT NULL DEFAULT 0')
+            conn.execute('UPDATE sleeves SET firstCreatedAt = createdAt')
+            if _tableExists(conn, 'sleeveHistory'):
+                conn.execute(
+                    "UPDATE sleeves SET createdAt = COALESCE((SELECT h.at FROM sleeveHistory h "
+                    "WHERE h.sleeveId = sleeves.id AND h.action IN ({}) "
+                    "ORDER BY h.revision DESC LIMIT 1), createdAt)".format(
+                        ','.join("'{}'".format(a) for a in _VERSION_ACTIONS)))
+
+    # 7 -> 8 (D169): a sleeve can be disabled - in the library, not offered.
+    # Additive: every sleeve already here is offered, which is what the
+    # blank stamp says. The record of the switches is a table of its own,
+    # from the script, so a switch is not a revision and no pinned proposal
+    # reads it as the sleeve having moved.
+    if 'disabledAt' not in columns:
+        with conn:
+            conn.execute("ALTER TABLE sleeves ADD COLUMN disabledBy TEXT NOT NULL DEFAULT ''")
+            conn.execute("ALTER TABLE sleeves ADD COLUMN disabledAt TEXT NOT NULL DEFAULT ''")
+
+    # 8 -> 9 (D178): a product's own category. Additive and blank for every
+    # product already here, which the catalogue bands by its sleeves as before
+    # until a file or the form gives it one.
+    productColumns = {r['name'] for r in conn.execute('PRAGMA table_info(products)')}
+    if productColumns and 'category' not in productColumns:
+        with conn:
+            conn.execute("ALTER TABLE products ADD COLUMN category TEXT NOT NULL DEFAULT ''")
+
+    # 9 -> 10 (D179): a switch names the type it acted on. The sleeves
+    # themselves need nothing: a sleeve under one type is stored as it was.
+    if _tableExists(conn, 'sleeveSwitches'):
+        switchColumns = {r['name'] for r in conn.execute('PRAGMA table_info(sleeveSwitches)')}
+        if 'detail' not in switchColumns:
+            with conn:
+                conn.execute("ALTER TABLE sleeveSwitches ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
+
+    # 10 -> 11 (D180): a product's ticker and minimum by base currency, blank
+    # for every product already here, which reads its main ones everywhere
+    if productColumns and 'currencies' not in productColumns:
+        with conn:
+            conn.execute("ALTER TABLE products ADD COLUMN currencies TEXT NOT NULL DEFAULT ''")
+
+    # 11 -> 12 (D184): the currency a product is issued in, blank for every
+    # product already here until a file gives it
+    if productColumns and 'issueCurrency' not in productColumns:
+        with conn:
+            conn.execute("ALTER TABLE products ADD COLUMN issueCurrency TEXT NOT NULL DEFAULT ''")
+
+    # 12 -> 13 (D192): a product in a sleeve may name the product held instead
+    # where the amount reaching it is below its minimum; blank for every row
+    # already here, which holds its own product whatever the amount
+    if _tableExists(conn, 'sleeveProducts'):
+        held = {r['name'] for r in conn.execute('PRAGMA table_info(sleeveProducts)')}
+        if 'alternative' not in held:
+            with conn:
+                conn.execute("ALTER TABLE sleeveProducts ADD COLUMN alternative TEXT NOT NULL DEFAULT ''")
+
+    # 13 -> 14 (D193): a rule may name the custodians / entities an edition
+    # is for; blank for every rule already here, which is for any entity
+    if _tableExists(conn, 'sleeveRules'):
+        ruleColumns = {r['name'] for r in conn.execute('PRAGMA table_info(sleeveRules)')}
+        if 'entity' not in ruleColumns:
+            with conn:
+                conn.execute("ALTER TABLE sleeveRules ADD COLUMN entity TEXT NOT NULL DEFAULT ''")
+
+    # 14 -> 15 (D197): a separate account's SMA mandates, blank for every
+    # product already here until a mandate file or its form gives it some
+    if productColumns and 'mandates' not in productColumns:
+        with conn:
+            conn.execute("ALTER TABLE products ADD COLUMN mandates TEXT NOT NULL DEFAULT ''")
+
+    # 15 -> 16 (D204): a product's benchmark, blank for every product already
+    # here until its form or a product file gives it one
+    if productColumns and 'benchmark' not in productColumns:
+        with conn:
+            conn.execute("ALTER TABLE products ADD COLUMN benchmark TEXT NOT NULL DEFAULT ''")
+
+    # 16 -> 17 (D207): a product's listings. Each product with values by base
+    # currency or SMA mandates is listed as they read - its main values a
+    # listing, each currency's own a listing ranked first there, each mandate
+    # a listing - and the catalogue's version moves once, since what some
+    # proposals hold moves with it; every other product is one listing, its
+    # main values, which a blank column says. No revision is written: each
+    # version the history holds reads as it is listed. The columns the move
+    # reads are left as they were, unread from now on, so the code from
+    # before listings still reads the store until a product is saved again.
+    if productColumns and 'listings' not in productColumns:
+        _listProducts(conn)
+
+    # 17 -> 18 (D218): the three levels. Each product is rebuilt with its
+    # listings carrying the share class's values and the listing's own, as a
+    # revision by the upgrade: a ticker shaped like an ISIN is the ISIN, the
+    # Acc/Dist share class is the income, the asset class moves up to the
+    # product, a hedged class's exposure is the currency it is hedged to,
+    # and a UCITS or ICAV vehicle is a fund's with the word kept as the
+    # regulation. The provider column is the mark of the move, and what
+    # moved is kept, product by product, for the console to show.
+    if productColumns and 'provider' not in productColumns:
+        _levelProducts(conn)
+
+    # 3 -> 4 (D148): the policies and their history. New tables only, which
+    # the script creates; the version is all there is to move.
+    version = conn.execute("SELECT value FROM meta WHERE key = 'schemaVersion'").fetchone()
+    if version is not None and int(version[0]) < LIBRARY_SCRIPTED:
+        with conn:
+            conn.execute("UPDATE meta SET value = ? WHERE key = 'schemaVersion'",
+                         (str(LIBRARY_SCRIPTED),))
+            conn.execute("INSERT OR REPLACE INTO meta VALUES ('migratedAt', ?)", (_now(),))
+
+
+def _listProducts(conn) -> None:
+    """The move to listings (D207), in one transaction: the column, and each
+    product that had more than its main values listed whole - the values it
+    was listed from left where they were."""
+    from . import products
+    with conn:
+        conn.execute("ALTER TABLE products ADD COLUMN listings TEXT NOT NULL DEFAULT ''")
+        moved = 0
+        for row in conn.execute("SELECT * FROM products WHERE currencies != '' OR mandates != ''").fetchall():
+            record = products._record(row)
+            conn.execute('UPDATE products SET listings = ? WHERE productId = ?',
+                         (json.dumps(record['listings']), row['productId']))
+            moved += 1
+        if moved and conn.execute("SELECT 1 FROM meta WHERE key = 'catalogueRevision'").fetchone():
+            conn.execute("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
+                         "WHERE key = 'catalogueRevision'")
+
+
+def _levelProducts(conn) -> None:
+    """The move to three levels (D218), in one transaction: the provider
+    column, and every product rewritten as the levels read it, one revision
+    each, with what moved noted on the revision and kept in the report."""
+    from . import products
+    with conn:
+        conn.execute("ALTER TABLE products ADD COLUMN provider TEXT NOT NULL DEFAULT ''")
+        if not _tableExists(conn, 'productHistory'):
+            return
+        stamp, report, moved = _now(), [], 0
+        for row in conn.execute('SELECT * FROM products ORDER BY position').fetchall():
+            notes = []
+            record = products._record(row, notes=notes)
+            revision = row['revision'] + 1
+            conn.execute(
+                'UPDATE products SET listings = ?, provider = ?, ticker = ?, assetClass = ?, vehicle = ?, '
+                'shareClass = ?, exposureCurrency = ?, issueCurrency = ?, productCost = ?, '
+                'distributionYield = ?, minimumInvestment = ?, benchmark = ?, revision = ?, updatedBy = ?, '
+                'updatedAt = ? WHERE productId = ?',
+                (json.dumps(record['listings']), record.get('provider') or '', '',
+                 record['assetClass'], record['vehicle'], record['shareClass'] or '',
+                 record['exposureCurrency'], record.get('issueCurrency') or '', record['productCost'],
+                 record['distributionYield'], record['minimumInvestment'], record.get('benchmark') or '',
+                 revision, 'upgrade', stamp, row['productId']))
+            note = ('Rebuilt in three levels: ' + '; '.join(notes)) if notes else \
+                'Rebuilt in three levels: the share class and its listings'
+            conn.execute('INSERT INTO productHistory (productId, revision, action, body, note, source, '
+                         'actor, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                         (row['productId'], revision, 'upgraded', json.dumps(record), note, '', 'upgrade', stamp))
+            moved += 1
+            if notes:
+                report.append({'productId': row['productId'], 'name': row['name'], 'notes': notes})
+        conn.execute("INSERT OR REPLACE INTO meta VALUES ('levelsReport', ?)", (json.dumps(report),))
+        conn.execute("INSERT OR REPLACE INTO meta VALUES ('levelsMovedAt', ?)", (stamp,))
+        if moved and conn.execute("SELECT 1 FROM meta WHERE key = 'catalogueRevision'").fetchone():
+            conn.execute("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
+                         "WHERE key = 'catalogueRevision'")
+
+
+def _baseline(conn) -> None:
+    """Give every sleeve already in the store a first revision.
+
+    It is deliberately called *baseline* and not *created*: these are the
+    sleeves as they stood the day history started being kept, and whatever
+    they looked like before that was never recorded. Claiming otherwise would
+    be the one lie in the whole table. The stamp is the sleeve's own creation
+    stamp, which is the most that is honestly known about it.
+    """
+    from . import sleeveRepo
+    for row in conn.execute('SELECT * FROM sleeves ORDER BY id').fetchall():
+        rows = conn.execute(
+            'SELECT productId, weight FROM sleeveProducts WHERE sleeveId = ? ORDER BY position',
+            (row['id'],)).fetchall()
+        conn.execute(
+            'INSERT INTO sleeveHistory (sleeveId, revision, action, variant, category, name, '
+            'note, products, actor, at) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (row['id'], 'baseline', row['variant'], row['category'], row['name'], row['note'],
+             sleeveRepo._packProducts([(r['productId'], r['weight']) for r in rows]),
+             row['createdBy'], row['createdAt']))

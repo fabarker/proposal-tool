@@ -2,9 +2,9 @@
 record, left out of everything a PWA picks from, and switched back on as
 quickly. Not a version of the sleeve, so nothing pinned to it moves."""
 import os
-import sqlite3
 
 import pytest
+import storeTools
 
 from cyrus_pmg.pmgService import dashboardRouter
 from cyrus_pmg.pmgService.core import accessControl
@@ -151,14 +151,8 @@ def test_the_route_switches_and_the_picker_route_follows(store):
 
 def test_a_version_seven_store_gains_the_switch_in_place(store):
     sleeveRepo.listAll()
-    path = str(store / 'sleeves.db')
-    conn = sqlite3.connect(path)
-    conn.execute('ALTER TABLE sleeves DROP COLUMN disabledAt')
-    conn.execute('ALTER TABLE sleeves DROP COLUMN disabledBy')
-    conn.execute('DROP TABLE sleeveSwitches')
-    conn.execute("UPDATE meta SET value = '7' WHERE key = 'schemaVersion'")
-    conn.commit()
-    conn.close()
+    storeTools.libraryAsLeftBy(7, 'ALTER TABLE sleeves DROP COLUMN disabledAt',
+                               'ALTER TABLE sleeves DROP COLUMN disabledBy', 'DROP TABLE sleeveSwitches')
     count = len(sleeveRepo.listAll())
     assert sleeveRepo.describe()['schemaVersion'] == sleeveRepo.SCHEMA_VERSION == 18
     assert len(sleeveRepo.listAll()) == count and not any(e['disabled'] for e in sleeveRepo.listAll())

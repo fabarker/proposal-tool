@@ -6,9 +6,9 @@ first was (firstCreatedAt). The replaced version is an archived row of its
 own, stamped with its own created time and pointing at its successor."""
 
 import json
-import sqlite3
 
 import pytest
+import storeTools
 
 from cyrus_pmg.pmgService.scenario import sleeveRepo
 from cyrus_pmg.pmgService.scenario.types import ValidationError
@@ -90,22 +90,19 @@ def test_a_version_four_store_gains_the_stamps_from_its_history(tmp_path, monkey
     monkeypatch.setenv('SCENARIO_SLEEVES_DB', str(path))
     monkeypatch.setenv('SCENARIO_SLEEVES_SEED', str(tmp_path / 'absent.csv'))
     sleeveRepo.describe()                                   # a current, empty file
-    conn = sqlite3.connect(str(path))
     # wind it back to 4: the shape before D152
-    conn.executescript("""
-        CREATE TABLE s4 AS SELECT id, variant, category, name, label, note, createdBy, createdAt,
+    storeTools.libraryAsLeftBy(
+        4,
+        """CREATE TABLE s4 AS SELECT id, variant, category, name, label, note, createdBy, createdAt,
             updatedBy, updatedAt, deletedBy, deletedAt FROM sleeves;
-        DROP TABLE sleeves; ALTER TABLE s4 RENAME TO sleeves;
-        UPDATE meta SET value = '4' WHERE key = 'schemaVersion';""")
-    conn.execute("INSERT INTO sleeves VALUES (3, ?, ?, 'Old', '', '', 'a', '2026-01-01T00:00:00Z', "
-                 "'b', '2026-03-01T00:00:00Z', '', '')", (V, C))
-    conn.execute("INSERT INTO sleeveProducts (sleeveId, position, productId, weight) VALUES (3, 0, ?, 1.0)", (A,))
-    for rev, action, at in ((1, 'created', '2026-01-01T00:00:00Z'), (2, 'updated', '2026-02-01T00:00:00Z'),
-                            (3, 'deleted', '2026-02-10T00:00:00Z'), (4, 'restored', '2026-03-01T00:00:00Z')):
-        conn.execute("INSERT INTO sleeveHistory (sleeveId, revision, action, variant, category, name, "
-                     "products, at) VALUES (3, ?, ?, ?, ?, 'Old', ?, ?)",
-                     (rev, action, V, C, json.dumps([[A, 1.0]]), at))
-    conn.commit(); conn.close()
+        DROP TABLE sleeves; ALTER TABLE s4 RENAME TO sleeves;""",
+        ("INSERT INTO sleeves VALUES (3, ?, ?, 'Old', '', '', 'a', '2026-01-01T00:00:00Z', "
+         "'b', '2026-03-01T00:00:00Z', '', '')", (V, C)),
+        ("INSERT INTO sleeveProducts (sleeveId, position, productId, weight) VALUES (3, 0, ?, 1.0)", (A,)),
+        *[("INSERT INTO sleeveHistory (sleeveId, revision, action, variant, category, name, "
+           "products, at) VALUES (3, ?, ?, ?, ?, 'Old', ?, ?)", (rev, action, V, C, json.dumps([[A, 1.0]]), at))
+          for rev, action, at in ((1, 'created', '2026-01-01T00:00:00Z'), (2, 'updated', '2026-02-01T00:00:00Z'),
+                                  (3, 'deleted', '2026-02-10T00:00:00Z'), (4, 'restored', '2026-03-01T00:00:00Z'))])
 
     assert sleeveRepo.describe()['schemaVersion'] == 18         # the overlays' (D155), the catalogue's (D165), the switch (D169), the product's category (D178), shared sleeves (D179), the tickers by currency (D180), the issue currency (D184), the SMA mandates (D197), the benchmark (D204), the listings (D207), the three levels (D218)
     old = sleeveRepo.getSleeve(3)
