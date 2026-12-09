@@ -1646,7 +1646,7 @@ def listAwaitingCustomPortfolios(caller=Depends(requireAdmin)):
     return {'awaiting': scenarioStore.awaitingApproval(), 'user': caller.kerberos}
 
 
-_UID_HINT = ('A Proposal UID is pr_ followed by twelve letters or digits: the last part of '
+_UID_HINT = ('A Proposal UID is PMG- followed by twelve letters or digits: the last part of '
              "the workbook's name, and cell B1 of its Implementation sheet.")
 
 
@@ -1656,7 +1656,7 @@ def lookupProposal(proposalId: str):
     any request already recorded against it. 422 for something that is not a
     UID and 404 for a UID the register does not hold, both naming the field,
     so the form can put the message on the box it belongs to."""
-    uid = (proposalId or '').strip().lower()
+    uid = proposalRegister.canonicalProposalId(proposalId)
     if not proposalRegister.isProposalId(uid):
         return _validationError(ValidationError('proposalId', _UID_HINT))
     try:
@@ -1674,7 +1674,7 @@ def downloadProposal(proposalId: str, caller=Depends(requireAuth)):
     deck, byte for byte, in one zip named as the export named it - from the
     account opening form, for the proposal it is filled from (D255). A
     proposal delivered before decks has its workbook alone."""
-    uid = (proposalId or '').strip().lower()
+    uid = proposalRegister.canonicalProposalId(proposalId)
     if not proposalRegister.isProposalId(uid):
         return _validationError(ValidationError('proposalId', _UID_HINT))
     book = proposalRegister.workbook(uid)

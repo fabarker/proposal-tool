@@ -218,18 +218,47 @@ def implementedPicture(model: dict, variant: str, key=None, customSleeves=None) 
 
 # ------------------------------------------------------------ the UID ---
 
-#: The shape of a Proposal UID: ``pr_`` and twelve hex digits. Lower case,
-#: filename-safe, URL-safe, and the register's primary key.
-PROPOSAL_ID = re.compile(r'^pr_[0-9a-f]{12}$')
+#: The shape of a Proposal UID: the desk's ``PMG-`` and twelve upper-case
+#: hex digits (D315). The prefix keeps a letter and a hyphen at the front, so
+#: Excel never reads one as a number. Filename-safe, URL-safe, and the
+#: register's primary key. The earlier shape, ``pr_`` and twelve lower-case
+#: hex digits, is still accepted: proposals delivered under it keep their id.
+PROPOSAL_ID = re.compile(r'^(?:PMG-[0-9A-F]{12}|pr_[0-9a-f]{12})$')
+PROPOSAL_PREFIX = 'PMG-'
+
+#: how many fresh ids minting tries before it gives up; with 48 random bits
+#: a second try is already a once-in-a-lifetime event
+_MINT_TRIES = 20
 
 
 def newProposalId() -> str:
-    """Mint a Proposal UID.
+    """Mint a Proposal UID that no proposal in the register already has.
 
     Minted BEFORE the workbook is written, not by the insert: the one id has
     to land in the file, in the file's name and in the row (D75), and only an
-    id that exists before any of the three are made can be in all of them."""
-    return 'pr_' + secrets.token_hex(6)
+    id that exists before any of the three are made can be in all of them.
+    A random id is checked against the register and drawn again if taken
+    (D315); the primary key is the last word, refusing a second row for an
+    id rather than overwriting the first."""
+    for _ in range(_MINT_TRIES):
+        candidate = PROPOSAL_PREFIX + secrets.token_hex(6).upper()
+        if not _idTaken(candidate):
+            return candidate
+    raise RuntimeError('Could not mint an unused Proposal UID in {} tries.'.format(_MINT_TRIES))
+
+
+def _idTaken(proposalId: str) -> bool:
+    """Whether the register already holds a proposal under *proposalId*."""
+    with dbSession.transaction('register', write=False) as session:
+        return session.query(PMGPTProposal.proposalId).filter(
+            PMGPTProposal.proposalId == proposalId).first() is not None
+
+
+def canonicalProposalId(value) -> str:
+    """A UID as someone typed or pasted it, in the case its shape is kept
+    in: a PMG- id upper case, an earlier pr_ id lower case (D315)."""
+    text = str(value or '').strip()
+    return text.upper() if text.upper().startswith(PROPOSAL_PREFIX) else text.lower()
 
 
 def isProposalId(value) -> bool:

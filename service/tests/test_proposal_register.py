@@ -93,7 +93,7 @@ def _deliver(user='alice', createdBy='bob', scenarioId='sc_test', includeFees=Tr
 
 def test_a_delivered_proposal_is_recorded_whole():
     entry, content, model = _deliver()
-    assert entry['proposalId'].startswith('pr_')
+    assert entry['proposalId'].startswith('PMG-')
     assert entry['exportedBy'] == 'alice' and entry['createdBy'] == 'bob'
     assert entry['primaryPwa'] == 'A. Castellanos — Madrid'
     assert entry['topAccountSize'] == 50_000_000.0 and entry['mandateSize'] == 50_000_000.0
@@ -414,8 +414,34 @@ def test_minted_uids_have_one_shape_and_do_not_repeat():
     minted = {proposalRegister.newProposalId() for _ in range(2000)}
     assert len(minted) == 2000
     assert all(proposalRegister.isProposalId(uid) for uid in minted)
+    # the desk's shape (D315): PMG- and twelve upper-case hex digits
+    assert all(re.fullmatch(r'PMG-[0-9A-F]{12}', uid) for uid in minted)
+    assert not proposalRegister.isProposalId('PMG-0123456789ab'), 'upper case only'
     assert not proposalRegister.isProposalId('pr_0123456789AB'), 'lower case only'
     assert not proposalRegister.isProposalId('sc_0123456789ab')
+
+
+def test_uids_of_the_earlier_shape_are_still_accepted():
+    """D315. Proposals delivered as pr_ keep their id: it is still a UID, and
+    a UID typed in either case is read in the case its shape is kept in."""
+    assert proposalRegister.isProposalId('pr_0123456789ab')
+    assert proposalRegister.canonicalProposalId(' pmg-0123456789ab ') == 'PMG-0123456789AB'
+    assert proposalRegister.canonicalProposalId('PR_0123456789AB') == 'pr_0123456789ab'
+    assert proposalRegister.canonicalProposalId(None) == ''
+
+
+def test_minting_never_hands_out_an_id_the_register_holds(monkeypatch):
+    """D315. A random id already in the register is drawn again, never reused."""
+    entry, _, _ = _deliver()
+    taken = entry['proposalId']
+    draws = iter([taken[len('PMG-'):].lower(), 'abcdef012345'])
+    monkeypatch.setattr(proposalRegister.secrets, 'token_hex', lambda n: next(draws))
+    assert proposalRegister.newProposalId() == 'PMG-ABCDEF012345'
+    # every draw taken: minting stops rather than hand one out
+    monkeypatch.setattr(proposalRegister.secrets, 'token_hex',
+                        lambda n: taken[len('PMG-'):].lower())
+    with pytest.raises(RuntimeError):
+        proposalRegister.newProposalId()
 
 
 def test_saved_views_count_and_filter_the_whole_register(monkeypatch):

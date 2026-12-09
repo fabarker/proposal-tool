@@ -4318,8 +4318,14 @@ function custodyRowHtml() {
 var account = null;                 /* the account dialog's working copy */
 var acOpener = null;
 var acDraftBack = null;             /* the mandate the card held when it stood down */
-var UID_PATTERN = /^pr_[0-9a-f]{12}$/;
-var UID_SHAPE = 'A Proposal UID is pr_ followed by twelve letters or digits.';
+/* the desk's PMG- shape, and the earlier pr_ one its proposals keep (D315) */
+var UID_PATTERN = /^(?:PMG-[0-9A-F]{12}|pr_[0-9a-f]{12})$/;
+/* a UID as typed, in the case its shape is kept in: PMG- upper, pr_ lower */
+function canonicalUid(value) {
+  var text = String(value || '').trim();
+  return /^pmg-/i.test(text) ? text.toUpperCase() : text.toLowerCase();
+}
+var UID_SHAPE = 'A Proposal UID is PMG- followed by twelve letters or digits.';
 
 /* The fields the user supplies. Option lists come from the schema
    (options.accountRequest), so the page never carries a list of its own; so
@@ -4425,7 +4431,7 @@ function onUidInput(value) {
   account.err = null;
   if (account.timer) clearTimeout(account.timer);
   account.proposal = null; account.requests = [];
-  var uid = account.uid.toLowerCase();
+  var uid = canonicalUid(account.uid);
   if (UID_PATTERN.test(uid)) {
     account.status = 'looking'; account.message = '';
     var seq = ++account.seq;
@@ -4573,7 +4579,7 @@ function accountHasDetails() {
    Change gets back to the proposal they had. */
 function lookupNow() {
   if (!account || account.submitting) return;
-  var uid = (account.uid || '').toLowerCase();
+  var uid = canonicalUid(account.uid);
   if (!UID_PATTERN.test(uid)) {
     if (uid) { account.status = 'malformed'; account.message = UID_SHAPE; preserveFocus(renderAccountDialog); }
     return;
@@ -4703,7 +4709,7 @@ function accountUidMarkup() {
   return '<div class="field"><label for="acuid">Proposal UID<span class="req" aria-hidden="true">•</span></label>'
     + '<div class="ac-uidbox">'
     + '<input type="text" id="acuid" autocomplete="off" spellcheck="false" autocapitalize="off"'
-    + ' placeholder="pr_…" aria-describedby="achint" aria-required="true" value="' + esc(a.uid) + '"'
+    + ' placeholder="PMG-…" aria-describedby="achint" aria-required="true" value="' + esc(a.uid) + '"'
     + (bad ? ' aria-invalid="true"' : '') + '>'
     + (looking ? '<span class="ac-spin" aria-hidden="true"></span>' : '')
     + '</div>' + hint + '</div>';

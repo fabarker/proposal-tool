@@ -439,10 +439,10 @@ def validate(payload) -> dict:
     time, against the register."""
     if not isinstance(payload, dict):
         raise ValidationError('payload', 'The request must be an object.')
-    proposalId = str(payload.get('proposalId') or '').strip().lower()
+    proposalId = proposalRegister.canonicalProposalId(payload.get('proposalId'))
     if not proposalRegister.isProposalId(proposalId):
         raise ValidationError('proposalId',
-                              'A Proposal UID is pr_ followed by twelve letters or digits.')
+                              'A Proposal UID is PMG- followed by twelve letters or digits.')
     out = {'proposalId': proposalId}
     out['mandateName'] = _text(payload, 'mandateName', True, _MAX_TEXT['mandateName'])
     out['clientRelationship'] = _choice(payload, 'clientRelationship', CLIENT_RELATIONSHIPS,
@@ -519,7 +519,7 @@ def record(user: str, payload) -> dict:
     if isinstance(payload, dict):
         # a custodian the proposal fixes is the platform, whatever the page
         # sent (D255)
-        uid = str(payload.get('proposalId') or '').strip().lower()
+        uid = proposalRegister.canonicalProposalId(payload.get('proposalId'))
         fixed = fixedCustody(proposalRegister.getProposal(uid)) if proposalRegister.isProposalId(uid) else ''
         if fixed:
             payload = dict(payload, custodyPlatform=fixed, custodianName='')
