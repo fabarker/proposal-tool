@@ -52,7 +52,7 @@ from pptx.oxml import parse_xml
 from pptx.oxml.ns import qn
 from pptx.util import Emu, Pt
 
-from . import exportLock, fees, houseFonts, houseTemplate, sheetDoc
+from . import exportLock, fees, houseFonts, houseTemplate, renames, sheetDoc
 from . import otherCharges as _charges
 from .fontMetrics import METRICS as _METRICS
 from .sheetDoc import SheetDoc, paginate, renderNumber
@@ -2099,13 +2099,16 @@ def fieldValues(model: dict, mandate, proposalId: str = None, priced: bool = Tru
     return values
 
 
-def deckContext(model: dict, feeSchedule: str = None, baseCurrency: str = None) -> dict:
+def deckContext(model: dict, feeSchedule: str = None, baseCurrency: str = None,
+                variant: str = None) -> dict:
     """What a template's conditions are tested against (D174): priced at
     all; priced by CASP, the marginal ladder; strategic, a proposal that
-    keeps the strategic allocation; holding private markets; and the base
-    currency (D294)."""
+    keeps the strategic allocation; holding private markets; the base
+    currency (D294); and the implementation type, by the name it goes by
+    now (D311)."""
     priced = feeSchedule is not None
     return {'baseCurrency': baseCurrency,
+            'type': renames.current(variant) if variant else None,
             'fees': priced,
             'casp': priced and fees.isMarginal(feeSchedule),
             # priced product by product, not by the CASP ladder (D244)
@@ -2179,7 +2182,7 @@ def _writeOnTemplate(path, basis, mandate, results, model, assets, includeFees, 
             _renderPlan(slide, plan)
         return True
 
-    template.place(built, order, deckContext(model, feeSchedule, basis.currency),
+    template.place(built, order, deckContext(model, feeSchedule, basis.currency, variant),
                    fieldValues(model, mandate, proposalId, includeFees, otherCharges,
                                basis=basis, results=results), drawArea)
     presentation = template.presentation

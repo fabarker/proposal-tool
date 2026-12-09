@@ -32,9 +32,10 @@ tool's slides go where the template marks them, and nowhere else:
   named - an empty rectangle - is the place the tool draws that doughnut
   itself, in the brand's colours (D280);
 * a CONDITION, a notes line ``tool: when fees`` (``casp``, ``strategic``,
-  ``private markets``, ``base currency USD``), keeps its slide only for a
-  proposal it applies to, and ``tool: template only`` keeps it out of every
-  deck.
+  ``private markets``, ``base currency USD``, ``type ESG``), keeps its slide
+  only for a proposal it applies to; ``tool: unless type ESG`` keeps it for
+  every proposal but one of that implementation type (D311); and
+  ``tool: template only`` keeps it out of every deck.
 
 A slide without a mark comes out as it went in. A marker whose slide does
 not apply is taken out, and so is a slide whose area has nothing to draw. A
@@ -84,6 +85,11 @@ CONDITIONS = ('fees', 'casp', 'product pricing', 'strategic', 'private markets')
 #: a condition naming base currencies - "base currency USD", or several
 #: "base currency USD, GBP" - holds where the proposal's is one of them (D294)
 BASE_CURRENCY = 'base currency'
+#: a condition naming implementation types - "when type ESG", or several
+#: "when type ESG, Standard" - holds where the proposal is under one of them,
+#: and "unless type ESG" where it is under none of them (D311)
+TYPE = 'type'
+UNLESS = 'unless '
 TEMPLATE_ONLY = 'template only'
 #: the figures a field may ask for
 FIELDS = ('weightedCost', 'advisoryFee', 'productCost', 'totalCost', 'initialCost',
@@ -247,6 +253,13 @@ class TemplateSlide:
                 continue
             if mark == TEMPLATE_ONLY:
                 self.templateOnly = True
+            elif mark.startswith(UNLESS) or (mark.startswith('when ') and _isType(mark[len('when '):])):
+                unless = mark.startswith(UNLESS)
+                names, problem = _typeCondition(mark[len(UNLESS if unless else 'when '):])
+                if problem:
+                    problems.append('Slide {}: "tool: {}" {}'.format(number, mark, problem))
+                else:
+                    self.conditions.append('{}{} {}'.format(UNLESS if unless else '', TYPE, ', '.join(names)))
             elif mark.startswith('when '):
                 condition = mark[len('when '):]
                 if condition.startswith(BASE_CURRENCY):
@@ -259,8 +272,9 @@ class TemplateSlide:
                     self.conditions.append(condition)
                 else:
                     problems.append('Slide {}: "tool: {}" asks for a condition the tool does '
-                                    'not know; it knows when {}, and when {} USD.'.format(
-                                        number, mark, ', when '.join(CONDITIONS), BASE_CURRENCY))
+                                    'not know; it knows when {}, when {} USD, and when or unless '
+                                    '{} ESG.'.format(number, mark, ', when '.join(CONDITIONS),
+                                                     BASE_CURRENCY, TYPE))
             elif mark in SLIDES:
                 if self.marker and self.marker != mark:
                     problems.append('Slide {}: one marker to a slide, and it has two '
@@ -301,7 +315,7 @@ class TemplateSlide:
 
     def keepFor(self, context: dict) -> bool:
         """Whether the slide is delivered for a proposal described by
-        *context* (condition -> bool, and ``baseCurrency``): never a
+        *context* (condition -> bool, ``baseCurrency`` and ``type``): never a
         template-only slide, and a conditioned one only where every condition
         holds."""
         return not self.templateOnly and all(_holds(c, context) for c in self.conditions)
@@ -311,7 +325,50 @@ def _holds(condition, context) -> bool:
     """Whether one of a slide's conditions holds for *context*."""
     if condition.startswith(BASE_CURRENCY + ' '):
         return context.get('baseCurrency') in condition[len(BASE_CURRENCY) + 1:].split(', ')
+    unless = condition.startswith(UNLESS)
+    rest = condition[len(UNLESS):] if unless else condition
+    if rest.startswith(TYPE + ' '):
+        return (context.get('type') in rest[len(TYPE) + 1:].split(', ')) != unless
     return bool(context.get(condition))
+
+
+def _isType(condition) -> bool:
+    return condition == TYPE or condition.startswith(TYPE + ' ')
+
+
+def _types():
+    """{every name a type goes or has gone by, in lower case: the name it
+    goes by now}, or None where the types cannot be read (the check then
+    takes any name)."""
+    try:
+        from . import implementationTypes, renames
+        known = {name.lower(): name for name in implementationTypes.names()}
+        for old in list(renames.RENAMED) + list(implementationTypes.renamed()):
+            now = renames.current(old)
+            if isinstance(now, str) and now.lower() in known:
+                known.setdefault(old.lower(), known[now.lower()])
+        return known
+    except Exception:                                   # noqa: BLE001 - the check still runs
+        return None
+
+
+def _typeCondition(condition):
+    """The implementation types a type condition names, by the names they
+    go by now, in the order given - a former name is read as the new (D287)
+    - and what is wrong with it, as ``(names, problem)``."""
+    if not _isType(condition):
+        return [], 'is not a condition the tool knows: write it as "tool: unless {} ESG".'.format(TYPE)
+    given = [n.strip() for n in condition[len(TYPE):].split(',') if n.strip()]
+    if not given:
+        return [], 'names no implementation type: write it as "tool: unless {} ESG".'.format(TYPE)
+    known = _types()
+    if known is None:
+        return list(dict.fromkeys(given)), None
+    wrong = [n for n in given if n.lower() not in known]
+    if wrong:
+        return [], 'names {} - not an implementation type the tool has: it has {}.'.format(
+            ', '.join(wrong), ', '.join(dict.fromkeys(known.values())))
+    return list(dict.fromkeys(known[n.lower()] for n in given)), None
 
 
 def _baseCurrencies():
@@ -993,7 +1050,7 @@ def _printReport(found: dict) -> int:
             marks.append('template only')
         if s['marker']:
             marks.append('marker: ' + s['marker'])
-        marks += ['when ' + c for c in s['conditions']]
+        marks += [c if c.startswith(UNLESS) else 'when ' + c for c in s['conditions']]
         marks += ['area: ' + a for a in s['areas']]
         marks += ['chart: ' + c for c in s.get('charts', [])]
         marks += ['{{' + f + '}}' for f in s['fields']]

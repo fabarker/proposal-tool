@@ -153,6 +153,8 @@ Add a line to the speaker notes of your own slide:
 | `tool: when strategic` | when the proposal keeps the strategic allocation (not a custom portfolio, nor custom sleeves that move a weight) |
 | `tool: when private markets` | when the proposed portfolio has weight in Private Equity & Other Private Assets. Where the allocation leaves them out (ex-Alts) or their weight is 0 - a custom sleeve or a custom portfolio's included - the slide is taken out. Mark each slide of a set: every slide carrying the line goes or stays together |
 | `tool: when base currency USD` | when the proposal's base currency is USD (or GBP, EUR, and so on: any base currency the tool offers). A line may name several - `tool: when base currency USD, GBP` - and the slide is kept for any of them. One slide per currency, each marked with its own, leaves the proposal the one in its base currency (D294) |
+| `tool: unless type ESG` | for every proposal except those under the implementation type ESG (any type, by the name it goes by in Implementation Types, in any case; a name it had before a rename is read as the new). A line may name several - `tool: unless type ESG, Standard` - and the slide is left out under any of them (D311) |
+| `tool: when type ESG` | only for a proposal under the implementation type ESG; several may be named, as above (D311) |
 | `tool: template only` | never: for notes to yourself, as on this placeholder's style slide |
 
 A slide may carry several `tool:` lines, one to a line, and fields or an area

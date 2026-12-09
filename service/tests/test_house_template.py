@@ -417,6 +417,62 @@ def test_a_base_currency_the_tool_does_not_offer_is_named_by_the_check(tmp_path)
     assert any('names no base currency' in p for p in found['problems'])
 
 
+def test_a_slide_can_be_kept_from_or_for_an_implementation_type(tmp_path, monkeypatch):
+    """D311: `tool: unless type PMG ESG` keeps a slide out of a deck under
+    that type and in every other; `tool: when type ...` the other way round.
+    A name is read in any case, and several may be named."""
+    def edit(prs):
+        _ownSlide(prs, 'Not for ESG', 'tool: unless type pmg esg')
+        _ownSlide(prs, 'Not for Standard', 'Keep it.\ntool: unless type PMG Standard')
+        _ownSlide(prs, 'ESG only', 'tool: when type PMG ESG')
+        _ownSlide(prs, 'Standard or ESG', 'tool: when type PMG Standard, PMG ESG')
+        _ownSlide(prs, 'Closing thoughts')
+    path = _template(tmp_path, edit)
+    monkeypatch.setenv(houseTemplate.TEMPLATE_SETTING, path)
+    found = houseTemplate.report(path)
+    assert found['problems'] == []
+    assert [c for slide in found['slides'] for c in slide['conditions'] if 'type' in c] == [
+        'unless type PMG ESG', 'unless type PMG Standard', 'type PMG ESG', 'type PMG Standard, PMG ESG']
+
+    golden, implementation = _golden()
+    assert implementation['variant'] == 'PMG Standard'
+    standard = Presentation(io.BytesIO(_deck()))
+    titles = _titles(standard)
+    assert titles[-3:] == ['Not for ESG', 'Standard or ESG', 'Closing thoughts']
+    assert 'Not for Standard' not in titles and 'ESG only' not in titles
+
+    # the same template for an ESG proposal: every condition turned the other way
+    slides = [s for s in houseTemplate.Template(path).slides if any('type' in c for c in s.conditions)]
+    context = pptWriter.deckContext({}, None, 'USD', 'PMG ESG')
+    assert [s.conditions for s in slides if s.keepFor(context)] == [
+        ['unless type PMG Standard'], ['type PMG ESG'], ['type PMG Standard, PMG ESG']]
+    # and a deck with no type known keeps only the "unless" slides
+    assert [s.keepFor(pptWriter.deckContext({}, None, 'USD')) for s in slides] == [
+        True, True, False, False]
+
+
+def test_a_type_condition_reads_a_former_name_as_the_new(tmp_path, monkeypatch):
+    """A template written before a type was renamed still finds it (D287)."""
+    from cyrus_pmg.pmgService.scenario import renames
+    monkeypatch.setitem(renames.RENAMED, 'PMG Sustainable', 'PMG ESG')
+    found = houseTemplate.report(_template(tmp_path, lambda prs: _ownSlide(
+        prs, 'Old name', 'tool: unless type PMG Sustainable')))
+    assert found['problems'] == []
+    assert found['slides'][-1]['conditions'] == ['unless type PMG ESG']
+
+
+def test_a_type_the_tool_does_not_have_is_named_by_the_check(tmp_path):
+    def edit(prs):
+        _ownSlide(prs, 'Typo', 'tool: unless type ESGG')
+        _ownSlide(prs, 'Nothing named', 'tool: when type')
+        _ownSlide(prs, 'Not a type', 'tool: unless fees')
+    found = houseTemplate.report(_template(tmp_path, edit))
+    assert any('esgg - not an implementation type the tool has: it has' in p and 'PMG ESG' in p
+               for p in found['problems'])
+    assert any('names no implementation type' in p for p in found['problems'])
+    assert any('"tool: unless fees" is not a condition the tool knows' in p for p in found['problems'])
+
+
 def test_the_marks_order_is_the_decks_order(tmp_path, monkeypatch):
     # the assumptions' marker moved up to sit before the allocation's
     path = _template(tmp_path, lambda prs: _moveSlide(prs, 12, 2))
