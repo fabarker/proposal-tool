@@ -27,7 +27,7 @@ from sqlalchemy import func
 
 from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTPolicy, PMGPTPolicyHistory
 
-from .dbSession import rowDict
+from .dbSession import rowDict, rowDicts
 
 
 def _legacy(db) -> bool:
@@ -53,7 +53,7 @@ def rows(db, kind, without=None) -> list:
         found = [dict(r) for r in db.execute('SELECT * FROM policies WHERE kind = ? ORDER BY scope',
                                              (kind,)).fetchall()]
     else:
-        found = [rowDict(r) for r in db.query(PMGPTPolicy).filter_by(kind=kind).order_by(PMGPTPolicy.scope)]
+        found = rowDicts(db.query(PMGPTPolicy).filter_by(kind=kind).order_by(PMGPTPolicy.scope), PMGPTPolicy)
     return [r for r in found if without is None or r['scope'] != without]
 
 
@@ -70,7 +70,7 @@ def history(db, kind, scope=None) -> list:
     query = db.query(PMGPTPolicyHistory).filter_by(kind=kind)
     if scope is not None:
         query = query.filter_by(scope=scope)
-    return [rowDict(r) for r in query.order_by(PMGPTPolicyHistory.revision, PMGPTPolicyHistory.id)]
+    return rowDicts(query.order_by(PMGPTPolicyHistory.revision, PMGPTPolicyHistory.id), PMGPTPolicyHistory)
 
 
 def revision(db, kind, scope, number):
@@ -102,9 +102,10 @@ def record(db, kind, scope, number, action, body, note, user, stamp) -> None:
     db.flush()
 
 
-def write(db, kind, scope, body, action, note, user, stamp) -> int:
+def write(db, kind, scope, body, action, note, user, stamp, recorded=None) -> int:
     """Put *body* in force for *kind* and *scope* as the next revision, and
-    record it; the revision's number."""
+    record it - as *recorded*, where the revision keeps more than what is
+    in force; the revision's number."""
     number = top(db, kind, scope) + 1
     if _legacy(db):
         db.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, updatedAt) '
@@ -116,7 +117,7 @@ def write(db, kind, scope, body, action, note, user, stamp) -> int:
                                updatedBy=user or '', updatedAt=stamp))
         else:
             held.body, held.revision, held.updatedBy, held.updatedAt = body, number, user or '', stamp
-    record(db, kind, scope, number, action, body, note, user, stamp)
+    record(db, kind, scope, number, action, body if recorded is None else recorded, note, user, stamp)
     return number
 
 

@@ -67,10 +67,10 @@ described by (asset class, style, vehicle, source, liquidity, exposure
 currency); the first load does not, so a file the tool used to read whole is
 read whole once more on the day it moves in.
 
-Reads are cheap: the catalogue is kept in memory against the file's stamp
-(sleeveRepo.fileStamp) and re-read through a plain read-only connection when
-the file moves, the way the overlay rules are (D155). A write from any
-process is seen by the next read in every process.
+Reads are cheap: the catalogue is kept in memory against the library's stamp
+(dbSession.changeStamp) and re-read from the library as it stands when that
+moves, the way the overlay rules are (D155). A write from any process is
+seen by the next read in every process.
 
 A separate account - an SMA, a product whose vehicle says so - is listed
 under its mandate codes (D197, D207): each listing of an SMA names the code
@@ -142,6 +142,13 @@ import os
 import re
 import threading
 
+from sqlalchemy import func, or_
+
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import (PMGPTProduct, PMGPTProductHistory,
+                                                          PMGPTRepositoryMeta, PMGPTSleeve,
+                                                          PMGPTSleeveProduct)
+
+from . import dbSession
 from .csvText import unwrapRows
 from .saaKeys import CURRENCIES
 from .types import ValidationError
@@ -2566,70 +2573,72 @@ def _entry(row) -> dict:
     return out
 
 
-def _meta(conn, key, default=''):
+def _meta(session, key, default=''):
+    return dbSession.metaValue(session, PMGPTRepositoryMeta, key, default)
+
+
+def _metaRaw(conn, key, default=''):
     row = conn.execute('SELECT value FROM meta WHERE key = ?', (key,)).fetchone()
     return row[0] if row is not None else default
 
 
-def _tableThere(conn) -> bool:
-    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND "
-                        "name = 'products'").fetchone() is not None
-
-
-def _read(conn):
-    """The catalogue on *conn*, or None when it has not been loaded yet."""
-    if not _tableThere(conn) or not _meta(conn, 'productsSeededAt'):
+def _read(session):
+    """The catalogue on *session*, or None when it has not been loaded yet."""
+    if not _meta(session, 'productsSeededAt'):
         return None
-    rows = conn.execute('SELECT * FROM products ORDER BY position, productId').fetchall()
+    rows = dbSession.rowDicts(session.query(PMGPTProduct).order_by(
+        PMGPTProduct.position, PMGPTProduct.productId), PMGPTProduct)
     live, order, entries = {}, [], {}
     for row in rows:
         entries[row['productId']] = _entry(row)
         if not row['withdrawnAt']:
             live[row['productId']] = _served(_record(row))
             order.append(row['productId'])
-    last = conn.execute('SELECT actor, at FROM productHistory ORDER BY at DESC, id DESC '
-                        'LIMIT 1').fetchone()
+    last = _lastChange(session)
     return {
         'live': live, 'order': order, 'entries': entries,
-        'revision': int(_meta(conn, 'catalogueRevision', '0') or 0),
-        'lastEditedAt': last['at'] if last else '', 'lastEditedBy': last['actor'] if last else '',
-        'seededAt': _meta(conn, 'productsSeededAt'), 'seededFrom': _meta(conn, 'productsSeededFrom'),
+        'revision': int(_meta(session, 'catalogueRevision', '0') or 0),
+        'lastEditedAt': last.at if last else '', 'lastEditedBy': last.actor if last else '',
+        'seededAt': _meta(session, 'productsSeededAt'), 'seededFrom': _meta(session, 'productsSeededFrom'),
         # what the move to three levels changed (D218), product by product
-        'levelsReport': json.loads(_meta(conn, 'levelsReport', '') or '[]'),
+        'levelsReport': json.loads(_meta(session, 'levelsReport', '') or '[]'),
     }
 
 
+def _lastChange(session):
+    """Who last changed any product, and when - or None."""
+    held = PMGPTProductHistory
+    return session.query(held.actor, held.at).order_by(held.at.desc(), held.id.desc()).first()
+
+
 def _catalogue() -> dict:
-    """The catalogue, from memory while the file has not moved. A file whose
-    catalogue has not been loaded yet goes through the full connection,
-    which loads it; if that cannot, BadCatalogue says why."""
+    """The catalogue, from memory while the library has not changed. One
+    whose catalogue has not been loaded yet is read the full way, which
+    loads it; if that cannot, BadCatalogue says why."""
     global _cache
     from . import sleeveRepo
-    path = sleeveRepo.dbPath()
-    stamp = sleeveRepo.fileStamp(path)
+    stamp = dbSession.changeStamp()
     with _lock:
         if stamp is not None and _cache is not None and _cache[0] == stamp:
             return _cache[1]
-    found = None
+    found, behind = None, False
     if stamp is not None:
-        conn = sleeveRepo.readOnly(path)
-        if conn is not None:
-            try:
-                # a file not yet moved to this schema is read the full way,
-                # which moves it first
-                if int(_meta(conn, 'schemaVersion', '0') or 0) >= sleeveRepo.SCHEMA_VERSION:
-                    found = _read(conn)
-            except Exception:                  # noqa: BLE001 - read again the full way
-                found = None
-            finally:
-                conn.close()
-    if found is None:
-        conn = sleeveRepo.connection()
         try:
-            stamp = sleeveRepo.fileStamp(path)
-            found = _read(conn)
-        finally:
-            conn.close()
+            with dbSession.reading('library') as session:
+                if session is not None:
+                    behind = int(_meta(session, 'schemaVersion', '0') or 0) < sleeveRepo.SCHEMA_VERSION
+                    if not behind:
+                        found = _read(session)
+        except Exception:                      # noqa: BLE001 - read again the full way
+            found, behind = None, True
+    if found is None:
+        if behind:
+            # a library not at this version - one from before, put in this
+            # one's place - is brought there first
+            dbSession.ensureSchema('library', again=True)
+        with dbSession.transaction('library', write=False) as session:
+            stamp = dbSession.changeStamp()
+            found = _read(session)
     if found is None:
         raise BadCatalogue(_seedProblem or 'The product catalogue has not been loaded.')
     with _lock:
@@ -2724,64 +2733,57 @@ def vocabulary() -> dict:
     return out
 
 
-def _holders(conn, productId) -> list:
+def _holders(session, productId) -> list:
     """The live sleeves that hold a product, or name it to hold below another
     product's minimum (D192)."""
     from . import sleeveRepo
-    return [{'id': r['id'], 'variant': sleeveRepo.typesLabel(r['variant']),
-             'variants': sleeveRepo.typesOf(r['variant']), 'category': r['category'],
-             'name': r['name'], 'label': r['label']}
-            for r in conn.execute(
-                "SELECT DISTINCT s.id, s.variant, s.category, s.name, s.label FROM sleeveProducts p "
-                "JOIN sleeves s ON s.id = p.sleeveId WHERE (p.productId = ? OR p.alternative = ?) "
-                "AND s.deletedAt = '' ORDER BY s.variant, s.category, s.name, s.label",
-                (productId, productId)).fetchall()]
+    sleeve, held = PMGPTSleeve, PMGPTSleeveProduct
+    rows = session.query(sleeve.id, sleeve.variant, sleeve.category, sleeve.name, sleeve.label).join(
+        held, held.sleeveId == sleeve.id).filter(
+        or_(held.productId == productId, held.alternative == productId), sleeve.deletedAt == '').distinct(
+        ).order_by(sleeve.variant, sleeve.category, sleeve.name, sleeve.label).all()
+    return [{'id': r.id, 'variant': sleeveRepo.typesLabel(r.variant),
+             'variants': sleeveRepo.typesOf(r.variant), 'category': r.category,
+             'name': r.name, 'label': r.label} for r in rows]
 
 
-def feeGroupHolders(conn=None) -> dict:
+def feeGroupHolders(session=None) -> dict:
     """{fee group: [{productId, name, mandates}]} - what the fee card's
     groups price, the live products in the catalogue's order. An SMA is
     under every group one of its mandates names (D263), *mandates* the ones
     that name this group where its others name another, as a person calls
     them; a fund, or an SMA priced by the one group, has none to name."""
-    from . import sleeveRepo
-    own = conn is None
-    conn = conn or sleeveRepo.connection()
-    try:
-        out = {}
-        for r in conn.execute("SELECT * FROM products WHERE withdrawnAt = '' ORDER BY position"):
-            record = _record(r)
-            listings = record['listings']
-            groups = list(dict.fromkeys(l.get('feeGroup') or record['feeGroup'] for l in listings))
-            for group in groups:
-                mine = [l for l in listings if (l.get('feeGroup') or record['feeGroup']) == group]
-                out.setdefault(group, []).append({
-                    'productId': r['productId'], 'name': r['name'],
-                    'mandates': [listingLabel(l, listings) for l in mine] if len(groups) > 1 else []})
-        return out
-    finally:
-        if own:
-            conn.close()
+    if session is None:
+        with dbSession.transaction('library', write=False) as own:
+            return feeGroupHolders(own)
+    out = {}
+    for r in dbSession.rowDicts(session.query(PMGPTProduct).filter(PMGPTProduct.withdrawnAt == '').order_by(
+            PMGPTProduct.position), PMGPTProduct):
+        record = _record(r)
+        listings = record['listings']
+        groups = list(dict.fromkeys(l.get('feeGroup') or record['feeGroup'] for l in listings))
+        for group in groups:
+            mine = [l for l in listings if (l.get('feeGroup') or record['feeGroup']) == group]
+            out.setdefault(group, []).append({
+                'productId': r['productId'], 'name': r['name'],
+                'mandates': [listingLabel(l, listings) for l in mine] if len(groups) > 1 else []})
+    return out
 
 
-def feeGroupUsage(conn=None) -> dict:
+def feeGroupUsage(session=None) -> dict:
     """{fee group: [live product ids]} - what the fee card's groups price,
     an SMA under each group a mandate of its names (D263)."""
     return {group: [h['productId'] for h in held]
-            for group, held in feeGroupHolders(conn).items()}
+            for group, held in feeGroupHolders(session).items()}
 
 
 def history(productId: str) -> list:
     """Every revision of one product, newest first, each with the product as
     it stood and what moved from the one before it. Empty for an id the
     catalogue never held."""
-    from . import sleeveRepo
-    conn = sleeveRepo.connection()
-    try:
-        rows = conn.execute('SELECT * FROM productHistory WHERE productId = ? ORDER BY revision',
-                            (productId,)).fetchall()
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        rows = dbSession.rowDicts(session.query(PMGPTProductHistory).filter_by(productId=productId).order_by(
+            PMGPTProductHistory.revision), PMGPTProductHistory)
     out, previous = [], None
     top = rows[-1]['revision'] if rows else None
     for r in rows:
@@ -2811,7 +2813,7 @@ def seed(conn, feeGroups) -> None:
     again; with no fee card yet there is nothing to check a product's group
     against, so it waits for the card."""
     global _seedProblem
-    if _meta(conn, 'productsSeededAt'):
+    if _metaRaw(conn, 'productsSeededAt'):
         return
     if feeGroups is None:
         _seedProblem = 'The product catalogue waits for the fee card, which has not been loaded.'
@@ -2828,14 +2830,17 @@ def seed(conn, feeGroups) -> None:
     conn.commit()
     conn.execute('BEGIN IMMEDIATE')
     try:
-        if _meta(conn, 'productsSeededAt'):
+        if _metaRaw(conn, 'productsSeededAt'):
             conn.rollback()
             return
         stamp = _now()
         source = os.path.basename(path)
         for position, pid in enumerate(order):
-            _insert(conn, byId[pid], position, 'seed', stamp)
-            _history(conn, pid, 1, 'seeded', byId[pid], 'seed', stamp, source=source)
+            row = dict(_columns(byId[pid]), productId=pid, position=position, revision=1, createdBy='seed',
+                       createdAt=stamp, updatedBy='seed', updatedAt=stamp)
+            conn.execute('INSERT INTO products ({}) VALUES ({})'.format(', '.join(row), ', '.join('?' * len(row))),
+                         tuple(row.values()))
+            _historyRaw(conn, pid, 1, 'seeded', byId[pid], 'seed', stamp, source=source)
         conn.execute("INSERT OR REPLACE INTO meta VALUES ('productsSeededAt', ?)", (stamp,))
         conn.execute("INSERT OR REPLACE INTO meta VALUES ('productsSeededFrom', ?)", (path,))
         conn.execute("INSERT OR REPLACE INTO meta VALUES ('catalogueRevision', '1')")
@@ -2848,92 +2853,92 @@ def seed(conn, feeGroups) -> None:
 
 # ---------------------------------------------------------------- writes ---
 
-def _insert(conn, record, position, user, stamp) -> None:
-    # the ticker column is kept blank: a listing has none (D220)
-    conn.execute(
-        'INSERT INTO products (productId, position, name, provider, ticker, assetClass, category, style, '
-        'vehicle, shareClass, source, liquidity, exposureCurrency, issueCurrency, productCost, '
-        'feeGroup, distributionYield, minimumInvestment, listings, benchmark, revision, '
-        'createdBy, createdAt, updatedBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '
-        '?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)',
-        (record['productId'], position, record['name'], record.get('provider') or '', '',
-         record['assetClass'],
-         record.get('category') or '', record['style'], record['vehicle'], record['shareClass'] or '', record['source'],
-         record['liquidity'], record['exposureCurrency'], record.get('issueCurrency') or '',
-         record['productCost'], record['feeGroup'], record['distributionYield'],
-         record['minimumInvestment'], _listingText(record),
-         record.get('benchmark') or '', user, stamp, user, stamp))
+def _columns(record) -> dict:
+    """What a product's row keeps of *record*. The ticker is kept blank: a
+    listing has none (D220)."""
+    return {'name': record['name'], 'provider': record.get('provider') or '', 'ticker': '',
+            'assetClass': record['assetClass'], 'category': record.get('category') or '',
+            'style': record['style'], 'vehicle': record['vehicle'], 'shareClass': record['shareClass'] or '',
+            'source': record['source'], 'liquidity': record['liquidity'],
+            'exposureCurrency': record['exposureCurrency'], 'issueCurrency': record.get('issueCurrency') or '',
+            'productCost': record['productCost'], 'feeGroup': record['feeGroup'],
+            'distributionYield': record['distributionYield'],
+            'minimumInvestment': record['minimumInvestment'], 'listings': _listingText(record),
+            'benchmark': record.get('benchmark') or ''}
 
 
-def _update(conn, record, revision, user, stamp) -> None:
-    conn.execute(
-        'UPDATE products SET name = ?, provider = ?, ticker = ?, assetClass = ?, category = ?, style = ?, '
-        'vehicle = ?, shareClass = ?, source = ?, liquidity = ?, exposureCurrency = ?, '
-        'issueCurrency = ?, productCost = ?, feeGroup = ?, distributionYield = ?, minimumInvestment = ?, '
-        "listings = ?, currencies = '', mandates = '', benchmark = ?, revision = ?, updatedBy = ?, "
-        'updatedAt = ? WHERE productId = ?',
-        (record['name'], record.get('provider') or '', '', record['assetClass'],
-         record.get('category') or '',
-         record['style'],
-         record['vehicle'], record['shareClass'] or '', record['source'], record['liquidity'],
-         record['exposureCurrency'], record.get('issueCurrency') or '', record['productCost'],
-         record['feeGroup'], record['distributionYield'], record['minimumInvestment'],
-         _listingText(record), record.get('benchmark') or '', revision, user,
-         stamp, record['productId']))
+def _insert(session, record, position, user, stamp) -> None:
+    session.add(PMGPTProduct(productId=record['productId'], position=position, revision=1, createdBy=user,
+                             createdAt=stamp, updatedBy=user, updatedAt=stamp, **_columns(record)))
 
 
-def _history(conn, productId, revision, action, record, user, stamp, note='', source='') -> None:
+def _set(session, productId, **values) -> None:
+    """Change one product's row."""
+    held = session.query(PMGPTProduct).filter_by(productId=productId).one()
+    for key, value in values.items():
+        setattr(held, key, value)
+
+
+def _update(session, record, revision, user, stamp) -> None:
+    _set(session, record['productId'], currencies='', mandates='', revision=revision, updatedBy=user,
+         updatedAt=stamp, **_columns(record))
+
+
+def _history(session, productId, revision, action, record, user, stamp, note='', source='') -> None:
+    session.add(PMGPTProductHistory(productId=productId, revision=revision, action=action,
+                                    body=json.dumps(record), note=note, source=source, actor=user, at=stamp))
+
+
+def _historyRaw(conn, productId, revision, action, record, user, stamp, note='', source='') -> None:
     conn.execute('INSERT INTO productHistory (productId, revision, action, body, note, source, '
                  'actor, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                  (productId, revision, action, json.dumps(record), note, source, user, stamp))
 
 
-def _bump(conn) -> int:
+def _bump(session) -> int:
     """The catalogue's own version: one more for every write, whatever it
     touched. A delivered proposal records the one it was priced with."""
-    revision = int(_meta(conn, 'catalogueRevision', '0') or 0) + 1
-    conn.execute("INSERT OR REPLACE INTO meta VALUES ('catalogueRevision', ?)", (str(revision),))
+    revision = int(_meta(session, 'catalogueRevision', '0') or 0) + 1
+    dbSession.setMeta(session, PMGPTRepositoryMeta, 'catalogueRevision', str(revision))
     return revision
 
 
 def _writing(work):
-    """Run *work(conn)* holding the file's write lock from its first read to
-    its commit (BEGIN IMMEDIATE), so a save's checks and its revision are one
-    step and two saves cannot claim one revision. The cache is dropped after."""
-    from . import sleeveRepo
-    conn = sleeveRepo.connection()
+    """Run *work(session)* as one change to the library, holding its write
+    lock from the first read to the commit, so a save's checks and its
+    revision are one step and two saves cannot claim one revision. The
+    catalogue kept in memory is dropped after."""
     try:
-        if not _meta(conn, 'productsSeededAt'):
-            raise BadCatalogue(_seedProblem or 'The product catalogue has not been loaded.')
-        conn.commit()
-        conn.execute('BEGIN IMMEDIATE')
-        try:
-            result = work(conn)
-            conn.commit()
-        except BaseException:
-            conn.rollback()
-            raise
-        return result
+        with dbSession.transaction('library') as session:
+            if not _meta(session, 'productsSeededAt'):
+                raise BadCatalogue(_seedProblem or 'The product catalogue has not been loaded.')
+            return work(session)
     finally:
-        conn.close()
         _forget()
 
 
-def _groupsOn(conn) -> set:
+def _groupsOn(session) -> set:
     from . import feeCard
-    groups = feeCard.groupsOn(conn)
+    groups = feeCard.groupsOn(session)
     if groups is None:
         raise ValidationError('feeGroup', 'The fee card has not been loaded, so no fee group '
                                           'can be checked.')
     return set(groups)
 
 
-def _row(conn, productId):
-    return conn.execute('SELECT * FROM products WHERE productId = ?', (productId,)).fetchone()
+def _row(session, productId):
+    """One product's row as plain values, or None."""
+    return dbSession.rowDict(session.query(PMGPTProduct).filter_by(productId=productId).first())
 
 
-def _live(conn, productId):
-    row = _row(conn, productId)
+def _nextPosition(session) -> int:
+    """The place after the catalogue's last product."""
+    top = session.query(func.max(PMGPTProduct.position)).scalar()
+    return 0 if top is None else top + 1
+
+
+def _live(session, productId):
+    row = _row(session, productId)
     if row is None:
         raise ValidationError('productId', 'There is no product {} in the catalogue.'.format(productId))
     if row['withdrawnAt']:
@@ -2962,8 +2967,8 @@ def _refuseStale(row, base) -> None:
                              (row['updatedAt'] or '').replace('T', ' ')[:16], row['revision']))
 
 
-def _entryOn(conn, productId) -> dict:
-    return _entry(_row(conn, productId))
+def _entryOn(session, productId) -> dict:
+    return _entry(_row(session, productId))
 
 
 def _identifiers(record):
@@ -2991,13 +2996,13 @@ def _kindWords(kind):
     return LABELS[kind].lower(), 'A ' + LABELS[kind].lower()
 
 
-def _identifiersHeld(conn, exceptIds=()) -> dict:
+def _identifiersHeld(session, exceptIds=()) -> dict:
     """{(kind, value lower-cased): (value, productId, name)} for the ISINs,
     CUSIPs and SEDOLs of every live product and the mandate codes of every
     product, withdrawn ones included (D197, D207, D220), but *exceptIds*:
     each belongs to one product, and a withdrawn product keeps its codes."""
     out = {}
-    for r in conn.execute('SELECT * FROM products'):
+    for r in dbSession.rowDicts(session.query(PMGPTProduct), PMGPTProduct):
         if r['productId'] in exceptIds:
             continue
         for kind, value in _identifiers(_record(r)):
@@ -3007,10 +3012,10 @@ def _identifiersHeld(conn, exceptIds=()) -> dict:
     return out
 
 
-def _refuseTaken(conn, record, held=None) -> None:
+def _refuseTaken(session, record, held=None) -> None:
     """An ISIN, a CUSIP, a SEDOL or a mandate code another product holds
     refuses the save, naming the listing's box and the product that holds it."""
-    held = _identifiersHeld(conn, {record['productId']}) if held is None else held
+    held = _identifiersHeld(session, {record['productId']}) if held is None else held
     for n, listing in enumerate(record.get('listings') or []):
         for kind in ('code', 'isin', 'cusip', 'sedol', 'ric'):
             value = _text(listing.get(kind))
@@ -3028,9 +3033,9 @@ def create(fields, user='', note='') -> dict:
     note = _note(note)
     known = knownCategories()
 
-    def work(conn):
-        record = clean(fields, _groupsOn(conn), strict=True, categories=known)
-        taken = _row(conn, record['productId'])
+    def work(session):
+        record = clean(fields, _groupsOn(session), strict=True, categories=known)
+        taken = _row(session, record['productId'])
         if taken is not None:
             if taken['withdrawnAt']:
                 raise ValidationError('productId', 'The ID {} belongs to {}, withdrawn on {}. An ID '
@@ -3039,13 +3044,13 @@ def create(fields, user='', note='') -> dict:
                                                    taken['withdrawnAt'][:10]))
             raise ValidationError('productId', 'The ID {} is already {}. Choose another.'.format(
                 record['productId'], taken['name']))
-        _refuseTaken(conn, record)
-        position = conn.execute('SELECT COALESCE(MAX(position), -1) + 1 FROM products').fetchone()[0]
+        _refuseTaken(session, record)
+        position = _nextPosition(session)
         stamp = _now()
-        _insert(conn, record, position, user or '', stamp)
-        _history(conn, record['productId'], 1, 'created', record, user or '', stamp, note=note)
-        _bump(conn)
-        return _entryOn(conn, record['productId'])
+        _insert(session, record, position, user or '', stamp)
+        _history(session, record['productId'], 1, 'created', record, user or '', stamp, note=note)
+        _bump(session)
+        return _entryOn(session, record['productId'])
 
     return _writing(work)
 
@@ -3064,8 +3069,8 @@ def update(productId, fields, user='', note='', base=None) -> dict:
     fields['productId'] = productId
     known = knownCategories()
 
-    def work(conn):
-        row = _live(conn, productId)
+    def work(session):
+        row = _live(session, productId)
         _refuseStale(row, base)
         stored = _record(row)
         if 'listings' not in fields and not fields.get('currencies') and not fields.get('mandates'):
@@ -3088,28 +3093,28 @@ def update(productId, fields, user='', note='', base=None) -> dict:
                 if not _sameValue(fields[key], main.get(key)):
                     main[key] = fields[key]
             fields['listings'] = [main] + list(fields['listings'][1:])
-        record = clean(fields, _groupsOn(conn), strict=True, categories=known)
+        record = clean(fields, _groupsOn(session), strict=True, categories=known)
         if not changes(stored, record):
             raise ValidationError('product', 'Nothing has changed: these are the values in force.')
-        _refuseTaken(conn, record)
+        _refuseTaken(session, record)
         revision = row['revision'] + 1
         stamp = _now()
         # its condition still has a mandate for every answer (D264)
-        _conditionInStep(conn, stored, record, user, stamp)
-        _update(conn, record, revision, user or '', stamp)
-        _history(conn, productId, revision, 'updated', record, user or '', stamp, note=note)
-        _bump(conn)
-        return _entryOn(conn, productId)
+        _conditionInStep(session, stored, record, user, stamp)
+        _update(session, record, revision, user or '', stamp)
+        _history(session, productId, revision, 'updated', record, user or '', stamp, note=note)
+        _bump(session)
+        return _entryOn(session, productId)
 
     return _writing(work)
 
 
-def _conditionInStep(conn, before, after, user, stamp) -> None:
+def _conditionInStep(session, before, after, user, stamp) -> None:
     """A product about to be stored still has a mandate for every answer
     under its condition (D264): a code or an ISIN renamed
     carries the condition with it, one taken away refuses the save."""
     from . import constructionConditions
-    constructionConditions.keepInStep(conn, before, after, user or '', stamp)
+    constructionConditions.keepInStep(session, before, after, user or '', stamp)
 
 
 def reorder(productId, order, user='', note='', base=None) -> dict:
@@ -3122,8 +3127,8 @@ def reorder(productId, order, user='', note='', base=None) -> dict:
     note = _note(note)
     base = _base(base)
 
-    def work(conn):
-        row = _live(conn, productId)
+    def work(session):
+        row = _live(session, productId)
         _refuseStale(row, base)
         stored = _record(row)
         count = len(stored['listings'])
@@ -3137,16 +3142,16 @@ def reorder(productId, order, user='', note='', base=None) -> dict:
         record = _mirrored(dict(stored, listings=[stored['listings'][i] for i in order]))
         revision = row['revision'] + 1
         stamp = _now()
-        _update(conn, record, revision, user or '', stamp)
-        _history(conn, productId, revision, 'updated', record, user or '', stamp, note=note)
-        _bump(conn)
-        return _entryOn(conn, productId)
+        _update(session, record, revision, user or '', stamp)
+        _history(session, productId, revision, 'updated', record, user or '', stamp, note=note)
+        _bump(session)
+        return _entryOn(session, productId)
 
     return _writing(work)
 
 
-def _refuseHeld(conn, row) -> None:
-    held = _holders(conn, row['productId'])
+def _refuseHeld(session, row) -> None:
+    held = _holders(session, row['productId'])
     if held:
         named = ['{}{} ({} · {})'.format(h['name'], ' · ' + h['label'] if h['label'] else '',
                                          h['variant'], h['category']) for h in held]
@@ -3164,18 +3169,17 @@ def withdraw(productId, user='', note='', base=None) -> dict:
     note = _note(note)
     base = _base(base)
 
-    def work(conn):
-        row = _live(conn, productId)
+    def work(session):
+        row = _live(session, productId)
         _refuseStale(row, base)
-        _refuseHeld(conn, row)
+        _refuseHeld(session, row)
         revision = row['revision'] + 1
         stamp = _now()
-        conn.execute('UPDATE products SET withdrawnBy = ?, withdrawnAt = ?, revision = ?, '
-                     'updatedBy = ?, updatedAt = ? WHERE productId = ?',
-                     (user or '', stamp, revision, user or '', stamp, productId))
-        _history(conn, productId, revision, 'withdrawn', _record(row), user or '', stamp, note=note)
-        _bump(conn)
-        return _entryOn(conn, productId)
+        _set(session, productId, withdrawnBy=user or '', withdrawnAt=stamp, revision=revision,
+             updatedBy=user or '', updatedAt=stamp)
+        _history(session, productId, revision, 'withdrawn', _record(row), user or '', stamp, note=note)
+        _bump(session)
+        return _entryOn(session, productId)
 
     return _writing(work)
 
@@ -3204,26 +3208,25 @@ def withdrawMany(productIds, user='', note='') -> dict:
     if len(ids) > WITHDRAW_MANY_MAX:
         raise ValidationError('productIds', 'Withdraw at most {} products at once.'.format(WITHDRAW_MANY_MAX))
 
-    def work(conn):
+    def work(session):
         out = {'withdrawn': [], 'held': [], 'skipped': []}
         stamp = _now()
         for pid in ids:
-            row = _row(conn, pid)
+            row = _row(session, pid)
             if row is None or row['withdrawnAt']:
                 out['skipped'].append(pid)
                 continue
-            held = _holders(conn, pid)
+            held = _holders(session, pid)
             if held:
                 out['held'].append({'productId': pid, 'name': row['name'], 'sleeves': len(held)})
                 continue
             revision = row['revision'] + 1
-            conn.execute('UPDATE products SET withdrawnBy = ?, withdrawnAt = ?, revision = ?, '
-                         'updatedBy = ?, updatedAt = ? WHERE productId = ?',
-                         (user or '', stamp, revision, user or '', stamp, pid))
-            _history(conn, pid, revision, 'withdrawn', _record(row), user or '', stamp, note=note)
+            _set(session, pid, withdrawnBy=user or '', withdrawnAt=stamp, revision=revision,
+                 updatedBy=user or '', updatedAt=stamp)
+            _history(session, pid, revision, 'withdrawn', _record(row), user or '', stamp, note=note)
             out['withdrawn'].append(pid)
         if out['withdrawn']:
-            _bump(conn)
+            _bump(session)
         return out
 
     return _writing(work)
@@ -3234,14 +3237,14 @@ def restore(productId, user='', note='') -> dict:
     saved today - its fee group has left the fee card."""
     note = _note(note)
 
-    def work(conn):
-        row = _row(conn, productId)
+    def work(session):
+        row = _row(session, productId)
         if row is None:
             raise ValidationError('productId', 'There is no product {} in the catalogue.'.format(productId))
         if not row['withdrawnAt']:
             raise ValidationError('productId', '{} is in the catalogue already.'.format(row['name']))
         record = _record(row)
-        groups = _groupsOn(conn)
+        groups = _groupsOn(session)
         # its own, and each of its mandates' (D263)
         gone = next((g for g in [record['feeGroup']] + [l.get('feeGroup') for l in record['listings']]
                      if g and g not in groups), None)
@@ -3250,15 +3253,14 @@ def restore(productId, user='', note='') -> dict:
                                   'on the fee card. Add the group back on the Fees tab, then restore '
                                   'it.'.format(record['name'], gone))
         # an identifier another live product took while it was withdrawn (D207)
-        _refuseTaken(conn, record)
+        _refuseTaken(session, record)
         revision = row['revision'] + 1
         stamp = _now()
-        conn.execute("UPDATE products SET withdrawnBy = '', withdrawnAt = '', revision = ?, "
-                     'updatedBy = ?, updatedAt = ? WHERE productId = ?',
-                     (revision, user or '', stamp, productId))
-        _history(conn, productId, revision, 'restored', record, user or '', stamp, note=note)
-        _bump(conn)
-        return _entryOn(conn, productId)
+        _set(session, productId, withdrawnBy='', withdrawnAt='', revision=revision, updatedBy=user or '',
+             updatedAt=stamp)
+        _history(session, productId, revision, 'restored', record, user or '', stamp, note=note)
+        _bump(session)
+        return _entryOn(session, productId)
 
     return _writing(work)
 
@@ -3271,43 +3273,42 @@ def revert(productId, revision, user='', note='', base=None) -> dict:
     if isinstance(revision, bool) or not isinstance(revision, int):
         raise ValidationError('revision', 'Choose a version to restore.')
 
-    def work(conn):
-        row = _live(conn, productId)
+    def work(session):
+        row = _live(session, productId)
         _refuseStale(row, base)
-        held = conn.execute('SELECT * FROM productHistory WHERE productId = ? AND revision = ?',
-                            (productId, revision)).fetchone()
+        held = session.query(PMGPTProductHistory).filter_by(productId=productId, revision=revision).first()
         if held is None:
             raise ValidationError('revision', 'There is no version {} of {}.'.format(revision, row['name']))
-        body = json.loads(held['body'])
+        body = json.loads(held.body)
         current = _record(row)
         if 'listings' not in body and 'mandates' not in body \
                 and any(l.get('code') for l in current['listings']):
             # a version from before the SMA mandates (D197) keeps the coded
             # listings in force (D207)
             body['listings'] = current['listings']
-        record = clean(modernise(body), _groupsOn(conn), strict=False)
+        record = clean(modernise(body), _groupsOn(session), strict=False)
         if not changes(current, record):
             raise ValidationError('revision', 'Those are the values in force already.')
-        _refuseTaken(conn, record)
+        _refuseTaken(session, record)
         top = row['revision'] + 1
         stamp = _now()
-        _conditionInStep(conn, current, record, user, stamp)
-        _update(conn, record, top, user or '', stamp)
-        _history(conn, productId, top, 'reverted', record, user or '', stamp,
+        _conditionInStep(session, current, record, user, stamp)
+        _update(session, record, top, user or '', stamp)
+        _history(session, productId, top, 'reverted', record, user or '', stamp,
                  note=note or 'Restored version {}'.format(revision))
-        _bump(conn)
-        return _entryOn(conn, productId)
+        _bump(session)
+        return _entryOn(session, productId)
 
     return _writing(work)
 
 
-def renameFeeGroup(conn, old, new, user, stamp, note) -> int:
+def renameFeeGroup(session, old, new, user, stamp, note) -> int:
     """Move every product priced by the fee group *old* to *new*, inside the
     fee card's own save (feeCard.save), one revision each - a fund whole, an
     SMA the mandates that name it (D263), its others left as they are.
     Returns how many products moved."""
     moved = 0
-    for row in conn.execute('SELECT * FROM products ORDER BY position').fetchall():
+    for row in dbSession.rowDicts(session.query(PMGPTProduct).order_by(PMGPTProduct.position), PMGPTProduct):
         stored = _record(row)
         if stored['feeGroup'] != old and not any(l.get('feeGroup') == old for l in stored['listings']):
             continue
@@ -3315,12 +3316,12 @@ def renameFeeGroup(conn, old, new, user, stamp, note) -> int:
                     for l in stored['listings']]
         record = _mirrored(dict(stored, listings=listings))
         revision = row['revision'] + 1
-        _update(conn, record, revision, user or '', stamp)
-        _history(conn, row['productId'], revision, 'updated', record, user or '', stamp,
+        _update(session, record, revision, user or '', stamp)
+        _history(session, row['productId'], revision, 'updated', record, user or '', stamp,
                  note=note)
         moved += 1
     if moved:
-        _bump(conn)
+        _bump(session)
     return moved
 
 
@@ -3408,13 +3409,14 @@ def _keepStored(incoming, stored, found):
     return clean(product, strict=False), False
 
 
-def _compare(conn, byId, order, fileName='', found=()) -> dict:
-    """What a file would do to the catalogue on *conn*: each product the file
+def _compare(session, byId, order, fileName='', found=()) -> dict:
+    """What a file would do to the catalogue on *session*: each product the file
     gives with what it keeps of the one here (``_keepStored``), and refused
     when one is left wrong, or an ISIN, SEDOL, CUSIP or mandate code it gives is
     another product's (D207)."""
-    rows = {r['productId']: r for r in conn.execute('SELECT * FROM products ORDER BY position')}
-    held = _identifiersHeld(conn, set(order))
+    rows = {r['productId']: r for r in dbSession.rowDicts(
+        session.query(PMGPTProduct).order_by(PMGPTProduct.position), PMGPTProduct)}
+    held = _identifiersHeld(session, set(order))
     added, changed, back, unchanged, kept = [], [], [], 0, []
     for pid in order:
         incoming, row = byId[pid], rows.get(pid)
@@ -3430,7 +3432,7 @@ def _compare(conn, byId, order, fileName='', found=()) -> dict:
                 kept.append({'productId': pid, 'name': incoming['name'],
                              'listings': len(incoming['listings'])})
         try:
-            _refuseTaken(conn, incoming, held)
+            _refuseTaken(session, incoming, held)
         except ValidationError as exc:
             raise BadCatalogue('{}: {} ({}): {}'.format(fileName, incoming['name'], pid, exc.message))
         if row is None:
@@ -3439,7 +3441,7 @@ def _compare(conn, byId, order, fileName='', found=()) -> dict:
         # its condition must still have a mandate for every answer (D264)
         try:
             from . import constructionConditions
-            constructionConditions.keepInStep(conn, stored, incoming, '', '', write=False)
+            constructionConditions.keepInStep(session, stored, incoming, '', '', write=False)
         except ValidationError as exc:
             raise BadCatalogue('{}: {} ({}): {}'.format(fileName, incoming['name'], pid, exc.message))
         moved = changes(stored, incoming)
@@ -3455,7 +3457,7 @@ def _compare(conn, byId, order, fileName='', found=()) -> dict:
     for pid, row in rows.items():
         if pid in byId or row['withdrawnAt']:
             continue
-        held = _holders(conn, pid)
+        held = _holders(session, pid)
         missing.append({'productId': pid, 'name': row['name'], 'sleeves': held,
                         'canWithdraw': not held})
     return {'added': added, 'changed': changed, 'restored': back, 'unchanged': unchanged,
@@ -3470,17 +3472,15 @@ def importPreview(name, content) -> dict:
     product a sleeve holds cannot be. A file with any bad row is refused
     whole, naming the row. *revision* is the catalogue version the preview
     was made against: the import is refused if it has moved since."""
-    from . import sleeveRepo
     name = _fileName(name)
     data = _decode(content)
     known = knownCategories()
-    conn = sleeveRepo.connection()
-    try:
-        groups = _groupsOn(conn)
+    with dbSession.transaction('library', write=False) as session:
+        groups = _groupsOn(session)
         found, moved = set(), {}
         byId, order = _load(name, groups, strict=True, data=data, categories=known, found=found,
                             moved=moved)
-        out = _compare(conn, byId, order, name, found)
+        out = _compare(session, byId, order, name, found)
         out.update(file=name, rows=len(order), legacy=BASE_COLUMN in found,
                    ranksIgnored='Rank' in found,
                    # what an older layout was read as (D218)
@@ -3489,22 +3489,19 @@ def importPreview(name, content) -> dict:
                    tickersDropped=moved.get('tickersDropped', 0),
                    regulationRead='Regulation' in found and 'UCITSCompliant' not in found,
                    vehiclesMoved=moved.get('vehicles', []),
-                   revision=int(_meta(conn, 'catalogueRevision', '0') or 0))
+                   revision=int(_meta(session, 'catalogueRevision', '0') or 0))
         return out
-    finally:
-        conn.close()
 
 
-def _refuseStaleCatalogue(conn, base) -> None:
+def _refuseStaleCatalogue(session, base) -> None:
     """An import made against a preview of an older catalogue is refused."""
-    now = int(_meta(conn, 'catalogueRevision', '0') or 0)
+    now = int(_meta(session, 'catalogueRevision', '0') or 0)
     if base is not None and base != now:
-        last = conn.execute('SELECT actor, at FROM productHistory ORDER BY at DESC, id DESC '
-                            'LIMIT 1').fetchone()
+        last = _lastChange(session)
         raise StaleError('base', 'The catalogue changed since this preview{} (now version {}). '
                          'Preview the file again.'.format(
-                             ' - {} at {}'.format(last['actor'] or 'someone',
-                                                  last['at'].replace('T', ' ')[:16]) if last else '',
+                             ' - {} at {}'.format(last.actor or 'someone',
+                                                  last.at.replace('T', ' ')[:16]) if last else '',
                              now))
 
 
@@ -3522,54 +3519,52 @@ def importFile(name, content, user='', withdraw=None, note='', base=None) -> dic
     withdraw = [str(p) for p in (withdraw or [])]
     known = knownCategories()
 
-    def work(conn):
-        _refuseStaleCatalogue(conn, base)
+    def work(session):
+        _refuseStaleCatalogue(session, base)
         found = set()
-        byId, order = _load(name, _groupsOn(conn), strict=True, data=data, categories=known,
+        byId, order = _load(name, _groupsOn(session), strict=True, data=data, categories=known,
                             found=found)
-        plan = _compare(conn, byId, order, name, found)
+        plan = _compare(session, byId, order, name, found)
         missing = {m['productId']: m for m in plan['missing']}
         for pid in withdraw:
             if pid not in missing:
                 raise ValidationError('withdraw', '{} is not a product this file leaves out.'.format(pid))
             if not missing[pid]['canWithdraw']:
-                _refuseHeld(conn, _row(conn, pid))
+                _refuseHeld(session, _row(session, pid))
         if not (plan['added'] or plan['changed'] or plan['restored'] or withdraw):
             raise ValidationError('file', 'The file matches the catalogue: there is nothing to '
                                           'import.')
         stamp = _now()
-        position = conn.execute('SELECT COALESCE(MAX(position), -1) + 1 FROM products').fetchone()[0]
+        position = _nextPosition(session)
         for item in plan['added']:
             record = byId[item['productId']]
-            _insert(conn, record, position, user or '', stamp)
-            _history(conn, record['productId'], 1, 'imported', record, user or '', stamp,
+            _insert(session, record, position, user or '', stamp)
+            _history(session, record['productId'], 1, 'imported', record, user or '', stamp,
                      note=note, source=name)
             position += 1
         for item in plan['changed'] + plan['restored']:
-            row = _row(conn, item['productId'])
+            row = _row(session, item['productId'])
             record = byId[item['productId']]
             revision = row['revision'] + 1
             # its condition still has a mandate for every answer (D264)
             try:
-                _conditionInStep(conn, _record(row), record, user, stamp)
+                _conditionInStep(session, _record(row), record, user, stamp)
             except ValidationError as exc:
                 raise ValidationError('file', '{}: {} ({}): {}'.format(name, record['name'],
                                                                        record['productId'], exc.message))
-            _update(conn, record, revision, user or '', stamp)
+            _update(session, record, revision, user or '', stamp)
             if row['withdrawnAt']:
-                conn.execute("UPDATE products SET withdrawnBy = '', withdrawnAt = '' "
-                             'WHERE productId = ?', (row['productId'],))
-            _history(conn, record['productId'], revision, 'imported', record, user or '', stamp,
+                _set(session, row['productId'], withdrawnBy='', withdrawnAt='')
+            _history(session, record['productId'], revision, 'imported', record, user or '', stamp,
                      note=note, source=name)
         for pid in withdraw:
-            row = _row(conn, pid)
+            row = _row(session, pid)
             revision = row['revision'] + 1
-            conn.execute('UPDATE products SET withdrawnBy = ?, withdrawnAt = ?, revision = ?, '
-                         'updatedBy = ?, updatedAt = ? WHERE productId = ?',
-                         (user or '', stamp, revision, user or '', stamp, pid))
-            _history(conn, pid, revision, 'withdrawn', _record(row), user or '', stamp,
+            _set(session, pid, withdrawnBy=user or '', withdrawnAt=stamp, revision=revision,
+                 updatedBy=user or '', updatedAt=stamp)
+            _history(session, pid, revision, 'withdrawn', _record(row), user or '', stamp,
                      note=note or 'Not in {}'.format(name), source=name)
-        revision = _bump(conn)
+        revision = _bump(session)
         return {'file': name, 'added': len(plan['added']), 'changed': len(plan['changed']),
                 'restored': len(plan['restored']), 'withdrawn': len(withdraw),
                 'unchanged': plan['unchanged'], 'revision': revision}

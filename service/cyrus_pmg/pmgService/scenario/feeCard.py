@@ -33,12 +33,12 @@ tiers added or taken away; when the edges change, the ids are given again in
 order, and what changed is described by the tiers' ranges, which is what a
 reader sees. A tier's rates go where its range goes.
 
-Concurrency, as the overlay rules: every write takes the file's write lock
-first (BEGIN IMMEDIATE), and a write names the version it was made against
-(``base``); when that is no longer the version in force it is refused as
-STALE (HTTP 409) and the console reloads.
+Concurrency, as the overlay rules: every write takes the library's write
+lock first (dbSession.transaction), and a write names the version it was
+made against (``base``); when that is no longer the version in force it is
+refused as STALE (HTTP 409) and the console reloads.
 
-Reads are kept in memory against the file's stamp (sleeveRepo.fileStamp),
+Reads are kept in memory against the library's stamp (dbSession.changeStamp),
 so pricing costs what it did when the card was a module constant. A change
 reaches proposals being priced at once; a delivered proposal keeps its
 workbook as sent, and the register records the version that priced it.
@@ -54,7 +54,7 @@ import math
 import os
 import threading
 
-from . import fees
+from . import dbSession, fees, policyStore
 from .types import ValidationError
 
 KIND = 'feeCard'
@@ -188,18 +188,14 @@ def _stored(body) -> dict:
 
 # ------------------------------------------------------------- the seed ---
 
-def _rowOn(conn):
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'policies'"
-                    ).fetchone() is None:
-        return None
-    return conn.execute('SELECT * FROM policies WHERE kind = ? AND scope = ?',
-                        (KIND, SCOPE)).fetchone()
+def _rowOn(db):
+    return policyStore.row(db, KIND, SCOPE)
 
 
-def groupsOn(conn):
-    """The fee groups of the card in force on *conn*, or None before the card
-    has been loaded - for the catalogue's checks inside a write."""
-    row = _rowOn(conn)
+def groupsOn(db):
+    """The fee groups of the card in force, or None before the card has been
+    loaded - for the catalogue's checks inside a write."""
+    row = _rowOn(db)
     return list(json.loads(row['body'])['feeGroups']) if row is not None else None
 
 
@@ -231,13 +227,7 @@ def seed(conn) -> None:
     conn.execute('BEGIN IMMEDIATE')
     try:
         if _rowOn(conn) is None:
-            stamp = _now()
-            text = json.dumps(body)
-            conn.execute('INSERT INTO policies (kind, scope, body, revision, updatedBy, updatedAt) '
-                         'VALUES (?, ?, ?, 1, ?, ?)', (KIND, SCOPE, text, 'seed', stamp))
-            conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, '
-                         'actor, at) VALUES (?, ?, 1, ?, ?, ?, ?, ?)',
-                         (KIND, SCOPE, 'seeded', text, _seedNote(path), 'seed', stamp))
+            policyStore.write(conn, KIND, SCOPE, json.dumps(body), 'seeded', _seedNote(path), 'seed', _now())
         conn.commit()
         _seedProblem = None
     except Exception:
@@ -247,14 +237,13 @@ def seed(conn) -> None:
 
 # ------------------------------------------------------------ the reads ---
 
-def _readOn(conn):
-    row = _rowOn(conn)
+def _readOn(db):
+    row = _rowOn(db)
     if row is None:
         return None
     body = json.loads(row['body'])
     parsed = _parse(body)
-    held = conn.execute('SELECT action, note FROM policyHistory WHERE kind = ? AND scope = ? '
-                        'AND revision = ?', (KIND, SCOPE, row['revision'])).fetchone()
+    held = policyStore.revision(db, KIND, SCOPE, row['revision'])
     parsed.update(revision=row['revision'], lastEditedAt=row['updatedAt'],
                   lastEditedBy=row['updatedBy'], body=_stored(body),
                   action=held['action'] if held else '', note=held['note'] if held else '',
@@ -263,31 +252,24 @@ def _readOn(conn):
 
 
 def current() -> dict:
-    """The card in force, from memory while the file has not moved."""
+    """The card in force, from memory while the library has not changed."""
     global _cache
-    from . import sleeveRepo
-    path = sleeveRepo.dbPath()
-    stamp = sleeveRepo.fileStamp(path)
+    stamp = dbSession.changeStamp()
     with _lock:
         if stamp is not None and _cache is not None and _cache[0] == stamp:
             return _cache[1]
     found = None
     if stamp is not None:
-        conn = sleeveRepo.readOnly(path)
-        if conn is not None:
-            try:
-                found = _readOn(conn)
-            except Exception:                  # noqa: BLE001 - read again the full way
-                found = None
-            finally:
-                conn.close()
-    if found is None:
-        conn = sleeveRepo.connection()
         try:
-            stamp = sleeveRepo.fileStamp(path)
-            found = _readOn(conn)
-        finally:
-            conn.close()
+            with dbSession.reading('library') as session:
+                if session is not None:
+                    found = _readOn(session)
+        except Exception:                      # noqa: BLE001 - read again the full way
+            found = None
+    if found is None:
+        with dbSession.transaction('library', write=False) as session:
+            stamp = dbSession.changeStamp()
+            found = _readOn(session)
     if found is None:
         raise fees.BadRateCard(_seedProblem or 'The fee card has not been loaded.')
     with _lock:
@@ -525,13 +507,13 @@ def _renames(renames, before, after) -> list:
     return out
 
 
-def _refuseRemovedInUse(conn, before, after, renames) -> None:
+def _refuseRemovedInUse(session, before, after, renames) -> None:
     from . import products
     moved = {old for old, _ in renames}
     gone = [g for g in before['feeGroups'] if g not in after['feeGroups'] and g not in moved]
     if not gone:
         return
-    usage = products.feeGroupHolders(conn)
+    usage = products.feeGroupHolders(session)
     for group in gone:
         held = usage.get(group) or []
         ids = [h['productId'] for h in held]
@@ -645,30 +627,23 @@ def _sameCard(a, b) -> bool:
 # --------------------------------------------------------------- writes ---
 
 def _writing(work):
-    from . import products, sleeveRepo
-    conn = sleeveRepo.connection()
+    """Run *work(session)* as one change to the library: its checks and its
+    revision are one step. What is kept in memory is dropped after."""
+    from . import products
     try:
-        if _rowOn(conn) is None:
-            raise fees.BadRateCard(_seedProblem or 'The fee card has not been loaded.')
-        conn.commit()
-        conn.execute('BEGIN IMMEDIATE')
-        try:
-            result = work(conn)
-            conn.commit()
-        except BaseException:
-            conn.rollback()
-            raise
-        return result
+        with dbSession.transaction('library') as session:
+            if _rowOn(session) is None:
+                raise fees.BadRateCard(_seedProblem or 'The fee card has not been loaded.')
+            return work(session)
     finally:
-        conn.close()
         _forget()
         products.reload()
 
 
-def _refuseStale(conn, base) -> None:
+def _refuseStale(session, base) -> None:
     if base is None:
         return
-    row = _rowOn(conn)
+    row = _rowOn(session)
     if row['revision'] != base:
         raise StaleError('base', 'The fee card was changed by {} at {} since you opened it (now '
                          'version {}). Reload to see the change, then make yours again.'.format(
@@ -676,36 +651,30 @@ def _refuseStale(conn, base) -> None:
                              (row['updatedAt'] or '').replace('T', ' ')[:16], row['revision']))
 
 
-def _write(conn, body, action, note, user) -> dict:
-    row = _rowOn(conn)
-    revision = row['revision'] + 1
+def _write(session, body, action, note, user) -> dict:
     stamp = _now()
-    text = json.dumps(body)
-    conn.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, '
-                 'updatedAt) VALUES (?, ?, ?, ?, ?, ?)',
-                 (KIND, SCOPE, json.dumps(_stored(body)), revision, user or '', stamp))
-    conn.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) '
-                 'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                 (KIND, SCOPE, revision, action, text, note, user or '', stamp))
+    # in force without what belongs to this version only; recorded with it
+    revision = policyStore.write(session, KIND, SCOPE, json.dumps(_stored(body)), action, note, user, stamp,
+                                 recorded=json.dumps(body))
     return {'revision': revision, 'at': stamp}
 
 
-def _save(conn, body, renames, action, note, user):
+def _save(session, body, renames, action, note, user):
     """Put *body* in force with its renames, after the checks every way in
     shares. Returns the new version's stamp and what it changed."""
     from . import products
-    before = json.loads(_rowOn(conn)['body'])
+    before = json.loads(_rowOn(session)['body'])
     renames = _renames(renames, before, body)
-    _refuseRemovedInUse(conn, before, body, renames)
+    _refuseRemovedInUse(session, before, body, renames)
     if _sameCard(body, before) and not renames:
         raise ValidationError('card', 'Nothing has changed: this is the card in force.')
     if renames:
         body = dict(body, renames=renames)
-    written = _write(conn, body, action, note, user)
+    written = _write(session, body, action, note, user)
     moved = 0
     for old, new in renames:
         moved += products.renameFeeGroup(
-            conn, old, new, user, written['at'],
+            session, old, new, user, written['at'],
             'Fee group renamed from {} to {} (fee card version {}): {}'.format(
                 old, new, written['revision'], note))
     return dict(written, changes=describeChange(before, body), productsMoved=moved)
@@ -719,10 +688,10 @@ def save(card, note, user='', base=None, renames=None) -> dict:
     note = _note(note)
     base = _base(base)
 
-    def work(conn):
-        _refuseStale(conn, base)
-        body = normalise(card, json.loads(_rowOn(conn)['body']))
-        return _save(conn, body, renames, 'updated', note, user)
+    def work(session):
+        _refuseStale(session, base)
+        body = normalise(card, json.loads(_rowOn(session)['body']))
+        return _save(session, body, renames, 'updated', note, user)
 
     return _writing(work)
 
@@ -735,17 +704,16 @@ def revert(revision, note, user='', base=None) -> dict:
     if isinstance(revision, bool) or not isinstance(revision, int):
         raise ValidationError('revision', 'Choose a version to restore.')
 
-    def work(conn):
-        _refuseStale(conn, base)
-        held = conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? AND '
-                            'revision = ?', (KIND, SCOPE, revision)).fetchone()
+    def work(session):
+        _refuseStale(session, base)
+        held = policyStore.revision(session, KIND, SCOPE, revision)
         if held is None:
             raise ValidationError('revision', 'There is no version {} of the fee card.'.format(revision))
         old = json.loads(held['body'])
-        current = json.loads(_rowOn(conn)['body'])
+        current = json.loads(_rowOn(session)['body'])
         body = normalise(_stored(old), current)
         body['placeholder'] = bool(old.get('placeholder'))
-        return _save(conn, body, None, 'reverted', note, user)
+        return _save(session, body, None, 'reverted', note, user)
 
     return _writing(work)
 
@@ -753,13 +721,8 @@ def revert(revision, note, user='', base=None) -> dict:
 def history() -> list:
     """Every version of the card, newest first: who, when, why, and what
     moved from the version before it."""
-    from . import sleeveRepo
-    conn = sleeveRepo.connection()
-    try:
-        rows = conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? ORDER BY '
-                            'revision', (KIND, SCOPE)).fetchall()
-    finally:
-        conn.close()
+    with dbSession.transaction('library', write=False) as session:
+        rows = policyStore.history(session, KIND, SCOPE)
     out, previous, bodies = [], None, []
     top = rows[-1]['revision'] if rows else None
     for r in rows:
@@ -778,12 +741,10 @@ def history() -> list:
     return out
 
 
-def feedRows(conn) -> list:
+def feedRows(db) -> list:
     """Every version as the record's feed reads it, oldest first."""
-    rows = conn.execute('SELECT * FROM policyHistory WHERE kind = ? AND scope = ? ORDER BY '
-                        'revision', (KIND, SCOPE)).fetchall()
     out, previous = [], None
-    for r in rows:
+    for r in policyStore.history(db, KIND, SCOPE):
         body = json.loads(r['body'])
         out.append({'id': r['id'], 'revision': r['revision'], 'action': r['action'],
                     'actor': r['actor'], 'at': r['at'], 'note': r['note'],
@@ -828,15 +789,14 @@ def importPreview(name, content) -> dict:
     """What a fee card file would change, before anything does: the same
     lines the history shows, the groups it would take away that products
     still use, and the version it was compared with."""
-    from . import products, sleeveRepo
+    from . import products
     name, text = _uploaded(name, content)
     incoming = _bodyFromFile(name, text)
-    conn = sleeveRepo.connection()
-    try:
-        row = _rowOn(conn)
+    with dbSession.transaction('library', write=False) as session:
+        row = _rowOn(session)
         before = json.loads(row['body'])
         body = normalise(_stored(incoming), before)
-        usage = products.feeGroupUsage(conn)
+        usage = products.feeGroupUsage(session)
         blocked = [{'feeGroup': g, 'products': len(usage.get(g) or [])}
                    for g in before['feeGroups'] if g not in body['feeGroups'] and usage.get(g)]
         changed = describeChange(before, body)
@@ -845,8 +805,6 @@ def importPreview(name, content) -> dict:
                 'changes': changed, 'rates': _rateMoves(before, body), 'blocked': blocked,
                 'same': _sameCard(body, before),
                 'revision': row['revision']}
-    finally:
-        conn.close()
 
 
 def importFile(name, content, note, user='', base=None) -> dict:
@@ -856,10 +814,10 @@ def importFile(name, content, note, user='', base=None) -> dict:
     name, text = _uploaded(name, content)
     incoming = _bodyFromFile(name, text)
 
-    def work(conn):
-        _refuseStale(conn, base)
-        body = normalise(_stored(incoming), json.loads(_rowOn(conn)['body']))
-        return _save(conn, body, None, 'imported', '{} (from {})'.format(note, name), user)
+    def work(session):
+        _refuseStale(session, base)
+        body = normalise(_stored(incoming), json.loads(_rowOn(session)['body']))
+        return _save(session, body, None, 'imported', '{} (from {})'.format(note, name), user)
 
     return _writing(work)
 

@@ -245,6 +245,14 @@ def rowDict(row) -> dict:
     return {c.key: getattr(row, c.key) for c in row.__table__.columns if c.key not in unloaded}
 
 
+def rowDicts(query, model) -> list:
+    """Every row of *model* that *query* finds, each as plain values by
+    column: a list is read as rows, with no object made of each."""
+    columns = list(model.__table__.columns)
+    keys = [c.key for c in columns]
+    return [dict(zip(keys, row)) for row in query.with_entities(*columns)]
+
+
 def metaValue(session, model, key, default=''):
     """What a store's meta table (*model*) holds under *key*."""
     row = session.query(model).filter_by(key=key).first()

@@ -326,3 +326,24 @@ def test_the_endpoints_read_save_restore_and_export_as_the_signed_in_admin(store
     text = dashboardRouter.exportFeeCard(caller=alice).body.decode('utf-8')
     assert text.splitlines()[0] == 'schedule,feeGroup,tier,tierMin,tierMax,source,point,rate'
     assert len(text.strip().splitlines()) == 181
+
+
+def test_a_rename_that_cannot_move_its_products_leaves_the_card_as_it_was(store, monkeypatch):
+    """The card's new version and its products' are one change (D306): when
+    the products cannot follow, the card keeps the version it had."""
+    priced = products.feeGroupUsage()['Passive']
+    held = feeCard.describe()
+    card = _card()
+    card['feeGroups'][card['feeGroups'].index('Passive')] = 'Index'
+    card['rates']['RDR']['Index'] = card['rates']['RDR'].pop('Passive')
+
+    def fails(session, old, new, user, stamp, note):
+        raise RuntimeError('the products could not be moved')
+    with monkeypatch.context() as patched:
+        patched.setattr(products, 'renameFeeGroup', fails)
+        with pytest.raises(RuntimeError):
+            feeCard.save(card, 'Say Index', user='alice', base=1, renames=[['Passive', 'Index']])
+    now = feeCard.describe()
+    assert now['revision'] == held['revision'] == 1 and now['card'] == held['card']
+    assert len(feeCard.history()) == 1
+    assert all(products.get(pid)['feeGroup'] == 'Passive' for pid in priced)

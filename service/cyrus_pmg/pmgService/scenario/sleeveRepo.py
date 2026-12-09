@@ -910,8 +910,8 @@ def _levelProducts(conn: sqlite3.Connection) -> None:
                  revision, 'upgrade', stamp, row['productId']))
             note = ('Rebuilt in three levels: ' + '; '.join(notes)) if notes else \
                 'Rebuilt in three levels: the share class and its listings'
-            products._history(conn, row['productId'], revision, 'upgraded', record, 'upgrade', stamp,
-                              note=note)
+            products._historyRaw(conn, row['productId'], revision, 'upgraded', record, 'upgrade', stamp,
+                                 note=note)
             moved += 1
             if notes:
                 report.append({'productId': row['productId'], 'name': row['name'], 'notes': notes})

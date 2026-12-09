@@ -13,7 +13,7 @@ import sqlite3
 import pytest
 
 from cyrus_pmg.pmgService import dashboardRouter
-from cyrus_pmg.pmgService.scenario import fees, products, sleeveRepo, sleeveTools
+from cyrus_pmg.pmgService.scenario import dbSession, fees, products, sleeveRepo, sleeveTools
 from cyrus_pmg.pmgService.scenario.types import ValidationError
 
 
@@ -533,3 +533,24 @@ def test_the_catalogues_columns_can_be_sized():
                           '{width:82px;min-width:82px;max-width:82px;overflow:hidden;text-overflow:ellipsis}')
     assert got['none'] == '', 'nothing sized: the table fills the page as before'
     assert got['clamp'] == [120, 40, 800, 90]
+
+
+def test_a_change_that_fails_part_way_leaves_nothing_behind(store, monkeypatch):
+    """A save is one change to the library (D306): its row, its history line
+    and the catalogue's version are written together or not at all, and what
+    is kept in memory still reads the catalogue as it stands."""
+    before = products.describeSource()
+    stamp = dbSession.changeStamp()
+
+    def fails(session):
+        raise RuntimeError('after the product and its history were written')
+    with monkeypatch.context() as patched:
+        patched.setattr(products, '_bump', fails)
+        with pytest.raises(RuntimeError):
+            products.create(_new(), user='alice', note='Never arrives')
+    assert products.entry('probe-etf') is None and products.history('probe-etf') == []
+    assert products.describeSource() == before and dbSession.changeStamp() == stamp
+    # and the same save, allowed to finish, is version one
+    made = products.create(_new(), user='alice', note='Arrives')
+    assert made['revision'] == 1 and products.describeSource()['revision'] == before['revision'] + 1
+    assert dbSession.changeStamp() != stamp
