@@ -43,7 +43,10 @@ STATE = os.path.join(ROOT, 'porting', 'poros.json')
 OUT = os.path.join(ROOT, 'porting', 'update.py')
 BUILT = os.path.join(ROOT, 'porting', 'update.json')
 AREAS = {'package': 'service/cyrus_pmg/pmgService/scenario/', 'page': 'proposalTool/',
-         'models': 'service/cyrus_pmg/dataModel/sqlAlchemyModel/'}
+         'models': 'service/cyrus_pmg/dataModel/sqlAlchemyModel/',
+         'db': 'service/cyrus_pmg/dataModel/db/'}
+#: the folders that are Poros's own, and what the tool's files in them are called
+OURS = {'models': 'pt', 'db': 'createProposalTool'}
 #: the files that are code: a change to one needs the service restarted
 CODE = ('package/', 'models/')
 ROUTER = 'service/cyrus_pmg/pmgService/dashboardRouter.py'
@@ -115,12 +118,13 @@ def _cleaner(commit):
 
 
 def _ships(area, path) -> bool:
-    """Whether *path* of *area* is Poros's to be sent. The models folder is
-    Poros's own, with its own models and its own __init__.py: only the
-    tool's table classes (pt*.py) go into it."""
+    """Whether *path* of *area* is Poros's to be sent. The models folder and
+    the db folder are Poros's own, with its own files in them: only the
+    tool's go in - its table classes (pt*.py) and the script that makes its
+    tables."""
     if not path or path.endswith(('.pyc', '.DS_Store')):
         return False
-    return area != 'models' or os.path.basename(path).startswith('pt')
+    return area not in OURS or os.path.basename(path).startswith(OURS[area])
 
 
 def _tree(commit, cleaner=None):

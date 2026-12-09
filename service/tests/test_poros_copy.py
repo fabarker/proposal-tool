@@ -28,6 +28,8 @@ def _shipped():
                             'proposalTool'], capture_output=True, text=True, check=True).stdout.split()
     # and the tool's table classes, which go into Poros's own models folder (D303)
     files += sorted(glob.glob(os.path.join(ROOT, 'service/cyrus_pmg/dataModel/sqlAlchemyModel/pt*.py')))
+    # and the script that makes them, which goes into Poros's own db folder (D309)
+    files += sorted(glob.glob(os.path.join(ROOT, 'service/cyrus_pmg/dataModel/db/createProposalTool*.py')))
     return [os.path.relpath(f, ROOT) if os.path.isabs(f) else f for f in files if f.endswith(porosClean.TEXT)]
 
 

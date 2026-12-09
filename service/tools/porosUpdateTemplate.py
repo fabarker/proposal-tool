@@ -42,7 +42,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BACKUPS = os.path.join(HERE, 'backups')
 AREAS = {'package': os.path.join('cyrus_pmg', 'pmgService', 'scenario'),
          'page': os.path.join('cyrus_pmg', 'dashboard', 'proposalTool'),
-         'models': os.path.join('cyrus_pmg', 'dataModel', 'sqlAlchemyModel')}
+         'models': os.path.join('cyrus_pmg', 'dataModel', 'sqlAlchemyModel'),
+         'db': os.path.join('cyrus_pmg', 'dataModel', 'db')}
 #: the files that are code: a change to one needs the service restarted
 CODE = ('package/', 'models/')
 ROUTER = os.path.join('cyrus_pmg', 'pmgService', 'dashboardRouter.py')
