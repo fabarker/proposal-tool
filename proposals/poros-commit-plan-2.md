@@ -1,8 +1,13 @@
-# Committing the latest update on Poros
+# Committing the latest updates on Poros
 
 *Proposal Tool on Poros · second commit plan*
 
-The update you are about to run changes **40 files** in `H:\cyrus-repo\isg-cyrus-pmg`. This plan commits them on `feature/0.1-proposal` as **5 commits**, then pushes. Every file goes into exactly one commit, and the service works after each commit.
+Two updates have reached `H:\cyrus-repo\isg-cyrus-pmg` since the last plan. This plan commits them on `feature/0.1-proposal` as **6 commits**, then pushes. Every file goes into exactly one commit, and the service works after each commit.
+
+- **The first update** (the data layer and four changes with it, already run) changes **40 files**: commits P1 to P5.
+- **The second update** (renaming a sleeve and all its editions together) changes **4 files**: commit P6.
+
+**Commit P1 to P5 before you run the second update.** The second update changes two files that are in P3 and P5. Committed first, they stay clean, and P6 is exactly the second update's four files.
 
 1. [Before you start](#before-you-start)
 2. [The commit plan](#the-commit-plan)
@@ -11,14 +16,14 @@ The update you are about to run changes **40 files** in `H:\cyrus-repo\isg-cyrus
 
 ## Before you start
 
-- **Run the update first** (`H:\pt-update\update.py`, then `go`), start the service, and check the tool opens. Then tell me it ran, so I can record it.
-- **The folder `src\cyrus_pmg\dataModel\db\` must exist.** The update puts one file there, beside Poros's own table scripts, and refuses to run if the folder is missing. If it does, make the empty folder and run the update again.
-- **On its first start the service upgrades both database files in place.** The tables take their PMGPT names, and the sleeve library goes to version 20. The update backs up the files it changes, but not the databases: copy `src\var\` somewhere safe before you start the service.
+- **The first update has run** and the service is up on it, so its 40 files are waiting in the Commit window.
+- **The second update** runs like any other: copy `porting/update.py` from GitHub to `H:\pt-update\update.py`, stop isgPMGService, run `python update.py go` from the service's virtualenv, start the service and press Ctrl+F5. It changes no database. Run it after P5 is committed.
+- If you already ran the second update before committing, see [If the second update ran first](#if-the-second-update-ran-first).
 - Paths below are relative to `H:\cyrus-repo\isg-cyrus-pmg`.
 
 ## The commit plan
 
-The update also completes changes inside files that do more than one job. A file can only go in one commit, so each such file sits in the first commit that needs it. The notes under each commit say what came along with it.
+The first update also completes changes inside files that do more than one job. A file can only go in one commit, so each such file sits in the first commit that needs it. The notes under each commit say what came along with it.
 
 | No. | Commit | Files | Kind |
 | --- | --- | ---: | --- |
@@ -27,6 +32,8 @@ The update also completes changes inside files that do more than one job. A file
 | [P3](#p3) | Keep the Proposal Tool's data through SQLAlchemy table classes | 29 | 5 new, 24 changed |
 | [P4](#p4) | Add the script that makes the Proposal Tool's tables | 1 | New file |
 | [P5](#p5) | Let a sleeve edition's rules name the Exclude Real Assets switch | 3 | Changed files |
+| | **After the second update** | | |
+| [P6](#p6) | Rename a sleeve and all its editions together | 4 | Changed files |
 
 ---
 
@@ -210,14 +217,55 @@ an optional ExcludeRealAssets column; an all-equity portfolio reads as
 not ticked.
 ```
 
+<a id="p6"></a>
+
+### P6 · Rename a sleeve and all its editions together
+
+*4 changed files · from the second update*
+
+**Purpose.** Editing a sleeve that has editions, **Rename all N editions** beside its greyed name opens a box under the name row. The new name goes to every edition at once, each keeping its products, rules and label, and its history saying so. A name another sleeve in the category already has is refused. One new route: `POST /scenario/repository/sleeves/{sleeveId}/rename`.
+
+**Why here.** It comes in the second update, after P1 to P5 are committed.
+
+**Files**
+
+- `src/cyrus_pmg/pmgService/scenario/sleeveRepo.py`
+- `src/cyrus_pmg/pmgService/dashboardRouter.py` (only the Proposal Tool's endpoint block changes)
+- `src/cyrus_pmg/dashboard/proposalTool/static/js/repository.js`
+- `src/cyrus_pmg/dashboard/proposalTool/static/css/proposalTool.css`
+
+**Message**
+
+```
+Rename a sleeve and all its editions together
+
+Editing a sleeve that has editions, "Rename all N editions" beside its
+greyed name opens a box under the name row. The new name goes to every
+edition of the name in its category in one write, each keeping its
+products, rules, label and note, with the version it replaces archived
+and its history saying so. A name another sleeve there has, in any
+capitals or spacing, is refused.
+```
+
+<a id="if-the-second-update-ran-first"></a>
+
+### If the second update ran first
+
+Then `sleeveRepo.py` and `repository.js` already hold the rename when you commit P3 and P5. Nothing breaks, but those two commits carry part of it. Commit P1 to P5 as listed. P6 is then only:
+
+- `src/cyrus_pmg/pmgService/dashboardRouter.py`
+- `src/cyrus_pmg/dashboard/proposalTool/static/css/proposalTool.css`
+
+with the same message.
+
 ---
 
 ## Carrying it out in PyCharm
 
 ### Stage A · Prepare
 
-1. Run the update and check the tool, as in [Before you start](#before-you-start).
-2. In PyCharm's Git branch widget, confirm the branch is `feature/0.1-proposal` in `isg-cyrus-pmg`. As before, keep every action to `isg-cyrus-pmg`, never `isg-cyrus-core`.
+1. In PyCharm's Git branch widget, confirm the branch is `feature/0.1-proposal` in `isg-cyrus-pmg`. As before, keep every action to `isg-cyrus-pmg`, never `isg-cyrus-core`.
+2. The first update is in place and the tool works (done).
 
 ### Stage B · Check the plan against what is really there
 
@@ -229,7 +277,7 @@ Open the **Commit** tool window (Alt+0).
 
 If a file in the plan is missing, or the tool has a file not in the plan, stop and send me a photo of the list.
 
-### Stage C · Make the commits
+### Stage C · Make the commits P1 to P5
 
 For each commit P1 to P5, in order:
 
@@ -237,11 +285,17 @@ For each commit P1 to P5, in order:
 2. Paste the message from the plan.
 3. Click **Commit** (not Commit and Push).
 
-### Stage D · Check, then push
+### Stage D · Run the second update, then make P6
 
-1. **Git › Log**: the five commits sit on top of `feature/0.1-proposal` in order, P1 lowest.
+1. Run the second update as in [Before you start](#before-you-start), start the service, and check that a sleeve with editions shows **Rename all N editions** when edited.
+2. The Commit window now shows exactly P6's four files. Tick them, paste P6's message and click **Commit**.
+
+### Stage E · Check, then push
+
+1. **Git › Log**: the six commits sit on top of `feature/0.1-proposal` in order, P1 lowest.
 2. The Commit window shows none of the plan's files left.
 3. **Git › Push** (Ctrl+Shift+K) to `origin/feature/0.1-proposal`.
+4. Tell me the second update ran, so I can record it.
 
 ## Briefing for a coding agent
 
@@ -251,5 +305,7 @@ Give this section to an agent that can run git in `H:\cyrus-repo\isg-cyrus-pmg`.
 >
 > 1. Run `git status --porcelain` and `git branch --show-current`. Confirm the branch is `feature/0.1-proposal`. Confirm the tool's changed and new files are exactly the 40 paths in the plan above: 34 modified and 6 new (two in `src/cyrus_pmg/dataModel/sqlAlchemyModel/`, three in `src/cyrus_pmg/pmgService/scenario/`, and `src/cyrus_pmg/dataModel/db/createProposalToolTables.py`). If anything differs, stop and report. Never stage `src/var/`, backups, or files outside the plan.
 > 2. For P1 to P5 in order, run `git add -- <that commit's files>`, then `git commit -F <a file holding that commit's message>`. Use the messages exactly as written in the plan. Add no trailers or sign-offs.
-> 3. Run `git log --oneline -6` and `git status --porcelain`. Report both.
-> 4. Do not push. The person pushes after reading your report.
+> 3. Stop and report `git log --oneline -6` and `git status --porcelain`. The person then runs the second update.
+> 4. When the person says the second update has run, confirm `git status --porcelain` shows exactly P6's four modified files, then commit them with P6's message.
+> 5. Run `git log --oneline -7` and `git status --porcelain`. Report both.
+> 6. Do not push. The person pushes after reading your report.
