@@ -499,9 +499,10 @@ def test_the_new_routes_are_admin_only_and_the_count_is_thirty_seven():
     # the MAP benchmarks' seven (D211); the listings' order (D214); the library export (D221);
     # the asset class order's two (D240); the implementation types' two (D241); FX hedging's two (D244),
     # its write gone again (D261); the construction conditions' four (D264); a type's rename (D287);
-    # the seed files (D295)
-    assert len(found) == 110
+    # the seed files (D295); a sleeve's editions renamed together (D313)
+    assert len(found) == 111
     assert 'requireAdmin' in found[('/scenario/repository/construction-conditions', ('PUT',))]
+    assert 'requireAdmin' in found[('/scenario/repository/sleeves/{sleeveId}/rename', ('POST',))]
     assert ('/scenario/repository/mandates/import', ('POST',)) not in found
     assert 'requireAdmin' in found[('/scenario/repository/sleeves/{sleeveId}/editions', ('POST',))]
     assert 'requireAdmin' in found[('/scenario/repository/applicability', ('POST',))]
@@ -725,3 +726,56 @@ console.log(JSON.stringify({
     assert got['cells']['n'] == got['cells']['mine'] > 0 and got['allCells']['n'] > got['cells']['n']
     assert got['mixed'] is False, 'one choice for every cell, as the allocations'
     assert got['words'] == 'USD portfolios at any risk level, any allocation, Exclude Real Assets ticked'
+
+
+# ---- renaming every edition at once (D313) -----------------------------------------
+
+def test_a_sleeve_and_its_editions_are_renamed_together():
+    """One edition is never renamed on its own; the name moves for all of
+    them in one write, each keeping its products, rules and label, its
+    history saying so and the version it replaces archived."""
+    fb = sleeveRepo.createSleeve(V, C, 'Renamed Together', _products(), user='desk')
+    gbp = sleeveRepo.addEdition(fb['id'], 'GBP', [{'currency': 'GBP'}], _products((A_PRODUCT, 1.0)), user='desk')
+    other = sleeveRepo.createSleeve(V, C, 'Bystander', _products(), user='desk')
+    try:
+        archived = sleeveRepo.describe()['archived']
+        done = dashboardRouter.renameRepositorySleeve(gbp['id'], {'name': '  Renamed  As One ', 'base': gbp['revisions']},
+                                                      caller=_caller('alice'))
+        assert [(s['id'], s['name'], s['label']) for s in done['sleeves']] == [
+            (fb['id'], 'Renamed As One', ''), (gbp['id'], 'Renamed As One', 'GBP')]
+        assert done['sleeves'][1]['rules'] == [{'currency': ['GBP']}]
+        assert [p['productId'] for p in done['sleeves'][1]['products']] == [A_PRODUCT]
+        assert sleeveRepo.describe()['archived'] == archived + 2
+        for s in (fb, gbp):
+            trail = sleeveRepo.history(s['id'])
+            assert trail[0]['actor'] == 'alice' and 'Renamed from Renamed Together' in trail[0]['changes']
+        # served under the new name, the editions as before
+        named = [x for x in sleeves.listSleeves(C, V, GBP_MOD_FULL) if x['name'] == 'Renamed As One']
+        assert [x['id'] for x in named] == [gbp['id']]
+        assert not [x for x in sleeves.listSleeves(C, V, GBP_MOD_FULL) if x['name'] == 'Renamed Together']
+        # a change of capitals only is a rename too
+        again = sleeveRepo.renameEditions(fb['id'], 'RENAMED AS ONE', user='desk')
+        assert {s['name'] for s in again} == {'RENAMED AS ONE'} and len(again) == 2
+    finally:
+        _archive(fb['id'], gbp['id'], other['id'])
+
+
+def test_a_rename_of_the_editions_is_refused_where_it_would_clash():
+    fb = sleeveRepo.createSleeve(V, C, 'Clashing Name', _products(), user='desk')
+    gbp = sleeveRepo.addEdition(fb['id'], 'GBP', [{'currency': 'GBP'}], _products(), user='desk')
+    other = sleeveRepo.createSleeve(V, C, 'Already Here', _products(), user='desk')
+    try:
+        refused = dashboardRouter.renameRepositorySleeve(fb['id'], {'name': 'already  here'}, caller=_caller('alice'))
+        assert refused.status_code == 422
+        assert 'A sleeve named Already Here already exists' in json.loads(refused.body)['error']
+        with pytest.raises(ValidationError, match='That is the name it has'):
+            sleeveRepo.renameEditions(fb['id'], 'Clashing Name')
+        with pytest.raises(ValidationError, match='Give the sleeve a name'):
+            sleeveRepo.renameEditions(fb['id'], '   ')
+        # someone saved one of them since the rename began: nothing moves
+        stale = dashboardRouter.renameRepositorySleeve(gbp['id'], {'name': 'Fresh Name', 'base': gbp['revisions'] - 1},
+                                                       caller=_caller('alice'))
+        assert stale.status_code == 409
+        assert {s['name'] for s in sleeveRepo.listAll(V) if s['id'] in (fb['id'], gbp['id'])} == {'Clashing Name'}
+    finally:
+        _archive(fb['id'], gbp['id'], other['id'])

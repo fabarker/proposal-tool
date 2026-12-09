@@ -1539,6 +1539,10 @@ body.rail-collapsed .rail-admin-btn{width:30px;height:30px}
 .repo-state.is-warn{color:#7A4A00;font-weight:600}
 .sv-rename{margin:2px 0 0;font-size:13px;color:#7A4A00;line-height:1.4}
 .sv-rename:empty{display:none}
+.sv-renameall{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 14px;padding:10px 12px;border:1px solid var(--line, #D5DCE4);border-radius:8px;background:var(--surface-2, #F6F8FA)}
+.sv-renameall label{flex:1 0 100%;font-size:13px;font-weight:600}
+.sv-renameall input{flex:1 1 220px;min-width:0}
+.sv-renameall .md-err,.sv-renameall .sv-hint{flex:1 0 100%;margin:0}
 .repo-w[aria-invalid="true"]{border-color:#B42318;box-shadow:0 0 0 1px #B42318}
 .sv .sv-edit.repo-ed{display:grid;gap:14px;background:var(--surface);border:1px solid var(--sv-edit-line);border-radius:10px;padding:16px 18px}
 .sv-drawer .sv-edit.repo-ed{border:0;padding:0;border-radius:0}

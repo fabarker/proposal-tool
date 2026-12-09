@@ -55,7 +55,9 @@ var repo = {
      portfolios they name and which sibling edition they collide with,
      asked of the server as the desk ticks, a beat behind the last tick */
   preview: null,               /* { busy } | { applies, universe, overlaps } | { error } */
-  previewStamp: 0
+  previewStamp: 0,
+  /* a new name for every edition of the open sleeve at once (D313) */
+  renameAll: null              /* { to, saving, error } while the box is open */
 };
 
 /* The Uncalled Capital Allocation view (D148, named by D149): how a private-
@@ -2211,6 +2213,51 @@ function renameWarning() {
   return 'Renaming changes the name under ' + svJoinAnd(svTypes(e)) + ' only. The sleeves called ' + e.name + ' under '
     + others.join(', ') + ' keep their name and stop being offered as the same sleeve.';
 }
+/* The name holds a sleeve's editions together (D89), so one edition is never
+   renamed alone: this renames every edition of it at once (D313), each saved
+   as a rename with its products, rules and label kept. */
+function svRenameAllHtml(n) {
+  var ra = repo.renameAll; if (!ra) return '';
+  var dis = ra.saving ? ' disabled' : '';
+  return '<div class="repo-fld sv-renameall" role="group" aria-labelledby="svRenameAllL">'
+    + '<label id="svRenameAllL" for="svRenameAllTo">New name for all ' + n + ' editions</label>'
+    + '<input type="text" id="svRenameAllTo" maxlength="80" value="' + esc(ra.to) + '"' + dis
+    + (ra.error ? ' aria-invalid="true" aria-describedby="svRenameAllErr"' : '') + '>'
+    + '<button type="button" class="btn btn-primary" data-svrenamego' + dis + '>' + (ra.saving ? 'Renaming…' : 'Rename') + '</button>'
+    + '<button type="button" class="btn" data-svrenamecancel' + dis + '>Cancel</button>'
+    + (ra.error ? '<p class="md-err" id="svRenameAllErr" role="alert">' + esc(ra.error) + '</p>' : '')
+    + '<p class="sv-hint">Each edition keeps its products, rules and label, and its history records the rename. '
+    + 'A scenario that chose the sleeve by its old name chooses it again; delivered proposals keep the old name.</p></div>';
+}
+async function svRenameAll() {
+  var d = repo.draft, ra = repo.renameAll; if (!d || !d.id || !ra || ra.saving) return;
+  var to = svNormName(ra.to);
+  if (!to) { ra.error = 'Give the sleeve a name.'; sv.focus = '#svRenameAllTo'; render(); return; }
+  if (to === d.name) { ra.error = 'That is the name it has.'; sv.focus = '#svRenameAllTo'; render(); return; }
+  ra.saving = true; ra.error = null; render();
+  var r = null;
+  try {
+    r = await api('POST', '/scenario/repository/sleeves/' + d.id + '/rename',
+                  typeof d.base === 'number' ? { name: to, base: d.base } : { name: to });
+  } catch (err) { ra.saving = false; ra.error = err.message; sv.focus = '#svRenameAllTo'; render(); return; }
+  if (!r) { ra.saving = false; render(); return; }
+  if (!r.ok) {
+    ra.saving = false;
+    ra.error = r.body.error || ('Could not rename it (' + r.status + ')');
+    sv.focus = '#svRenameAllTo'; render(); return;
+  }
+  /* every edition was saved, and each archived the version it replaced:
+     the library is read again, and the sleeve opened under its new name */
+  var id = d.id, n = (r.body.sleeves || []).length;
+  repo.renameAll = null;
+  forgetLibrary(repo.category);
+  if (act.loaded) act.loaded = false;
+  repo.pending = { variant: repo.variant, category: repo.category };
+  await loadRepository();
+  if (sleeveById(id)) { loadDraft(id); sv.focus = sv.mode === 'table' ? '#svDrawerTitle' : '#svTitle'; render(); }
+  App.announce('polite', 'Renamed ' + to + ': ' + n + ' editions.');
+}
+
 /* the rules as the server takes them: only the fields with something ticked */
 function cleanRules(rules) {
   return (rules || []).map(function (r) {
@@ -2655,7 +2702,7 @@ function loadDraft(sleeveId, create, edition) {
   if (entry) repo.draft.base = entry.revisions;
   repo.draftStart = svDraftSig(repo.draft); repo.stale = null;
   repo.dirty = false; repo.fieldError = null; repo.picker = null;
-  repo.savedAt = null; repo.edMenu = false;
+  repo.savedAt = null; repo.edMenu = false; repo.renameAll = null;
   repo.kept = keptDraftFor(repo.draft);        /* a copy that outlived a reload (F1) */
   repo.confirmDelete = false; repo.leaving = null; repo.menu = null;
   sv.editing = false;                          /* a sleeve opens to be read (D156) */
@@ -3392,6 +3439,9 @@ function editorHtml() {
   if (d.edition || sibs.length) {
     nameField = '<div class="repo-fld"><label>Sleeve name</label><div class="ro">' + esc(d.name)
       + (sibs.length ? ' <span class="repo-fixed" title="Shared by ' + (sibs.length + 1) + ' editions">' + (sibs.length + 1) + ' editions</span>' : '')
+      + (sibs.length && !d.edition && !repo.renameAll
+          ? ' <button type="button" class="cat-link" data-svrenameall' + (repo.dirty || repo.saving ? ' disabled title="Save or discard your changes first"' : '') + '>'
+            + 'Rename all ' + (sibs.length + 1) + ' editions</button>' : '')
       + '</div></div>';
   } else {
     nameField = '<div class="repo-fld"><label for="repoName">Sleeve name</label>'
@@ -3415,6 +3465,8 @@ function editorHtml() {
     + nameField
     + categoryField
     + '</div>'
+    /* the rename-all box, under the row it renames, at its full width (D313) */
+    + (sibs.length && !d.edition ? svRenameAllHtml(sibs.length + 1) : '')
     + '<div class="repo-fld"><label for="repoNote">Note</label>'
     + '<input type="text" id="repoNote" maxlength="240" placeholder="Optional. Shown to PWAs in the picker hint." value="' + esc(d.note) + '"></div>'
     + editionField
@@ -15773,7 +15825,7 @@ document.addEventListener('click', function (e) {
     + '[data-ntcremoveyes],[data-ntcrestore],[data-ntcadd],[data-ntcrm],[data-pmm],[data-aor],[data-aormove],[data-aoc],[data-aosub],[data-pbm],'
     + '[data-svmode],[data-svtile],[data-svcard],[data-svcrumb],[data-svedit],[data-svcancel],[data-svrow],[data-svclose],[data-svprod],[data-svprodclose],[data-svprodcat],'
     + '[data-svsort],[data-svcompare],[data-svcmpclose],[data-svclearticks],[data-svexport],[data-svshare],[data-svsplit],[data-svunshare],[data-svopen],'
-    + '[data-svkeptopen],[data-svkeptdrop],[data-svreload],[data-repomenukeep],[data-reporemoveyes],[data-svoffer],[data-svaccess],[data-exportlock],'
+    + '[data-svkeptopen],[data-svkeptdrop],[data-svreload],[data-svrenameall],[data-svrenamego],[data-svrenamecancel],[data-repomenukeep],[data-reporemoveyes],[data-svoffer],[data-svaccess],[data-exportlock],'
     + '[data-reponew],[data-repoadd],[data-reporm],[data-repomove],[data-svmove],[data-svorder],[data-repopick],[data-repochoose],[data-reposave],'
     + '[data-ncstart],[data-nccat],[data-ncsrc],[data-nckeepmine],[data-ncreplace],[data-ncadd],[data-ncspread],[data-nccreate],[data-nccancel],'
     + '[data-ncdlgclose],[data-ncdlgscrim],[data-ncusename],[data-ncdscope],[data-ncdclear],[data-ncdsort],[data-ncdrow],[data-ncdadd],'
@@ -15898,6 +15950,15 @@ document.addEventListener('click', function (e) {
     sv.keptOffer = null; forgetKeptDraft(); repo.kept = null;
     sv.focus = '[data-reponew]||[data-svmode][aria-pressed="true"]';
     App.announce('polite', 'The kept changes are discarded.'); render(); return;
+  }
+  if (ds.svrenameall !== undefined) {
+    if (!repo.draft || repo.dirty) return;
+    repo.renameAll = { to: repo.draft.name, saving: false, error: null };
+    sv.focus = '#svRenameAllTo'; render(); return;
+  }
+  if (ds.svrenamego !== undefined) { svRenameAll(); return; }
+  if (ds.svrenamecancel !== undefined) {
+    repo.renameAll = null; sv.focus = '[data-svrenameall]'; render(); return;
   }
   if (ds.svreload !== undefined) {
     /* someone else's save stands: read the library again and open what is stored */
@@ -16369,6 +16430,11 @@ document.addEventListener('input', function (e) {
   if (aocInput(eds, el)) return;
   if (pbmInput(eds, el)) return;
   if (!repo.draft) return;
+  if (el.id === 'svRenameAllTo' && repo.renameAll) {
+    repo.renameAll.to = el.value;
+    if (repo.renameAll.error) { repo.renameAll.error = null; el.removeAttribute('aria-invalid'); }
+    return;
+  }
   if (el.id === 'repoName') {
     repo.draft.name = el.value;
     if (repo.fieldError && repo.fieldError.field === 'name') { repo.fieldError = null; el.removeAttribute('aria-invalid'); }
@@ -16422,6 +16488,10 @@ document.addEventListener('keydown', function (e) {
      Escape closes it before anything else hears the key */
   /* a save in flight: nothing closes or discards until it lands (D157 review) */
   if (repo.view === 'sleeves' && repo.saving && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return; }
+  /* the rename-all box (D313): Escape closes it, and nothing else */
+  if (e.key === 'Escape' && e.target.id === 'svRenameAllTo' && repo.renameAll && !repo.renameAll.saving) {
+    e.preventDefault(); e.stopPropagation(); repo.renameAll = null; sv.focus = '[data-svrenameall]'; render(); return;
+  }
   /* a product's card over the sleeve (D233): Escape closes it first */
   if (repo.view === 'sleeves' && sv.product && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); svProdClose(); return; }
   if (repo.view === 'sleeves' && nc.dlg && ncFormOpen()) {
@@ -16586,6 +16656,7 @@ document.addEventListener('keydown', function (e) {
     closeRepository(false);
     return;
   }
+  if (e.key === 'Enter' && e.target.id === 'svRenameAllTo') { e.preventDefault(); svRenameAll(); return; }
   if (e.key === 'Enter' && (e.target.id === 'repoName' || e.target.id === 'repoLabel')) {
     e.preventDefault();
     if (repo.draft && repo.draft.create) ncCreate(); else if (repo.draft && repo.draft.edition) neCreate(); else saveDraft();

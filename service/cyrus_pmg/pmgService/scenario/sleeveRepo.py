@@ -1579,6 +1579,74 @@ def updateSleeve(sleeveId, name, productRows, note='', user='', action='updated'
         return out
 
 
+def renameEditions(sleeveId, name, note=None, user='', base=None) -> list:
+    """Rename a sleeve and every edition of its name together (D313).
+
+    An edition cannot be renamed on its own - the name is what holds the
+    editions together (D89) - so the name moves for all of them at once, in
+    one write: each edition saved as a rename, its products, rules and label
+    kept, the version it replaces archived and a revision recorded, as a
+    rename of a sleeve without editions is. The editions are those of the
+    name in its category offered under one of the types of an edition
+    already in hand, so a shared sleeve's editions go together (D179).
+    Refused where another sleeve the editions meet has the name, in any
+    capitals or spacing (D157). *note*, None, keeps each edition's own;
+    *base* is the revision count of the edition the rename started from
+    (D156). Returns the editions as saved."""
+    base = _base(base)
+    with dbSession.transaction('library') as session:
+        row = _sleeve(session, sleeveId)
+        if row is None:
+            raise ValidationError('id', 'That sleeve no longer exists.')
+        if row['deletedAt']:
+            raise ValidationError('id', 'That sleeve was removed from the library. '
+                                        'Restore it before renaming it.')
+        _refuseStale(session, row, base)
+        new = normaliseName(name)
+        if not new:
+            raise ValidationError('name', 'Give the sleeve a name.')
+        if len(new) > NAME_MAX:
+            raise ValidationError('name', 'Keep the name to {} characters.'.format(NAME_MAX))
+        if new == row['name']:
+            raise ValidationError('name', 'That is the name it has.')
+        live = _liveIn(session, row['category'])
+        group = {row['id']: row}
+        grown = True
+        while grown:
+            grown = False
+            for other in live:
+                if other['id'] in group or other['name'] != row['name']:
+                    continue
+                if any(_sharing(other, typesOf(member['variant'])) for member in group.values()):
+                    group[other['id']] = other
+                    grown = True
+        for member in group.values():
+            types = typesOf(member['variant'])
+            for other in live:
+                if other['id'] in group or not _sharing(other, types):
+                    continue
+                if _nameKey(other['name']) == _nameKey(new):
+                    raise ValidationError(
+                        'name', 'A sleeve named {} already exists in {} under {}; names that differ '
+                        'only in capitals or spacing are the same name. Choose another name.'.format(
+                            other['name'], row['category'], typesLabel(_sharing(other, types))))
+        stamp = _now()
+        ids = sorted(group, key=lambda i: (group[i]['label'] != '', group[i]['label'].lower(), i))
+        for memberId in ids:
+            member = group[memberId]
+            held = _held(_productRows(session, memberId))
+            rules = _ruleRows(session, memberId)
+            kept = note if note is not None else member['note']
+            _archiveVersion(session, member, held, rules, user, stamp)
+            _setSleeve(session, memberId, name=new, note=kept, updatedBy=user, updatedAt=stamp,
+                       createdBy=user, createdAt=stamp,
+                       firstCreatedAt=member['firstCreatedAt'] or member['createdAt'])
+            _recordHistory(session, memberId, 'updated', member['variant'], member['category'], new, kept,
+                           held, user, stamp, label=member['label'], rules=rules)
+        return [_entry(session, _sleeve(session, memberId), _productRows(session, memberId))
+                for memberId in ids]
+
+
 def _archiveVersion(session, row, cleaned, rules, user, stamp):
     """Keep the version a save is about to replace, in the archive (D152).
 

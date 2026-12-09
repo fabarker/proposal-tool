@@ -503,6 +503,20 @@ def updateRepositorySleeve(sleeveId: int, payload: dict = Body(...),
         return JSONResponse(status_code=502, content={'error': str(exc)})
 
 
+@router.post('/scenario/repository/sleeves/{sleeveId}/rename')
+def renameRepositorySleeve(sleeveId: int, payload: dict = Body(...), caller=Depends(requireAdmin)):
+    """A sleeve's new name, given to every edition of it at once (D313):
+    {name, note?, base?}. Each edition is saved as a rename, as the signed-in
+    admin; `base`, the revision count of the edition the rename started
+    from, makes a rename over someone else's newer save a 409 (D156)."""
+    try:
+        return {'sleeves': sleeveRepo.renameEditions(
+            sleeveId, payload.get('name'), note=payload.get('note'), user=caller.kerberos,
+            base=payload.get('base'))}
+    except ValidationError as exc:
+        return _validationError(exc)
+
+
 @router.post('/scenario/repository/sleeves/{sleeveId}/editions')
 def addRepositoryEdition(sleeveId: int, payload: dict = Body(...),
                          caller=Depends(requireAdmin)):
