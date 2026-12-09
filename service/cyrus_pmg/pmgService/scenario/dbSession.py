@@ -40,7 +40,8 @@ from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
-from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTRepositoryMeta
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModelBase import RegisterBase
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTRegisterMeta, PMGPTRepositoryMeta
 
 STORES = ('library', 'register')
 
@@ -138,12 +139,35 @@ def ensureSchema(store, again=False) -> None:
             sleeveRepo._connect().close()
             filled = feeCard._seedProblem is None and products._seedProblem is None
         else:
-            from . import accountRequests
-            accountRequests._connect().close()
+            _makeRegister(path)
         if filled:
             _ready[key] = _identity(path)
         else:
             _ready.pop(key, None)
+
+
+def _makeRegister(path) -> None:
+    """The register's file made ready: one from an earlier version brought
+    up to today's tables, the tables it lacks made, and its version
+    recorded."""
+    from . import dbUpgrades, proposalRegister
+    dbUpgrades.register(path)
+    version = str(proposalRegister.SCHEMA_VERSION)
+    session = _factory('register').getSession()
+    try:
+        RegisterBase.metadata.create_all(session.get_bind())
+        held = {row.key: row.value for row in session.query(PMGPTRegisterMeta)}
+        if held.get('schemaVersion') != version or 'openedAt' not in held:
+            _claimWrite(session, 'register')
+            setMeta(session, PMGPTRegisterMeta, 'schemaVersion', version)
+            if metaValue(session, PMGPTRegisterMeta, 'openedAt', None) is None:
+                setMeta(session, PMGPTRegisterMeta, 'openedAt', proposalRegister._now())
+        session.commit()
+    except BaseException:
+        session.rollback()
+        raise
+    finally:
+        session.close()
 
 
 def _claimWrite(session, store) -> None:

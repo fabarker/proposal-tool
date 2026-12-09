@@ -12,10 +12,14 @@ import re
 import sqlite3
 
 import pytest
+import sqlalchemy
 from starlette.requests import Request
 
 from cyrus_pmg.pmgService import dashboardRouter
-from cyrus_pmg.pmgService.scenario import accountRequests, proposalRegister, restrictions
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import (PMGPTAccountRequest, PMGPTProposal,
+                                                          PMGPTProposalSleeve)
+from cyrus_pmg.pmgService.scenario import (accountRequests, dbSession, dbUpgrades, proposalRegister,
+                                           restrictions)
 from cyrus_pmg.pmgService.scenario.registry import getScenarioPort
 from cyrus_pmg.pmgService.scenario.types import BasisInput, PortfolioKey
 from test_proposal_register import _caller, _deliver
@@ -138,8 +142,8 @@ def test_under_pmg_esg_the_custody_platform_is_the_scenarios_custodian_and_fixed
     assert dashboardRouter.lookupProposal(uid)['proposal']['custodyPlatform'] == ''   # PMG Standard: chosen
     real = proposalRegister.getProposal
 
-    def esg(proposalId, conn=None):
-        found = real(proposalId, conn=conn)
+    def esg(proposalId, session=None):
+        found = real(proposalId, session=session)
         return dict(found, variant='PMG ESG') if found and proposalId == uid else found
     monkeypatch.setattr(proposalRegister, 'getProposal', esg)
     assert dashboardRouter.lookupProposal(uid)['proposal']['custodyPlatform'] == 'GSI'
@@ -296,14 +300,14 @@ def test_requests_live_in_the_registers_file_and_reference_its_rows():
     entry, _, _ = _deliver()
     dashboardRouter.createAccountRequest(_payload(entry['proposalId']), caller=_caller('alice'))
     assert accountRequests.describe()['path'] == proposalRegister.dbPath()
-    conn = sqlite3.connect(proposalRegister.dbPath())
-    try:
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert {'proposals', 'proposalSleeves', 'accountRequests'} <= tables
-        fk = conn.execute('PRAGMA foreign_key_list(accountRequests)').fetchall()
-        assert [(row[2], row[3], row[4]) for row in fk] == [('proposals', 'proposalId', 'proposalId')]
-    finally:
-        conn.close()
+    with dbSession.transaction('register', write=False) as session:
+        found = sqlalchemy.inspect(session.connection())
+        requests = PMGPTAccountRequest.__tablename__
+        assert {PMGPTProposal.__tablename__, PMGPTProposalSleeve.__tablename__,
+                requests} <= set(found.get_table_names())
+        assert [(key['referred_table'], key['constrained_columns'], key['referred_columns'])
+                for key in found.get_foreign_keys(requests)] == [
+                    (PMGPTProposal.__tablename__, ['proposalId'], ['proposalId'])]
 
 
 def test_a_table_from_before_the_current_fields_keeps_every_request(tmp_path, monkeypatch):
@@ -316,6 +320,7 @@ def test_a_table_from_before_the_current_fields_keeps_every_request(tmp_path, mo
     uid = entry['proposalId']
     conn = sqlite3.connect(str(tmp_path / 'before.db'))
     conn.executescript("""
+        DROP TABLE accountRequests;
         CREATE TABLE accountRequests (
             requestId TEXT PRIMARY KEY, proposalId TEXT NOT NULL REFERENCES proposals(proposalId),
             submittedAt TEXT NOT NULL, submittedBy TEXT NOT NULL, clientName TEXT NOT NULL,
@@ -329,6 +334,8 @@ def test_a_table_from_before_the_current_fields_keeps_every_request(tmp_path, mo
                   'London', 'Spain', 25e6, 'Wire', '2026-09-30', 'KYC-1', 'Two tranches.'))
     conn.commit()
     conn.close()
+    # as the next start finds it
+    dbSession.ensureSchema('register', again=True)
 
     [r] = accountRequests.forProposal(uid)
     assert r['requestId'] == 'ar_0123456789ab' and r['submittedBy'] == 'jmercer'
@@ -367,9 +374,9 @@ def test_a_table_from_before_the_offering_entity_is_given_its_columns_in_place(t
     entry, _, _ = _deliver()
     uid = entry['proposalId']
     conn = sqlite3.connect(str(tmp_path / 'before.db'))
-    schema = accountRequests._SCHEMA
+    schema = dbUpgrades._ACCOUNT_REQUESTS.replace(' IF NOT EXISTS', '')
     cut = schema.index(',\n    -- asked since the form took the offering entity')
-    conn.executescript(schema[:cut] + '\n);' + schema[schema.index('CREATE INDEX'):])
+    conn.executescript('DROP TABLE accountRequests;' + schema[:cut] + '\n);' + dbUpgrades._REQUEST_INDEXES)
     held = [r[1] for r in conn.execute('PRAGMA table_info(accountRequests)')]
     assert not set(held) & set(accountRequests.SINCE), 'the table as it stood before'
     conn.execute('INSERT INTO accountRequests (requestId, proposalId, submittedAt, submittedBy, '
@@ -378,6 +385,8 @@ def test_a_table_from_before_the_offering_entity_is_given_its_columns_in_place(t
                   'Spain', 'GSI'))
     conn.commit()
     conn.close()
+    # as the next start finds it
+    dbSession.ensureSchema('register', again=True)
 
     [r] = accountRequests.forProposal(uid)
     assert r['requestId'] == 'ar_0123456789ab' and r['mandateName'] == 'Ashworth'
@@ -898,3 +907,21 @@ def test_the_landing_page_wears_the_brand_blue_and_navy():
     assert '.lp-title .lp-accent{color:var(--lp-blue)}' in css and 'background:var(--lp-blue)}' in css
     assert 'background:var(--lp-navy);border-color:var(--lp-navy);color:#FFFFFF;' in css
     assert '.lp-eyebrow b{color:var(--lp-navy)' in css and '#446cce' not in css
+
+
+def test_requests_made_in_the_same_second_are_read_in_one_order(tmp_path, monkeypatch):
+    """Requests are read by when they were made; two made in the same second
+    are told apart by their ids (D305), the same way on every read."""
+    monkeypatch.setenv('SCENARIO_REGISTER_DB', str(tmp_path / 'ties.db'))
+    first, _, _ = _deliver()
+    second, _, _ = _deliver()
+    with dbSession.transaction('register') as session:
+        for requestId, uid in (('ar_00000000000b', first['proposalId']), ('ar_00000000000a', second['proposalId'])):
+            session.add(PMGPTAccountRequest(requestId=requestId, proposalId=uid, submittedAt='2999-01-01T00:00:00',
+                                            submittedBy='alice', mandateName='M', accountType='Trust',
+                                            taxDomicile='Spain'))
+    newest = [r['requestId'] for r in accountRequests.listRequests(limit=2)]
+    assert newest == ['ar_00000000000b', 'ar_00000000000a']
+    [held] = accountRequests.forProposal(first['proposalId'])
+    assert held['requestId'] == 'ar_00000000000b' and held == accountRequests.get('ar_00000000000b')
+    assert held['clientRelationship'] == '' and 'offeringEntity' not in held, 'read as any other request'

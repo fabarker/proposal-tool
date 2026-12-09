@@ -23,7 +23,8 @@ from pptx.oxml import parse_xml
 from pptx.oxml.ns import qn
 from pptx.util import Cm, Inches, Pt
 
-from cyrus_pmg.pmgService.scenario import assetEstimates, houseTemplate, pptWriter, rules
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTProposal
+from cyrus_pmg.pmgService.scenario import assetEstimates, dbSession, houseTemplate, pptWriter, rules
 from cyrus_pmg.pmgService.scenario.houseTemplate import TemplateError
 from cyrus_pmg.pmgService.scenario.pptWriter import renderNumber, writeDeck
 from cyrus_pmg.pmgService.scenario.types import BasisInput, MandateInput, ValidationError
@@ -1282,7 +1283,7 @@ def test_the_charges_go_from_the_scenario_to_the_deck_and_the_register(monkeypat
     import zipfile
     from fastapi.testclient import TestClient
     from cyrus_pmg.pmgService.isgPMGService import app
-    from cyrus_pmg.pmgService.scenario import proposalRegister, sleeves
+    from cyrus_pmg.pmgService.scenario import sleeves
     from cyrus_pmg.pmgService.scenario.sleeves import listSleeves
     from cyrus_pmg.pmgService.scenario.types import PortfolioKey
     monkeypatch.setenv('PMG_ALLOWED_KERBEROS', 'bob')
@@ -1336,11 +1337,8 @@ def test_the_charges_go_from_the_scenario_to_the_deck_and_the_register(monkeypat
     titles = _titles(prs)
     text = ' '.join(f.text for f in houseTemplate._textFrames(prs.slides[titles.index('Fees Summary')].shapes))
     assert 'Trades over $5M' in text and 'annual custody fee of $5,000.' in text
-    conn = proposalRegister._connect()
-    try:
-        held = conn.execute('SELECT otherCharges FROM proposals WHERE proposalId = ?', (uid,)).fetchone()[0]
-    finally:
-        conn.close()
+    with dbSession.transaction('register', write=False) as session:
+        held = session.query(PMGPTProposal.otherCharges).filter(PMGPTProposal.proposalId == uid).scalar()
     assert json.loads(held)['custodyFee'] == 5000
 
 

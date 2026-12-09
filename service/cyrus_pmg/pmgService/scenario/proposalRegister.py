@@ -30,7 +30,8 @@ Three properties the design holds to:
 
 The store is a SQLite file the tool owns, on the same pattern as the sleeve
 repository: SCENARIO_REGISTER_DB names it, a schema version lives in meta,
-and a migration runs on connect. Sizes: ~13 KB of pictures and ~17 KB of
+and a file from an earlier version is brought up to date before its first
+session (dbSession, dbUpgrades). Sizes: ~13 KB of pictures and ~17 KB of
 workbook per proposal, so ten thousand of them is ~300 MB. Reads are
 primary-key lookups and stay flat with size; the panel's list names its
 columns so the blobs are never read for rows nobody asked to download.
@@ -38,22 +39,27 @@ columns so the blobs are never read for rows nobody asked to download.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
 import json
 import os
 import re
 import secrets
-import sqlite3
-import threading
 
+from sqlalchemy import and_, distinct, exists, false, func, or_
+
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import (PMGPTAccountRequest, PMGPTProposal,
+                                                          PMGPTProposalSleeve, PMGPTRegisterMeta)
+
+from . import dbSession
 from . import entities as _entities
 from . import fees, rules, sleeveRepo, sleeves
 from . import products as _products
 from .types import PortfolioKey, ValidationError
 from .workbook import stampedProposalId
 
-SCHEMA_VERSION = 15         # 2: customFees (D96); 3: the deck (D123); 4: the funding split (D148);
+SCHEMA_VERSION = 16         # 2: customFees (D96); 3: the deck (D123); 4: the funding split (D148);
                             # 5: the overlay rules (D155); 6: the catalogue and fee card versions (D165, D166);
                             # 7: custom sleeves, and whether the strategic allocation was left out (D170);
                             # 8: custom portfolios (D171); 9: the other charges (D177);
@@ -62,89 +68,22 @@ SCHEMA_VERSION = 15         # 2: customFees (D96); 3: the deck (D123); 4: the fu
                             # 12: the hedge fund notice confirmed (D198);
                             # 13: the notices raised and confirmed (D199);
                             # 14: the portfolio's benchmark and its mnemonic (D211);
-                            # 15: the conditions its products came under, and the answers (D264)
+                            # 15: the conditions its products came under, and the answers (D264);
+                            # 16: the order a proposal's sleeves were recorded in (D305)
 LIST_LIMIT_MAX = 500
 
 _DEFAULT_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            '..', '..', '..', 'var', 'proposals.db')
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS proposals (
-    proposalId     TEXT PRIMARY KEY,
-    scenarioId     TEXT NOT NULL,
-    sequence       INTEGER NOT NULL,
-    exportedAt     TEXT NOT NULL,
-    exportedBy     TEXT NOT NULL,
-    createdBy      TEXT NOT NULL DEFAULT '',
-    primaryPwa     TEXT NOT NULL,
-    topAccountSize REAL NOT NULL,
-    mandateSize    REAL NOT NULL,
-    currency       TEXT NOT NULL,
-    hedging        TEXT NOT NULL,
-    variant        TEXT NOT NULL,
-    baseKey        TEXT NOT NULL,
-    tacticalTilt   INTEGER NOT NULL,
-    volPremium     INTEGER NOT NULL,
-    includeFees    INTEGER NOT NULL,
-    feeSchedule    TEXT,
-    feeLevel       TEXT,
-    customFees     TEXT,
-    allocation     TEXT NOT NULL,
-    implemented    TEXT NOT NULL,
-    workbook       BLOB NOT NULL,
-    workbookName   TEXT NOT NULL,
-    workbookSha    TEXT NOT NULL,
-    workbookBytes  INTEGER NOT NULL,
-    deck           BLOB,
-    deckName       TEXT,
-    deckSha        TEXT,
-    deckBytes      INTEGER,
-    fundingSplit   TEXT,
-    overlays       TEXT,
-    catalogueRevision INTEGER,
-    feeCardRevision   INTEGER,
-    departs           INTEGER,
-    customPortfolio   TEXT,
-    otherCharges      TEXT,
-    entity            TEXT,
-    marketing         TEXT,
-    hedgeFundNotice   TEXT,
-    notices           TEXT,
-    benchmark         TEXT,
-    benchmarkMnemonic TEXT,
-    constructionConditions TEXT,
-    UNIQUE (scenarioId, sequence)
-);
-CREATE TABLE IF NOT EXISTS proposalSleeves (
-    proposalId TEXT NOT NULL REFERENCES proposals(proposalId),
-    category   TEXT NOT NULL,
-    sleeveId   INTEGER,
-    revision   INTEGER,
-    sleeveName TEXT NOT NULL,
-    custom     TEXT,
-    PRIMARY KEY (proposalId, category)
-);
-CREATE TABLE IF NOT EXISTS meta (
-    key   TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS p_at  ON proposals (exportedAt DESC);
-CREATE INDEX IF NOT EXISTS p_by  ON proposals (exportedBy, exportedAt DESC);
-CREATE INDEX IF NOT EXISTS p_pwa ON proposals (primaryPwa, exportedAt DESC);
-CREATE INDEX IF NOT EXISTS p_ccy ON proposals (currency, exportedAt DESC);
-CREATE INDEX IF NOT EXISTS p_var ON proposals (variant, exportedAt DESC);
-CREATE INDEX IF NOT EXISTS p_sc  ON proposals (scenarioId, sequence);
-CREATE INDEX IF NOT EXISTS ps_sleeve ON proposalSleeves (sleeveId);
-"""
-
-#: the list view's columns - named, never SELECT *, so the blobs stay on disk
-_LIST_COLUMNS = ('proposalId, scenarioId, sequence, exportedAt, exportedBy, createdBy, '
-                 'primaryPwa, topAccountSize, mandateSize, currency, hedging, variant, '
-                 'baseKey, tacticalTilt, volPremium, includeFees, '
-                 'feeSchedule, feeLevel, customFees, workbookName, workbookBytes, workbookSha, '
-                 'deckName, deckBytes, deckSha, fundingSplit, overlays, catalogueRevision, '
-                 'feeCardRevision, departs, customPortfolio, entity, marketing, hedgeFundNotice, notices, '
-                 'benchmark, benchmarkMnemonic, constructionConditions')
+#: the list view's columns - named, never the whole row, so the files stay
+#: where they are
+_LIST_COLUMNS = ('proposalId', 'scenarioId', 'sequence', 'exportedAt', 'exportedBy', 'createdBy',
+                 'primaryPwa', 'topAccountSize', 'mandateSize', 'currency', 'hedging', 'variant',
+                 'baseKey', 'tacticalTilt', 'volPremium', 'includeFees',
+                 'feeSchedule', 'feeLevel', 'customFees', 'workbookName', 'workbookBytes', 'workbookSha',
+                 'deckName', 'deckBytes', 'deckSha', 'fundingSplit', 'overlays', 'catalogueRevision',
+                 'feeCardRevision', 'departs', 'customPortfolio', 'entity', 'marketing', 'hedgeFundNotice',
+                 'notices', 'benchmark', 'benchmarkMnemonic', 'constructionConditions')
 
 #: what the implemented picture keeps of a product: identity and description,
 #: never a fee or a cost
@@ -170,9 +109,6 @@ _ITEM_FIELDS = ('productId', 'name', 'assetClass', 'style', 'vehicle',
                 'provider', 'isin', 'income', 'classCurrency', 'domicile', 'ucits',
                 'replication', 'ukReporting', 'benchmark', 'exchange', 'cusip', 'sedol')
 
-_lock = threading.Lock()
-
-
 def dbPath() -> str:
     return os.path.abspath(os.getenv('SCENARIO_REGISTER_DB', '') or _DEFAULT_DB)
 
@@ -181,98 +117,14 @@ def _now() -> str:
     return datetime.datetime.now().isoformat(timespec='seconds')
 
 
-def _connect() -> sqlite3.Connection:
-    path = dbPath()
-    directory = os.path.dirname(path)
-    if directory and not os.path.isdir(directory):
-        os.makedirs(directory, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=10)
-    conn.row_factory = sqlite3.Row
-    with _lock:
-        conn.executescript(_SCHEMA)
-        # a renamed implementation type's old name, once (D235)
-        from . import renames
-        renames.renameStored(conn)
-        # a register opened before the column existed gains it here (D96);
-        # CREATE IF NOT EXISTS leaves an existing table alone
-        held = {row[1] for row in conn.execute('PRAGMA table_info(proposals)')}
-        if 'customFees' not in held:
-            conn.execute('ALTER TABLE proposals ADD COLUMN customFees TEXT')
-        # and the deck that is delivered with every workbook from D123 on;
-        # a row from before keeps NULLs, which is the truth about it
-        for column, kind in (('deck', 'BLOB'), ('deckName', 'TEXT'),
-                             ('deckSha', 'TEXT'), ('deckBytes', 'INTEGER')):
-            if column not in held:
-                conn.execute('ALTER TABLE proposals ADD COLUMN {} {}'.format(column, kind))
-        # and, from D148, which revision of the private-markets funding split
-        # parked a private-markets book's commitment; NULL for any other book,
-        # and for anything delivered before - the split was then D136's thirds
-        if 'fundingSplit' not in held:
-            conn.execute('ALTER TABLE proposals ADD COLUMN fundingSplit TEXT')
-        # and, from D155, which overlay rules made the implemented book and
-        # what each did; NULL for anything delivered before - then the tilt
-        # and the premium were the code's, as the two flags record
-        if 'overlays' not in held:
-            conn.execute('ALTER TABLE proposals ADD COLUMN overlays TEXT')
-        # and the versions of the product catalogue and of the fee card it
-        # was priced with (D165, D166) - the fee card's only when fees priced
-        # it; NULL for anything delivered before, when both were files
-        for column in ('catalogueRevision', 'feeCardRevision'):
-            if column not in held:
-                conn.execute('ALTER TABLE proposals ADD COLUMN {} INTEGER'.format(column))
-        # and whether its custom sleeves moved a category's weight and so left
-        # the strategic allocation out of the files, and each custom sleeve's
-        # products and weights (D170); NULL for anything delivered before
-        # custom sleeves existed
-        if 'departs' not in held:
-            conn.execute('ALTER TABLE proposals ADD COLUMN departs INTEGER')
-        # a proposal built product by product: its profile, who built and
-        # who approved it, its limits and figures (D171); NULL for every
-        # strategic proposal
-        if 'customPortfolio' not in held:
-            conn.execute('ALTER TABLE proposals ADD COLUMN customPortfolio TEXT')
-        # the charges the PWA quoted beside the fees (D177); NULL for an
-        # unpriced proposal and for anything delivered before
-        if 'otherCharges' not in held:
-            conn.execute('ALTER TABLE proposals ADD COLUMN otherCharges TEXT')
-        # the custodian / entity the account is held at, by id (D193); NULL
-        # for anything delivered before it
-        if 'entity' not in held:
-            conn.execute('ALTER TABLE proposals ADD COLUMN entity TEXT')
-        # the marketing warnings the allocation raised and who acknowledged
-        # each (D196); NULL for none, and for anything delivered before
-        if 'marketing' not in held:
-            conn.execute('ALTER TABLE proposals ADD COLUMN marketing TEXT')
-        # the hedge fund notice confirmed, for a proposal holding a hedge fund
-        # (D198); NULL for one that holds none, and for anything delivered before
-        if 'hedgeFundNotice' not in held:
-            conn.execute('ALTER TABLE proposals ADD COLUMN hedgeFundNotice TEXT')
-        # the notices the delivered proposal raised and who confirmed each
-        # (D199); NULL for none, and for anything delivered before
-        if 'notices' not in held:
-            conn.execute('ALTER TABLE proposals ADD COLUMN notices TEXT')
-        # the conditions the delivered proposal's products came under, each with
-        # its answer and who gave it (D264); NULL for none, and for anything
-        # delivered before
-        if 'constructionConditions' not in held:
-            conn.execute('ALTER TABLE proposals ADD COLUMN constructionConditions TEXT')
-        # the portfolio's benchmark the files named (D211); NULL for none,
-        # and for anything delivered before
-        if 'benchmark' not in held:
-            conn.execute('ALTER TABLE proposals ADD COLUMN benchmark TEXT')
-        if 'benchmarkMnemonic' not in held:
-            conn.execute('ALTER TABLE proposals ADD COLUMN benchmarkMnemonic TEXT')
-        pins = {row[1] for row in conn.execute('PRAGMA table_info(proposalSleeves)')}
-        if 'custom' not in pins:
-            conn.execute('ALTER TABLE proposalSleeves ADD COLUMN custom TEXT')
-        conn.execute("INSERT OR IGNORE INTO meta VALUES ('schemaVersion', ?)",
-                     (str(SCHEMA_VERSION),))
-        conn.execute("UPDATE meta SET value = ? WHERE key = 'schemaVersion'",
-                     (str(SCHEMA_VERSION),))
-        conn.execute("INSERT OR IGNORE INTO meta VALUES ('openedAt', ?)", (_now(),))
-        conn.commit()
-    conn.execute('PRAGMA foreign_keys = ON')
-    return conn
+@contextlib.contextmanager
+def _reading(session=None):
+    """The session a read is handed, or one of its own."""
+    if session is not None:
+        yield session
+        return
+    with dbSession.transaction('register', write=False) as own:
+        yield own
 
 
 # --------------------------------------------------------------- pictures ---
@@ -430,9 +282,9 @@ def _pricingColumns(implementation) -> dict:
 
 def _fileColumns(workbook, filename, deck, deckName) -> dict:
     """Both files, each with its name, digest and size."""
-    return {'workbook': sqlite3.Binary(workbook), 'workbookName': filename,
+    return {'workbook': bytes(workbook), 'workbookName': filename,
             'workbookSha': hashlib.sha256(workbook).hexdigest(), 'workbookBytes': len(workbook),
-            'deck': sqlite3.Binary(deck), 'deckName': deckName,
+            'deck': bytes(deck), 'deckName': deckName,
             'deckSha': hashlib.sha256(deck).hexdigest(), 'deckBytes': len(deck)}
 
 
@@ -505,44 +357,40 @@ def record(proposalId: str, scenarioId: str, user: str, createdBy: str, basis, m
     raised = _notices.delivered(implementation.get('raisedNotices') or [],
                                 {'notices': implementation.get('notices') or {}})
     stamp = _now()
-    conn = _connect()
-    try:
-        with conn:
-            sequence = conn.execute(
-                'SELECT COALESCE(MAX(sequence), 0) + 1 FROM proposals WHERE scenarioId = ?',
-                (scenarioId,)).fetchone()[0]
-            row = {'proposalId': proposalId, 'scenarioId': scenarioId, 'sequence': sequence,
-                   'exportedAt': stamp, 'exportedBy': user or '', 'createdBy': createdBy or '',
-                   'primaryPwa': mandate.primaryPwa,
-                   'topAccountSize': float(mandate.topAccountSize),
-                   'mandateSize': float(mandate.mandateSize),
-                   'currency': basis.currency, 'hedging': basis.hedging,
-                   'variant': implementation.get('variant') or '',
-                   'baseKey': allocation.get('keyStr') or '',
-                   'tacticalTilt': 1 if implementation.get('tacticalTilt') else 0,
-                   'volPremium': 1 if implementation.get('volPremium') else 0}
-            row.update(_pricingColumns(implementation))
-            row.update(allocation=json.dumps(allocation), implemented=json.dumps(implemented))
-            row.update(_fileColumns(workbook, filename, deck, deckName))
-            row.update(catalogueRevision=catalogueRevision, feeCardRevision=feeCardRevision)
-            row.update(_recordColumns(model, implementation, mandate, raised, builtByHand))
-            conn.execute('INSERT INTO proposals ({}) VALUES ({})'.format(
-                ', '.join(row), ','.join('?' * len(row))), tuple(row.values()))
-            conn.executemany(
-                'INSERT INTO proposalSleeves (proposalId, category, sleeveId, revision, sleeveName, '
-                'custom) VALUES (?,?,?,?,?,?)',
-                [(proposalId, g['category'], g['sleeveId'], g['revision'], g['sleeve'] or '',
-                  json.dumps(g['custom']) if g.get('custom') else None)
-                 for g in implemented if g.get('sleeve') and not builtByHand])
-        return getProposal(proposalId, conn=conn)
-    finally:
-        conn.close()
+    with dbSession.transaction('register') as session:
+        top = session.query(func.max(PMGPTProposal.sequence)).filter(
+            PMGPTProposal.scenarioId == scenarioId).scalar()
+        row = {'proposalId': proposalId, 'scenarioId': scenarioId, 'sequence': (top or 0) + 1,
+               'exportedAt': stamp, 'exportedBy': user or '', 'createdBy': createdBy or '',
+               'primaryPwa': mandate.primaryPwa,
+               'topAccountSize': float(mandate.topAccountSize),
+               'mandateSize': float(mandate.mandateSize),
+               'currency': basis.currency, 'hedging': basis.hedging,
+               'variant': implementation.get('variant') or '',
+               'baseKey': allocation.get('keyStr') or '',
+               'tacticalTilt': 1 if implementation.get('tacticalTilt') else 0,
+               'volPremium': 1 if implementation.get('volPremium') else 0}
+        row.update(_pricingColumns(implementation))
+        row.update(allocation=json.dumps(allocation), implemented=json.dumps(implemented))
+        row.update(_fileColumns(workbook, filename, deck, deckName))
+        row.update(catalogueRevision=catalogueRevision, feeCardRevision=feeCardRevision)
+        row.update(_recordColumns(model, implementation, mandate, raised, builtByHand))
+        session.add(PMGPTProposal(**row))
+        session.flush()
+        pinned = [g for g in implemented if g.get('sleeve') and not builtByHand]
+        for order, g in enumerate(pinned, start=1):
+            session.add(PMGPTProposalSleeve(
+                proposalId=proposalId, category=g['category'], sleeveId=g['sleeveId'],
+                revision=g['revision'], sleeveName=g['sleeve'] or '',
+                custom=json.dumps(g['custom']) if g.get('custom') else None, rowOrder=order))
+        session.flush()
+        return getProposal(proposalId, session=session)
 
 
 # ------------------------------------------------------------------- read ---
 
 def _rowToEntry(row) -> dict:
-    entry = {key: row[key] for key in row.keys() if key not in ('allocation', 'implemented')}
+    entry = {key: row[key] for key in row if key not in ('allocation', 'implemented')}
     for flag in ('tacticalTilt', 'volPremium', 'includeFees'):
         entry[flag] = bool(entry[flag])
     if 'departs' in entry:
@@ -600,24 +448,28 @@ def overlaysText(overlays) -> str:
                    for i, r in enumerate(overlays.get('rules') or [], start=1)))
 
 
-def _sleevesFor(conn, proposalId) -> list:
+def _pins(session, proposalId) -> list:
+    """A proposal's pinned sleeves as recorded, in the order they were."""
+    return session.query(PMGPTProposalSleeve).filter_by(proposalId=proposalId).order_by(
+        PMGPTProposalSleeve.rowOrder).all()
+
+
+def _sleevesFor(session, proposalId) -> list:
     """The pinned sleeves, each carrying where the library is NOW - which is
     the one thing the register computes rather than stores."""
     out = []
-    for row in conn.execute('SELECT category, sleeveId, revision, sleeveName, custom '
-                            'FROM proposalSleeves WHERE proposalId = ? ORDER BY rowid',
-                            (proposalId,)):
-        entry = {'category': row['category'], 'sleeveId': row['sleeveId'],
-                 'revision': row['revision'], 'sleeve': row['sleeveName'],
-                 'custom': json.loads(row['custom']) if row['custom'] else None,
+    for row in _pins(session, proposalId):
+        entry = {'category': row.category, 'sleeveId': row.sleeveId,
+                 'revision': row.revision, 'sleeve': row.sleeveName,
+                 'custom': json.loads(row.custom) if row.custom else None,
                  'nowRevision': None, 'archived': None, 'moved': False}
-        if row['sleeveId'] is not None:
-            current = sleeveRepo.getSleeve(row['sleeveId'])
+        if row.sleeveId is not None:
+            current = sleeveRepo.getSleeve(row.sleeveId)
             if current is not None:
                 entry['nowRevision'] = current['revisions']
                 entry['archived'] = bool(current.get('archived'))
-                entry['moved'] = (row['revision'] is not None
-                                  and current['revisions'] != row['revision'])
+                entry['moved'] = (row.revision is not None
+                                  and current['revisions'] != row.revision)
         out.append(entry)
     return out
 
@@ -641,134 +493,114 @@ def _heldAsNow(item) -> dict:
     return out
 
 
-def getProposal(proposalId: str, conn=None):
+def getProposal(proposalId: str, session=None):
     """One proposal with both pictures and its sleeve pins - and no blob."""
-    own = conn is None
-    conn = conn or _connect()
-    try:
-        row = conn.execute(
-            'SELECT {}, allocation, implemented FROM proposals WHERE proposalId = ?'.format(
-                _LIST_COLUMNS), (proposalId,)).fetchone()
+    with _reading(session) as session:
+        row = session.query(PMGPTProposal).filter_by(proposalId=proposalId).first()
         if row is None:
             return None
-        entry = _rowToEntry(row)
-        entry['allocation'] = json.loads(row['allocation'])
-        entry['implemented'] = json.loads(row['implemented'])
+        entry = _rowToEntry({name: getattr(row, name) for name in _LIST_COLUMNS})
+        entry['allocation'] = json.loads(row.allocation)
+        entry['implemented'] = json.loads(row.implemented)
         for group in entry['implemented']:
             group['items'] = [_heldAsNow(item) for item in group.get('items') or []]
-        entry['sleeves'] = _sleevesFor(conn, proposalId)
+        entry['sleeves'] = _sleevesFor(session, proposalId)
         return entry
-    finally:
-        if own:
-            conn.close()
 
 
 def deck(proposalId: str):
     """The delivered deck, or None - for an unknown proposal, and for one
     delivered before decks were (D123), which never had one."""
-    conn = _connect()
-    try:
-        row = conn.execute('SELECT deck, deckName, deckSha FROM proposals '
-                           'WHERE proposalId = ?', (proposalId,)).fetchone()
-        if row is None or row['deck'] is None:
-            return None
-        return {'bytes': bytes(row['deck']), 'name': row['deckName'], 'sha': row['deckSha']}
-    finally:
-        conn.close()
+    with dbSession.transaction('register', write=False) as session:
+        row = session.query(PMGPTProposal.deck, PMGPTProposal.deckName, PMGPTProposal.deckSha).filter(
+            PMGPTProposal.proposalId == proposalId).first()
+    if row is None or row.deck is None:
+        return None
+    return {'bytes': bytes(row.deck), 'name': row.deckName, 'sha': row.deckSha}
 
 
 def workbook(proposalId: str):
     """The delivered file, or None. Fetched only when someone asks for it."""
-    conn = _connect()
-    try:
-        row = conn.execute('SELECT workbook, workbookName, workbookSha FROM proposals '
-                           'WHERE proposalId = ?', (proposalId,)).fetchone()
-        if row is None:
-            return None
-        return {'bytes': bytes(row['workbook']), 'name': row['workbookName'],
-                'sha': row['workbookSha']}
-    finally:
-        conn.close()
+    with dbSession.transaction('register', write=False) as session:
+        row = session.query(PMGPTProposal.workbook, PMGPTProposal.workbookName,
+                            PMGPTProposal.workbookSha).filter(
+            PMGPTProposal.proposalId == proposalId).first()
+    if row is None:
+        return None
+    return {'bytes': bytes(row.workbook), 'name': row.workbookName, 'sha': row.workbookSha}
 
 
 def _where(exportedBy=None, primaryPwa=None, currency=None, variant=None,
-           since=None, until=None, query='', exclude=None):
-    clauses, args = [], []
+           since=None, until=None, query='', exclude=None) -> list:
+    """The filters in force, as what a query of the proposals is filtered
+    by - all of them but the one on *exclude*."""
+    held = PMGPTProposal
+    clauses = []
     if exportedBy and exclude != 'exportedBy':
-        clauses.append('p.exportedBy = ?'); args.append(exportedBy)
+        clauses.append(held.exportedBy == exportedBy)
     if primaryPwa and exclude != 'primaryPwa':
-        clauses.append('p.primaryPwa = ?'); args.append(primaryPwa)
+        clauses.append(held.primaryPwa == primaryPwa)
     if currency and exclude != 'currency':
-        clauses.append('p.currency = ?'); args.append(currency)
+        clauses.append(held.currency == currency)
     if variant and exclude != 'variant':
-        clauses.append('p.variant = ?'); args.append(variant)
+        clauses.append(held.variant == variant)
     if since:
-        clauses.append('p.exportedAt >= ?'); args.append(since)
+        clauses.append(held.exportedAt >= since)
     if until:
-        clauses.append('p.exportedAt < ?'); args.append(until)
+        clauses.append(held.exportedAt < until)
     if query:
         like = '%' + query + '%'
-        clauses.append('(p.primaryPwa LIKE ? OR p.exportedBy LIKE ? OR p.createdBy LIKE ? '
-                       'OR p.baseKey LIKE ? OR p.variant LIKE ? OR p.proposalId LIKE ? '
-                       'OR p.customPortfolio LIKE ? '
-                       'OR EXISTS (SELECT 1 FROM proposalSleeves s WHERE s.proposalId = p.proposalId '
-                       'AND s.sleeveName LIKE ?))')
-        args.extend([like] * 8)
-    return (' AND '.join(clauses) or '1 = 1'), args
+        pinned = exists().where(and_(PMGPTProposalSleeve.proposalId == held.proposalId,
+                                     PMGPTProposalSleeve.sleeveName.like(like)))
+        clauses.append(or_(held.primaryPwa.like(like), held.exportedBy.like(like),
+                           held.createdBy.like(like), held.baseKey.like(like), held.variant.like(like),
+                           held.proposalId.like(like), held.customPortfolio.like(like), pinned))
+    return clauses
 
 
-def customIds(conn=None) -> set:
+def customIds(session=None) -> set:
     """The proposals delivered with a custom sleeve (D170)."""
-    own = conn is None
-    conn = conn or _connect()
-    try:
-        return {r[0] for r in conn.execute(
-            'SELECT DISTINCT proposalId FROM proposalSleeves WHERE custom IS NOT NULL')}
-    finally:
-        if own:
-            conn.close()
+    with _reading(session) as session:
+        return {r[0] for r in session.query(PMGPTProposalSleeve.proposalId).filter(
+            PMGPTProposalSleeve.custom.isnot(None)).distinct()}
 
 
-def portfolioIds(conn=None) -> set:
+def portfolioIds(session=None) -> set:
     """The proposals delivered as a custom portfolio (D171)."""
-    own = conn is None
-    conn = conn or _connect()
-    try:
-        return {r[0] for r in conn.execute(
-            'SELECT proposalId FROM proposals WHERE customPortfolio IS NOT NULL')}
-    finally:
-        if own:
-            conn.close()
+    with _reading(session) as session:
+        return {r[0] for r in session.query(PMGPTProposal.proposalId).filter(
+            PMGPTProposal.customPortfolio.isnot(None))}
 
 
-def _computed(conn, movedOnly=False, noAccountOnly=False, customOnly=False, portfolioOnly=False):
-    """The two views that cannot be a WHERE on a column (D116): sleeves the
+def _computed(session, movedOnly=False, noAccountOnly=False, customOnly=False, portfolioOnly=False) -> list:
+    """The two views that cannot be a filter on a column (D116): sleeves the
     library has moved past, and proposals with no account opening request.
-    Both resolve to a set of ids, so they become one IN clause that every
+    Both resolve to a set of ids, so they become one filter that every
     part of the answer - the page, the total, the facets, the summary and the
     CSV - is built with, rather than a filter applied to the page alone."""
     if not movedOnly and not noAccountOnly and not customOnly and not portfolioOnly:
-        return '', []
-    ids = set(movedCounts(conn)) if movedOnly else None
+        return []
+    ids = set(movedCounts(session)) if movedOnly else None
     if noAccountOnly:
-        without = {r[0] for r in conn.execute('SELECT proposalId FROM proposals')} - requestedIds(conn)
+        without = {r[0] for r in session.query(PMGPTProposal.proposalId)} - requestedIds(session)
         ids = without if ids is None else (ids & without)
     if customOnly:
-        held = customIds(conn)
+        held = customIds(session)
         ids = held if ids is None else (ids & held)
     if portfolioOnly:
-        held = portfolioIds(conn)
+        held = portfolioIds(session)
         ids = held if ids is None else (ids & held)
     if not ids:
-        return ' AND 0 = 1', []
-    return ' AND p.proposalId IN ({})'.format(','.join('?' * len(ids))), sorted(ids)
+        return [false()]
+    return [PMGPTProposal.proposalId.in_(sorted(ids))]
 
 
-def _cursorClause(before):
+def _cursorClause(before) -> list:
     if not before or '|' not in before:
-        return '1 = 1', []
+        return []
     at, _, ident = before.partition('|')
-    return '(p.exportedAt < ? OR (p.exportedAt = ? AND p.proposalId < ?))', [at, at, ident]
+    return [or_(PMGPTProposal.exportedAt < at,
+                and_(PMGPTProposal.exportedAt == at, PMGPTProposal.proposalId < ident))]
 
 
 #: the saved views the console offers, in the order it shows them (D116).
@@ -778,86 +610,67 @@ def _cursorClause(before):
 VIEW_KEYS = ('recent', 'week', 'mine', 'moved', 'noAccount', 'custom', 'portfolios', 'all')
 
 
-def movedCounts(conn=None) -> dict:
+def movedCounts(session=None) -> dict:
     """proposalId -> how many of its pinned sleeves the library has moved past
     or archived since delivery. One read of the pins against one map of the
     library, rather than a lookup per pin (D116)."""
-    own = conn is None
-    conn = conn or _connect()
-    try:
+    with _reading(session) as session:
         current = sleeveRepo.revisionMap()
         out = {}
-        for row in conn.execute('SELECT proposalId, sleeveId, revision FROM proposalSleeves'):
-            if row['sleeveId'] is None or row['revision'] is None:
+        for proposalId, sleeveId, revision in session.query(
+                PMGPTProposalSleeve.proposalId, PMGPTProposalSleeve.sleeveId, PMGPTProposalSleeve.revision):
+            if sleeveId is None or revision is None:
                 continue
-            now = current.get(row['sleeveId'])
+            now = current.get(sleeveId)
             if now is None:
                 continue
             revisions, archived = now
-            if archived or revisions != row['revision']:
-                out[row['proposalId']] = out.get(row['proposalId'], 0) + 1
+            if archived or revisions != revision:
+                out[proposalId] = out.get(proposalId, 0) + 1
         return out
-    finally:
-        if own:
-            conn.close()
 
 
-def requestedIds(conn=None) -> set:
+def requestedIds(session=None) -> set:
     """The proposals that already have an account opening request (D76). The
-    requests live in this same file, so this is a read rather than a call -
-    and an empty set while no request has ever been made, because the table is
-    created by the module that writes it."""
-    own = conn is None
-    conn = conn or _connect()
-    try:
-        try:
-            return {r[0] for r in conn.execute('SELECT DISTINCT proposalId FROM accountRequests')}
-        except sqlite3.OperationalError:
-            return set()
-    finally:
-        if own:
-            conn.close()
+    requests are kept beside the proposals, so this is a read rather than a
+    call."""
+    with _reading(session) as session:
+        return {r[0] for r in session.query(PMGPTAccountRequest.proposalId).distinct()}
 
 
-def _summarise(conn, where, args) -> dict:
+def _summarise(session, where) -> dict:
     """What the rows in force come to: how many, the mandate they total, how
     many advisors, and the span of dates. A mandate is in dollars whatever
     its base currency (D183), so one total adds them all."""
-    row = conn.execute(
-        'SELECT COUNT(*) AS n, COUNT(DISTINCT p.primaryPwa) AS pwas, '
-        'SUM(p.mandateSize) AS mandate, '
-        'MIN(p.exportedAt) AS first, MAX(p.exportedAt) AS last '
-        'FROM proposals p WHERE {}'.format(where), args).fetchone()
-    return {'proposals': row['n'], 'pwas': row['pwas'], 'mandate': row['mandate'],
-            'earliest': row['first'] or '', 'latest': row['last'] or ''}
+    held = PMGPTProposal
+    n, pwas, mandate, first, last = session.query(
+        func.count(held.proposalId), func.count(distinct(held.primaryPwa)), func.sum(held.mandateSize),
+        func.min(held.exportedAt), func.max(held.exportedAt)).filter(*where).one()
+    return {'proposals': n, 'pwas': pwas, 'mandate': mandate,
+            'earliest': first or '', 'latest': last or ''}
 
 
 def viewCounts(user: str = '') -> dict:
     """How many proposals each saved view holds, over the whole register. The
     counts are the point: *3 with sleeves moved* is worth reading before it is
     pressed (D116)."""
-    conn = _connect()
-    try:
+    with dbSession.transaction('register', write=False) as session:
         def ago(days):
             return (datetime.datetime.now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
-        week = ago(7)
-        total = conn.execute('SELECT COUNT(*) FROM proposals').fetchone()[0]
-        ids = {r[0] for r in conn.execute('SELECT proposalId FROM proposals')}
+
+        def count(*where):
+            return session.query(func.count(PMGPTProposal.proposalId)).filter(*where).scalar()
+        ids = {r[0] for r in session.query(PMGPTProposal.proposalId)}
         return {
-            'recent': conn.execute('SELECT COUNT(*) FROM proposals WHERE exportedAt >= ?',
-                                   (ago(90),)).fetchone()[0],
-            'week': conn.execute('SELECT COUNT(*) FROM proposals WHERE exportedAt >= ?',
-                                 (week,)).fetchone()[0],
-            'mine': conn.execute('SELECT COUNT(*) FROM proposals WHERE exportedBy = ?',
-                                 (user,)).fetchone()[0] if user else 0,
-            'moved': len(movedCounts(conn)),
-            'noAccount': len(ids - requestedIds(conn)),
-            'custom': len(customIds(conn)),
-            'portfolios': len(portfolioIds(conn)),
-            'all': total,
+            'recent': count(PMGPTProposal.exportedAt >= ago(90)),
+            'week': count(PMGPTProposal.exportedAt >= ago(7)),
+            'mine': count(PMGPTProposal.exportedBy == user) if user else 0,
+            'moved': len(movedCounts(session)),
+            'noAccount': len(ids - requestedIds(session)),
+            'custom': len(customIds(session)),
+            'portfolios': len(portfolioIds(session)),
+            'all': count(),
         }
-    finally:
-        conn.close()
 
 
 def listProposals(exportedBy=None, primaryPwa=None, currency=None, variant=None,
@@ -868,64 +681,52 @@ def listProposals(exportedBy=None, primaryPwa=None, currency=None, variant=None,
     Facets count over the rows that pass every OTHER filter (D63)."""
     limit = max(1, min(int(limit or 100), LIST_LIMIT_MAX))
     query = (query or '').strip()
-    where, args = _where(exportedBy, primaryPwa, currency, variant, since, until, query)
-    cursorSql, cursorArgs = _cursorClause(before)
-    conn = _connect()
-    try:
-        extra, extraArgs = _computed(conn, movedOnly, noAccountOnly, customOnly, portfolioOnly)
-        where, args = where + extra, args + extraArgs
-        rows = conn.execute(
-            'SELECT {} FROM proposals p WHERE {} AND {} ORDER BY p.exportedAt DESC, '
-            'p.proposalId DESC LIMIT ?'.format(
-                ', '.join('p.' + c.strip() for c in _LIST_COLUMNS.split(',')), where, cursorSql),
-            args + cursorArgs + [limit + 1]).fetchall()
-        entries = [_rowToEntry(r) for r in rows[:limit]]
+    held = PMGPTProposal
+    with dbSession.transaction('register', write=False) as session:
+        extra = _computed(session, movedOnly, noAccountOnly, customOnly, portfolioOnly)
+        where = _where(exportedBy, primaryPwa, currency, variant, since, until, query) + extra
+        # the columns by name, never the whole row: the files stay where they are
+        rows = session.query(*[getattr(held, name) for name in _LIST_COLUMNS]).filter(
+            *(where + _cursorClause(before))).order_by(
+            held.exportedAt.desc(), held.proposalId.desc()).limit(limit + 1).all()
+        entries = [_rowToEntry(dict(zip(_LIST_COLUMNS, r))) for r in rows[:limit]]
         for entry in entries:
             entry['cursor'] = '{}|{}'.format(entry['exportedAt'], entry['proposalId'])
             entry['sleeves'] = [
-                {'category': s['category'], 'sleeve': s['sleeveName'], 'revision': s['revision'],
-                 'custom': json.loads(s['custom']) if s['custom'] else None}
-                for s in conn.execute('SELECT category, sleeveName, revision, custom '
-                                      'FROM proposalSleeves WHERE proposalId = ? ORDER BY rowid',
-                                      (entry['proposalId'],))]
+                {'category': s.category, 'sleeve': s.sleeveName, 'revision': s.revision,
+                 'custom': json.loads(s.custom) if s.custom else None}
+                for s in _pins(session, entry['proposalId'])]
         # what has happened since delivery, for the whole page at once: which
         # pins the library has moved past, and which proposals have an account
         # opening request. Both were readable only inside one record (D116).
-        moved = movedCounts(conn)
-        requested = requestedIds(conn)
+        moved = movedCounts(session)
+        requested = requestedIds(session)
         for entry in entries:
             entry['moved'] = moved.get(entry['proposalId'], 0)
             entry['accountRequested'] = entry['proposalId'] in requested
         nextCursor = entries[-1]['cursor'] if len(rows) > limit and entries else None
 
         def count(dimension):
-            w, a = _where(exportedBy, primaryPwa, currency, variant, since, until, query,
-                          exclude=dimension)
-            w, a = w + extra, a + extraArgs
-            return {r['k']: r['n'] for r in conn.execute(
-                'SELECT p.{} AS k, COUNT(*) AS n FROM proposals p WHERE {} '
-                'GROUP BY k ORDER BY n DESC, k'.format(dimension, w), a)}
+            column, n = getattr(held, dimension), func.count(held.proposalId)
+            among = _where(exportedBy, primaryPwa, currency, variant, since, until, query,
+                           exclude=dimension) + extra
+            return dict(session.query(column, n).filter(*among).group_by(column).order_by(
+                n.desc(), column).all())
 
-        total = conn.execute('SELECT COUNT(*) FROM proposals p WHERE {}'.format(where),
-                             args).fetchone()[0]
+        total = session.query(func.count(held.proposalId)).filter(*where).scalar()
         return {'entries': entries, 'next': nextCursor, 'total': total,
-                'summary': _summarise(conn, where, args),
+                'summary': _summarise(session, where),
                 'facets': {d: count(d) for d in ('exportedBy', 'primaryPwa', 'currency', 'variant')}}
-    finally:
-        conn.close()
 
 
 def describe() -> dict:
-    conn = _connect()
-    try:
-        meta = {r['key']: r['value'] for r in conn.execute('SELECT key, value FROM meta')}
-        row = conn.execute('SELECT COUNT(*) AS n, COALESCE(SUM(workbookBytes), 0) AS b, '
-                           'MIN(exportedAt) AS first, MAX(exportedAt) AS last FROM proposals').fetchone()
-        return {'path': dbPath(), 'proposals': row['n'], 'workbookBytes': row['b'],
-                'earliest': row['first'] or '', 'latest': row['last'] or '',
-                'schemaVersion': int(meta.get('schemaVersion', SCHEMA_VERSION))}
-    finally:
-        conn.close()
+    with dbSession.transaction('register', write=False) as session:
+        n, size, first, last = session.query(
+            func.count(PMGPTProposal.proposalId), func.coalesce(func.sum(PMGPTProposal.workbookBytes), 0),
+            func.min(PMGPTProposal.exportedAt), func.max(PMGPTProposal.exportedAt)).one()
+        version = dbSession.metaValue(session, PMGPTRegisterMeta, 'schemaVersion', SCHEMA_VERSION)
+    return {'path': dbPath(), 'proposals': n, 'workbookBytes': size,
+            'earliest': first or '', 'latest': last or '', 'schemaVersion': int(version)}
 
 
 # ----------------------------------------------------------------- export ---

@@ -13,7 +13,7 @@ import zipfile
 import pytest
 
 from cyrus_pmg.pmgService import dashboardRouter
-from cyrus_pmg.pmgService.scenario import (customSleeves, feeCard, pptWriter, products,
+from cyrus_pmg.pmgService.scenario import (customSleeves, dbSession, feeCard, pptWriter, products,
                                            proposalRegister, repositoryFeed, rules, sleeveRepo,
                                            sleeves)
 from cyrus_pmg.pmgService.scenario.types import ValidationError
@@ -416,7 +416,8 @@ def test_a_register_from_before_custom_sleeves_gains_the_columns(store):
                  'PRIMARY KEY (proposalId, category))')
     conn.commit()
     conn.close()
-    opened = proposalRegister._connect()
+    dbSession.ensureSchema('register')
+    opened = sqlite3.connect(path)
     pins = {r[1] for r in opened.execute('PRAGMA table_info(proposalSleeves)')}
     columns = {r[1] for r in opened.execute('PRAGMA table_info(proposals)')}
     opened.close()

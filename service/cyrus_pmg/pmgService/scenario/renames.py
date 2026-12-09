@@ -73,8 +73,9 @@ def renameStored(conn) -> int:
     tables = [r[0] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
     for table in tables:
+        # every column SQLite keeps as text, however its type is written
         columns = [r[1] for r in conn.execute('PRAGMA table_info("{}")'.format(table))
-                   if 'TEXT' in str(r[2] or '').upper()]
+                   if any(word in str(r[2] or '').upper() for word in ('TEXT', 'CHAR', 'CLOB'))]
         for column in columns:
             for old, new in RENAMED.items():
                 changed += conn.execute(

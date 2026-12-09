@@ -22,8 +22,9 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateIndex, CreateTable
 
+import olderStores
 from cyrus_pmg.dataModel.sqlAlchemyModel import ptModelBase, ptModels
-from cyrus_pmg.pmgService.scenario import accountRequests, dbSession, sleeveRepo
+from cyrus_pmg.pmgService.scenario import dbSession, proposalRegister, sleeveRepo
 
 LIBRARY = [ptModels.PMGPTSleeve, ptModels.PMGPTSleeveProduct, ptModels.PMGPTSleeveRule,
            ptModels.PMGPTSleeveHistory, ptModels.PMGPTSleeveSwitch, ptModels.PMGPTProduct,
@@ -112,17 +113,51 @@ def test_the_classes_build_the_library_as_todays_scripts_do(tmp_path, monkeypatc
         assert classes[table] == scripted[table], table
 
 
-def test_the_classes_build_the_register_as_todays_scripts_do(tmp_path, monkeypatch):
-    monkeypatch.setenv('SCENARIO_REGISTER_DB', str(tmp_path / 'scripted.db'))
-    try:
-        accountRequests._connect().close()
-    finally:
-        monkeypatch.undo()
-    scripted = _shape(tmp_path / 'scripted.db')
+def test_an_older_register_brought_up_to_date_is_what_the_classes_build(tmp_path, monkeypatch):
+    """A register as the last scripted version left it, opened now: the same
+    tables as one the classes make - each column, storage class, default,
+    key, index and foreign key - at today's version, and every proposal's
+    sleeves still in the order they were recorded."""
+    old = tmp_path / 'old.db'
+    conn = sqlite3.connect(str(old))
+    conn.executescript(olderStores.REGISTER_15)
+    conn.execute("INSERT INTO meta VALUES ('schemaVersion', '15')")
+    # two proposals' sleeves recorded turn about, neither in the key's order
+    conn.executemany('INSERT INTO proposalSleeves (proposalId, category, sleeveId, revision, sleeveName) '
+                     'VALUES (?, ?, ?, 1, ?)',
+                     [('pr_a', 'Public Equity', 1, 'One'), ('pr_b', 'Hedge Funds', 2, 'Two'),
+                      ('pr_a', 'Investment Grade Fixed Income', 3, 'Three'), ('pr_b', 'Cash', 4, 'Four'),
+                      ('pr_a', 'Hedge Funds', 5, 'Five')])
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv('SCENARIO_REGISTER_DB', str(old))
+    dbSession.ensureSchema('register')
+    upgraded = _shape(old)
     classes = _shape(_made(ptModelBase.RegisterBase, tmp_path / 'classes.db'))
-    assert sorted(classes) == sorted(scripted) and len(classes) == 4
-    for table in scripted:
-        assert classes[table] == scripted[table], table
+    assert sorted(classes) == sorted(upgraded) and len(classes) == 4
+    for table in upgraded:
+        assert classes[table] == upgraded[table], table
+    assert proposalRegister.describe()['schemaVersion'] == proposalRegister.SCHEMA_VERSION == 16
+    with dbSession.transaction('register', write=False) as session:
+        assert [p.sleeveName for p in proposalRegister._pins(session, 'pr_a')] == ['One', 'Three', 'Five']
+        assert [p.sleeveName for p in proposalRegister._pins(session, 'pr_b')] == ['Two', 'Four']
+    # and opened again it is left as it is
+    dbSession.ensureSchema('register', again=True)
+    assert _shape(old) == upgraded
+
+
+def test_a_new_register_is_made_by_the_classes_at_todays_version(tmp_path, monkeypatch):
+    new = tmp_path / 'new' / 'proposals.db'
+    monkeypatch.setenv('SCENARIO_REGISTER_DB', str(new))
+    assert proposalRegister.listProposals()['total'] == 0
+    assert _shape(new) == _shape(_made(ptModelBase.RegisterBase, tmp_path / 'classes.db'))
+    held = proposalRegister.describe()
+    assert held['schemaVersion'] == proposalRegister.SCHEMA_VERSION and held['proposals'] == 0
+    with dbSession.transaction('register', write=False) as session:
+        opened = dbSession.metaValue(session, ptModels.PMGPTRegisterMeta, 'openedAt')
+    dbSession.ensureSchema('register', again=True)
+    with dbSession.transaction('register', write=False) as session:
+        assert dbSession.metaValue(session, ptModels.PMGPTRegisterMeta, 'openedAt') == opened, 'said once'
 
 
 # ------------------------------------------------- nothing is SQLite's alone ---
@@ -231,22 +266,29 @@ def test_every_row_of_the_library_reads_through_its_class_as_it_is_stored(tmp_pa
 
 
 def test_every_row_of_the_register_reads_through_its_class_as_it_is_stored(tmp_path):
-    accountRequests._connect().close()
-    from cyrus_pmg.pmgService.scenario import proposalRegister
+    dbSession.ensureSchema('register')
     copy = tmp_path / 'proposals.db'
     shutil.copyfile(proposalRegister.dbPath(), copy)
     assert _sameRows(copy, REGISTER) >= 2          # its meta rows, and whatever the session delivered
 
 
-@pytest.mark.parametrize('name, models', [('sleeves.db', LIBRARY), ('proposals.db', REGISTER)])
-def test_this_machines_own_files_read_the_same_where_there_are_any(tmp_path, name, models):
-    """The developer's own store, copied: real history, real proposals with
-    their files. Skipped where there is none."""
+@pytest.mark.parametrize('name, models, store, setting', [
+    ('sleeves.db', LIBRARY, 'library', 'SCENARIO_SLEEVES_DB'),
+    ('proposals.db', REGISTER, 'register', 'SCENARIO_REGISTER_DB')])
+def test_this_machines_own_files_read_the_same_where_there_are_any(tmp_path, monkeypatch, name, models,
+                                                                   store, setting):
+    """The developer's own store, copied and brought up to date: real
+    history, real proposals with their files. Skipped where there is none."""
     own = os.path.join(SERVICE, 'var', name)
     if not os.path.isfile(own):
         pytest.skip('no {} on this machine'.format(name))
     copy = tmp_path / name
     shutil.copyfile(own, copy)
+    monkeypatch.setenv(setting, str(copy))
+    try:
+        dbSession.ensureSchema(store)
+    finally:
+        monkeypatch.undo()
     held = {r[0] for r in sqlite3.connect(str(copy)).execute(
         "SELECT name FROM sqlite_master WHERE type = 'table'")}
     if not all(m.__table__.name in held for m in models):

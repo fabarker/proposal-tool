@@ -9,7 +9,8 @@ import json
 import shutil
 import sqlite3
 
-from cyrus_pmg.pmgService.scenario import proposalRegister, renames, rules, scenarioStore, sleeveRepo
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTRegisterMeta
+from cyrus_pmg.pmgService.scenario import dbSession, renames, rules, scenarioStore, sleeveRepo
 
 OLD, NEW = 'PMG Multi-Asset Portfolio', 'PMG Standard'
 
@@ -70,15 +71,13 @@ def test_a_store_kept_under_the_old_name_is_renamed_once_when_opened(tmp_path, m
 def test_the_register_is_renamed_and_a_saved_scenario_reads_the_new_name(tmp_path, monkeypatch):
     path = tmp_path / 'proposals.db'
     monkeypatch.setenv('SCENARIO_REGISTER_DB', str(path))
-    proposalRegister._connect().close()
-    raw = sqlite3.connect(str(path))
-    raw.execute("INSERT INTO meta (key, value) VALUES ('probe', ?)", ('{}|PMG ESG'.format(OLD),))
-    raw.execute("DELETE FROM meta WHERE key = 'typesRenamed'")
-    raw.commit()
-    raw.close()
-    conn = proposalRegister._connect()
-    assert conn.execute("SELECT value FROM meta WHERE key = 'probe'").fetchone()[0] == NEW + '|PMG ESG'
-    conn.close()
+    with dbSession.transaction('register') as session:
+        dbSession.setMeta(session, PMGPTRegisterMeta, 'probe', '{}|PMG ESG'.format(OLD))
+        session.query(PMGPTRegisterMeta).filter_by(key='typesRenamed').delete()
+    # as the next start finds it
+    dbSession.ensureSchema('register', again=True)
+    with dbSession.transaction('register', write=False) as session:
+        assert dbSession.metaValue(session, PMGPTRegisterMeta, 'probe') == NEW + '|PMG ESG'
     # a scenario saved under the old name carries on under the new
     monkeypatch.setenv('SCENARIO_STORE_DIR', str(tmp_path / 'scenarios'))
     (tmp_path / 'scenarios').mkdir()

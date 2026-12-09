@@ -14,9 +14,11 @@ import sqlite3
 
 import pytest
 from openpyxl import load_workbook
+from sqlalchemy.exc import IntegrityError
 
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTProposal, PMGPTProposalSleeve
 from cyrus_pmg.pmgService import dashboardRouter
-from cyrus_pmg.pmgService.scenario import (accountRequests, assetEstimates, proposalRegister,
+from cyrus_pmg.pmgService.scenario import (accountRequests, assetEstimates, dbSession, proposalRegister,
                                            rules, scenarioStore, sleeveRepo)
 from cyrus_pmg.pmgService.scenario.types import BasisInput, MandateInput, ValidationError
 from cyrus_pmg.pmgService.scenario.pptWriter import writeDeck
@@ -230,10 +232,7 @@ def test_the_register_is_append_only_by_construction():
     names = {n for n in dir(proposalRegister) if not n.startswith('_')}
     for forbidden in ('update', 'delete', 'remove', 'purge', 'edit'):
         assert not [n for n in names if forbidden in n.lower()], forbidden
-    import sqlite3
-    conn = sqlite3.connect(proposalRegister.dbPath())
-    columns = {r[1] for r in conn.execute('PRAGMA table_info(proposals)')}
-    conn.close()
+    columns = set(PMGPTProposal.__table__.columns.keys())
     assert 'updatedAt' not in columns and 'deletedAt' not in columns
 
 
@@ -400,7 +399,7 @@ def test_a_uid_is_never_reused():
     """Primary key: a second row for an id is an error, not an overwrite."""
     entry, _, _ = _deliver()
     uid = entry['proposalId']
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(IntegrityError):
         _deliver(recordAs=uid, stampAs=uid, filename=entry['workbookName'])
     assert proposalRegister.getProposal(uid)['sequence'] == entry['sequence']
 
@@ -591,12 +590,13 @@ def test_a_register_from_before_decks_gains_the_columns_and_keeps_its_rows():
     previous = os.environ.get('SCENARIO_REGISTER_DB')
     os.environ['SCENARIO_REGISTER_DB'] = path
     try:
-        opened = proposalRegister._connect()
+        dbSession.ensureSchema('register')
+        opened = sqlite3.connect(path)
         columns = {r[1] for r in opened.execute('PRAGMA table_info(proposals)')}
-        version = opened.execute("SELECT value FROM meta WHERE key = 'schemaVersion'").fetchone()[0]
         opened.close()
+        version = str(proposalRegister.describe()['schemaVersion'])
         assert {'deck', 'deckName', 'deckSha', 'deckBytes', 'fundingSplit', 'overlays'} <= columns
-        assert version == str(proposalRegister.SCHEMA_VERSION) == '15'     # D148, D155, D165, D170, D171, D177, D193, D196, D198, D199, D211, D264
+        assert version == str(proposalRegister.SCHEMA_VERSION) == '16'     # D148, D155, D165, D170, D171, D177, D193, D196, D198, D199, D211, D264, D305
         assert proposalRegister.deck('pr_00000000abcd') is None, 'an old row keeps its NULLs'
         assert proposalRegister.workbook('pr_00000000abcd')['name'] == 'old.xlsx'
     finally:
@@ -604,3 +604,36 @@ def test_a_register_from_before_decks_gains_the_columns_and_keeps_its_rows():
             os.environ.pop('SCENARIO_REGISTER_DB', None)
         else:
             os.environ['SCENARIO_REGISTER_DB'] = previous
+
+
+def test_a_proposals_sleeves_are_kept_in_the_order_they_were_recorded():
+    """The order is a column of its own (D305), numbered from one as the
+    proposal is recorded - not the order a database happens to keep its rows
+    in - and the record and the list both read by it."""
+    entry, _, _ = _deliver()
+    uid = entry['proposalId']
+    assert len(entry['sleeves']) > 1
+    with dbSession.transaction('register', write=False) as session:
+        pins = session.query(PMGPTProposalSleeve).filter_by(proposalId=uid).order_by(
+            PMGPTProposalSleeve.rowOrder).all()
+        assert [p.rowOrder for p in pins] == list(range(1, len(pins) + 1))
+        assert [p.category for p in pins] == [s['category'] for s in entry['sleeves']]
+        assert [p.category for p in pins] != sorted(p.category for p in pins), 'not the order of the key'
+    listed = next(e for e in proposalRegister.listProposals()['entries'] if e['proposalId'] == uid)
+    assert [s['category'] for s in listed['sleeves']] == [s['category'] for s in entry['sleeves']]
+
+
+def test_a_failed_record_leaves_nothing_behind():
+    """One transaction: a proposal that cannot be written - its UID taken -
+    leaves neither its row nor any sleeve of it, and the next is recorded."""
+    entry, _, _ = _deliver()
+    uid = entry['proposalId']
+    before = proposalRegister.describe()['proposals']
+    with dbSession.transaction('register', write=False) as session:
+        pins = session.query(PMGPTProposalSleeve).filter_by(proposalId=uid).count()
+    with pytest.raises(IntegrityError):
+        _deliver(recordAs=uid, stampAs=uid, filename=entry['workbookName'])
+    assert proposalRegister.describe()['proposals'] == before
+    with dbSession.transaction('register', write=False) as session:
+        assert session.query(PMGPTProposalSleeve).filter_by(proposalId=uid).count() == pins
+    assert _deliver()[0]['proposalId'] != uid

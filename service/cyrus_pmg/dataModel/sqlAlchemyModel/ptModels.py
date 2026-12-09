@@ -376,7 +376,8 @@ class PMGPTProposal(RegisterBase):
 @auto_repr
 class PMGPTProposalSleeve(RegisterBase):
     """The sleeve a proposal held in a category, pinned to the revision it
-    was delivered with - or, for a custom sleeve, what it held."""
+    was delivered with - or, for a custom sleeve, what it held. A proposal's
+    sleeves are read in ``rowOrder``, the order they were recorded in."""
     __tablename__ = _tbl('proposalSleeves')
 
     proposalId = Column('proposalId', String(32), ForeignKey(_fk('proposals', 'proposalId')),
@@ -386,6 +387,8 @@ class PMGPTProposalSleeve(RegisterBase):
     revision = Column('revision', Integer, nullable=True, quote=_QUOTE_ID)
     sleeveName = Column('sleeveName', Unicode(160), nullable=False, quote=_QUOTE_ID)
     custom = Column('custom', Text, nullable=True, quote=_QUOTE_ID)
+    rowOrder = Column('rowOrder', Integer, nullable=False, default=0, server_default=text('0'),
+                      quote=_QUOTE_ID)
 
     __table_args__ = (
         _index('ps_sleeve', 'sleeveId'),

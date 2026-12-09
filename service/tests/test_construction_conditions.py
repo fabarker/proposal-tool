@@ -423,7 +423,7 @@ def test_the_download_waits_for_every_answer_and_the_register_keeps_them(store):
     assert line['code'] == 'A' and line['issueCurrency'] == 'USD'
     rows = [dict(zip(proposalRegister.EXPORT_COLUMNS, r)) for r in proposalRegister.exportRows()]
     assert rows[0]['ConstructionConditions'].startswith('GSAM Core Municipal SMA - {} An employee (bob '.format(WORDS))
-    assert proposalRegister.describe()['schemaVersion'] == 15
+    assert proposalRegister.describe()['schemaVersion'] == 16
     # the account opening form is told, and its SMA row is the answered mandate's
     summary = accountRequests.proposalSummary(kept)
     assert [(q['name'], q['words'], q['label'], q['by']) for q in summary['constructionConditions']] == [

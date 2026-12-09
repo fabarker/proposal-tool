@@ -462,10 +462,8 @@ def test_the_register_records_the_rules_a_proposal_was_built_with(store, monkeyp
     # a later change leaves the delivered record as it was
     overlayRules.save('*', _house() + [_gold(sources=EQUITY_ONLY)], 'later', 'alice')
     assert proposalRegister.getProposal(entry['proposalId'])['overlays']['revision'] == 1
-    conn = sqlite3.connect(str(store / 'proposals.db'))
-    version = conn.execute("SELECT value FROM meta WHERE key = 'schemaVersion'").fetchone()[0]
-    conn.close()
-    assert int(version) == proposalRegister.SCHEMA_VERSION == 15   # the construction conditions answered (D264), the versions (D165, D166), custom sleeves (D170), custom portfolios (D171), the other charges (D177), the entity (D193), the marketing warnings (D196), the hedge fund notice (D198), the notices (D199), the benchmark (D211)
+    version = proposalRegister.describe()['schemaVersion']
+    assert version == proposalRegister.SCHEMA_VERSION == 16   # the construction conditions answered (D264), the versions (D165, D166), custom sleeves (D170), custom portfolios (D171), the other charges (D177), the entity (D193), the marketing warnings (D196), the hedge fund notice (D198), the notices (D199), the benchmark (D211), the sleeves' order (D305)
 
 
 def test_the_schema_serves_the_list_in_force_for_the_type(store):

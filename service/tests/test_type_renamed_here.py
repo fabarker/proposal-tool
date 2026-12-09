@@ -10,12 +10,14 @@ contains the type's, a sleeve's 'Funds US Onshore', is left alone."""
 
 import json
 import os
-import sqlite3
 
 import pytest
 
-from cyrus_pmg.pmgService.scenario import (implementationTypes, mandateCodes, proposalRegister, renames,
-                                           rules, scenarioStore, sleeveRepo)
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import (PMGPTPolicy, PMGPTPolicyHistory, PMGPTProposal,
+                                                          PMGPTSleeve, PMGPTSleeveHistory,
+                                                          PMGPTSleeveSwitch)
+from cyrus_pmg.pmgService.scenario import (dbSession, implementationTypes, mandateCodes, policyStore,
+                                           renames, rules, scenarioStore, sleeveRepo)
 from cyrus_pmg.pmgService.scenario.types import ValidationError
 
 OLD, NEW = 'US Onshore', 'US Domestic'
@@ -42,45 +44,37 @@ def _client(monkeypatch):
     return TestClient(app), {'X-Kerberos': 'bob'}, {'X-Kerberos': 'alice'}
 
 
-def _plant(tmp_path):
+def _plant():
     """What the repository and the register may hold under the type: a sleeve
     shared with another type, a setting of its own, a mandate code group
     naming it, a proposal delivered under it."""
-    raw = sqlite3.connect(str(tmp_path / 'sleeves.db'))
-    shared = raw.execute('SELECT id FROM sleeves WHERE variant = ? LIMIT 1', (OLD,)).fetchone()[0]
-    raw.execute('UPDATE sleeves SET variant = ?, name = ? WHERE id = ?', ('PMG ESG|' + OLD, 'Funds ' + OLD, shared))
-    for kind, body in (('overlay', '[]'), ('funding', '[]')):
-        raw.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, updatedAt) '
-                    'VALUES (?, ?, ?, 1, ?, ?)', (kind, OLD, body, 'alice', 'now'))
-        raw.execute('INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) '
-                    'VALUES (?, ?, 1, ?, ?, ?, ?, ?)', (kind, OLD, 'updated', body, '', 'alice', 'now'))
-    groups = {'groups': [{'name': OLD, 'code': 'U1', 'types': [OLD, 'Irish Onshore'], 'forms': [], 'risks': [],
-                          'currencies': [], 'hedgings': []},
-                         {'name': 'Everything else', 'code': '7L', 'types': [], 'forms': [], 'risks': [],
-                          'currencies': [], 'hedgings': []}]}
-    raw.execute('INSERT OR REPLACE INTO policies (kind, scope, body, revision, updatedBy, updatedAt) '
-                "VALUES ('mandateCodes', '*', ?, 1, 'alice', 'now')", (json.dumps(groups),))
-    old = {'codes': {OLD + '|ex-Alts|Moderate|USD|Unhedged': 'U0'}}
-    raw.execute("INSERT INTO policyHistory (kind, scope, revision, action, body, note, actor, at) "
-                "VALUES ('mandateCodes', '*', 1, 'updated', ?, '', 'alice', 'now')", (json.dumps(old),))
-    raw.commit()
-    raw.close()
-    proposalRegister._connect().close()
-    reg = sqlite3.connect(str(tmp_path / 'proposals.db'))
-    columns = [r[1] for r in reg.execute('PRAGMA table_info(proposals)')]
-    values = {c: '' for c in columns}
-    values.update(proposalId='PMG-TEST-0001', sequence=1, topAccountSize=1.0, mandateSize=1.0, tacticalTilt=0,
-                  volPremium=0, includeFees=0, workbook=b'', workbookBytes=0, variant=OLD)
-    reg.execute('INSERT INTO proposals ({}) VALUES ({})'.format(', '.join(columns), ', '.join('?' * len(columns))),
-                [values[c] for c in columns])
-    reg.commit()
-    reg.close()
+    with dbSession.transaction('library') as session:
+        held = session.query(PMGPTSleeve).filter_by(variant=OLD).first()
+        held.variant, held.name = 'PMG ESG|' + OLD, 'Funds ' + OLD
+        shared = held.id
+        for kind, body in (('overlay', '[]'), ('funding', '[]')):
+            session.merge(PMGPTPolicy(kind=kind, scope=OLD, body=body, revision=1, updatedBy='alice',
+                                      updatedAt='now'))
+            policyStore.record(session, kind, OLD, 1, 'updated', body, '', 'alice', 'now')
+        groups = {'groups': [{'name': OLD, 'code': 'U1', 'types': [OLD, 'Irish Onshore'], 'forms': [],
+                              'risks': [], 'currencies': [], 'hedgings': []},
+                             {'name': 'Everything else', 'code': '7L', 'types': [], 'forms': [], 'risks': [],
+                              'currencies': [], 'hedgings': []}]}
+        session.merge(PMGPTPolicy(kind='mandateCodes', scope='*', body=json.dumps(groups), revision=1,
+                                  updatedBy='alice', updatedAt='now'))
+        old = {'codes': {OLD + '|ex-Alts|Moderate|USD|Unhedged': 'U0'}}
+        policyStore.record(session, 'mandateCodes', '*', 1, 'updated', json.dumps(old), '', 'alice', 'now')
+    with dbSession.transaction('register') as session:
+        values = {c.key: '' for c in PMGPTProposal.__table__.columns if not c.nullable}
+        values.update(proposalId='PMG-TEST-0001', sequence=1, topAccountSize=1.0, mandateSize=1.0,
+                      tacticalTilt=0, volPremium=0, includeFees=0, workbook=b'', workbookBytes=0, variant=OLD)
+        session.add(PMGPTProposal(**values))
     implementationTypes.sync(force=True)
     return shared
 
 
 def test_a_rename_reaches_everywhere_the_name_is_stored(store):
-    shared = _plant(store)
+    shared = _plant()
     alone = len(sleeveRepo.listAll(OLD))
     allocations = rules.VARIANT_ALLOCATIONS[OLD]
     before = implementationTypes.describe()
@@ -92,34 +86,28 @@ def test_a_rename_reaches_everywhere_the_name_is_stored(store):
     assert OLD not in sleeveRepo.VARIANTS and NEW in sleeveRepo.VARIANTS
     assert rules.VARIANT_ALLOCATIONS[NEW] == allocations and OLD not in rules.VARIANT_ALLOCATIONS
     assert len(sleeveRepo.listAll(NEW)) == alone
-    raw = sqlite3.connect(str(store / 'sleeves.db'))
-    raw.row_factory = sqlite3.Row
-    try:
-        for table in ('sleeves', 'sleeveHistory', 'sleeveSwitches'):
-            assert not [r for r in raw.execute('SELECT variant FROM {}'.format(table))
-                        if OLD in str(r['variant']).split('|')], table
-        row = raw.execute('SELECT variant, name FROM sleeves WHERE id = ?', (shared,)).fetchone()
-        assert (row['variant'], row['name']) == ('PMG ESG|' + NEW, 'Funds ' + OLD), \
+    with dbSession.transaction('library', write=False) as session:
+        for model in (PMGPTSleeve, PMGPTSleeveHistory, PMGPTSleeveSwitch):
+            assert not [v for (v,) in session.query(model.variant) if OLD in str(v).split('|')], model.__name__
+        row = session.query(PMGPTSleeve).filter_by(id=shared).one()
+        assert (row.variant, row.name) == ('PMG ESG|' + NEW, 'Funds ' + OLD), \
             'the shared sleeve follows; a name that contains the type is left alone'
         for kind in ('overlay', 'funding'):
-            assert raw.execute('SELECT count(*) FROM policies WHERE kind = ? AND scope = ?', (kind, NEW)).fetchone()[0] == 1
-            assert not raw.execute('SELECT count(*) FROM policies WHERE scope = ?', (OLD,)).fetchone()[0]
-            assert not raw.execute('SELECT count(*) FROM policyHistory WHERE scope = ?', (OLD,)).fetchone()[0]
-        groups = json.loads(raw.execute("SELECT body FROM policies WHERE kind = 'mandateCodes'").fetchone()[0])['groups']
+            assert session.query(PMGPTPolicy).filter_by(kind=kind, scope=NEW).count() == 1
+            assert not session.query(PMGPTPolicy).filter_by(scope=OLD).count()
+            assert not session.query(PMGPTPolicyHistory).filter_by(scope=OLD).count()
+        groups = json.loads(policyStore.row(session, 'mandateCodes', '*')['body'])['groups']
         assert groups[0]['types'] == [NEW, 'Irish Onshore'] and groups[0]['name'] == OLD, \
             "the group holds the new name; the group's own name is the admin's to change"
-        first = json.loads(raw.execute("SELECT body FROM policyHistory WHERE kind = 'mandateCodes' AND revision = 1")
-                           .fetchone()[0])
+        first = json.loads(policyStore.revision(session, 'mandateCodes', '*', 1)['body'])
         assert first == {'codes': {NEW + '|ex-Alts|Moderate|USD|Unhedged': 'U0'}}
-        history = raw.execute("SELECT action, note, actor FROM policyHistory WHERE kind = 'implementationTypes' "
-                              'ORDER BY revision DESC').fetchone()
-        assert tuple(history) == ('renamed', '{} renamed {}. new desk name'.format(OLD, NEW), 'alice')
-    finally:
-        raw.close()
+        last = policyStore.history(session, 'implementationTypes')[-1]
+        assert (last['action'], last['note'], last['actor']) == (
+            'renamed', '{} renamed {}. new desk name'.format(OLD, NEW), 'alice')
     assert mandateCodes.types() == names and any(c.startswith(NEW + '|') for c in mandateCodes.cells())
-    reg = sqlite3.connect(str(store / 'proposals.db'))
-    assert reg.execute("SELECT variant FROM proposals WHERE proposalId = 'PMG-TEST-0001'").fetchone()[0] == NEW
-    reg.close()
+    with dbSession.transaction('register', write=False) as session:
+        assert session.query(PMGPTProposal.variant).filter(
+            PMGPTProposal.proposalId == 'PMG-TEST-0001').scalar() == NEW
     # whatever still says the old name is read as the new
     assert implementationTypes.renamed() == {OLD: NEW}
     assert renames.current(OLD) == NEW and renames.current('PMG ESG') == 'PMG ESG'

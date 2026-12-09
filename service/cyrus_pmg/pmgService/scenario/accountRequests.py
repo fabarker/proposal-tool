@@ -5,9 +5,9 @@ on the landing page fills itself from a Proposal UID (D75), the user adds what
 the proposal cannot know - the mandate, the client, the account and its
 custody - and Submit records one row here, beside the proposal it names.
 
-The table lives IN THE REGISTER'S DATABASE FILE (``SCENARIO_REGISTER_DB``): a
+The table is kept WITH THE REGISTER'S (``dbSession``'s register store): a
 request references a proposal row by its UID and has no meaning without it,
-so the two are one durable file to back up and one foreign key to keep them
+so the two are one durable store to back up and one foreign key to keep them
 honest. Like the register it is append-only by construction: no update, no
 delete, and a test that says so.
 
@@ -61,69 +61,18 @@ from __future__ import annotations
 import datetime
 import json
 import secrets
-import sqlite3
-import threading
 
+from sqlalchemy import func
+
+from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTAccountRequest
+
+from . import dbSession
 from . import entities as _entities
 from . import fees, mandateCodes, portfolioBenchmarks, products, proposalRegister, restrictions, rules
 from .types import PortfolioKey, ValidationError
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS accountRequests (
-    requestId          TEXT PRIMARY KEY,
-    proposalId         TEXT NOT NULL REFERENCES proposals(proposalId),
-    submittedAt        TEXT NOT NULL,
-    submittedBy        TEXT NOT NULL,
-    mandateName        TEXT NOT NULL,
-    clientRelationship TEXT NOT NULL DEFAULT '',
-    accountType        TEXT NOT NULL,
-    mifidClass         TEXT NOT NULL DEFAULT '',
-    capitalIncomeSplit TEXT NOT NULL DEFAULT '',
-    taxDomicile        TEXT NOT NULL,
-    ukRndClient        TEXT NOT NULL DEFAULT '',
-    gsAffiliate        TEXT NOT NULL DEFAULT '',
-    custodyPlatform    TEXT NOT NULL DEFAULT '',
-    custodianName      TEXT NOT NULL DEFAULT '',
-    -- asked by the form before it took the fields above; NULL on every
-    -- request recorded since
-    bookingCentre      TEXT,
-    fundingAmount      REAL,
-    fundingSource      TEXT,
-    fundingDate        TEXT,
-    kycReference       TEXT,
-    notes              TEXT,
-    -- asked since the form took the offering entity and the phasing; NULL on
-    -- every request recorded before. A register already open is given them
-    -- in place.
-    offeringEntity     TEXT,
-    phasingTimeline    TEXT,
-    allocationInfo     TEXT,
-    restrictions       TEXT,
-    smaDetails         TEXT
-);
-CREATE INDEX IF NOT EXISTS ar_proposal ON accountRequests (proposalId, submittedAt);
-CREATE INDEX IF NOT EXISTS ar_at ON accountRequests (submittedAt DESC);
-"""
-
 # A table from before the current fields is rebuilt into the one above in one
 # transaction, every request kept and in the same order.
-_REBUILD = """
-BEGIN;
-ALTER TABLE accountRequests RENAME TO accountRequestsBefore;
-DROP INDEX IF EXISTS ar_proposal;
-DROP INDEX IF EXISTS ar_at;
-{schema}
-INSERT INTO accountRequests (requestId, proposalId, submittedAt, submittedBy, mandateName,
-                             accountType, taxDomicile, bookingCentre, fundingAmount,
-                             fundingSource, fundingDate, kycReference, notes)
-    SELECT requestId, proposalId, submittedAt, submittedBy, clientName, accountType,
-           taxResidency, bookingCentre, fundingAmount, fundingSource, fundingDate,
-           kycReference, notes
-    FROM accountRequestsBefore ORDER BY rowid;
-DROP TABLE accountRequestsBefore;
-COMMIT;
-"""
-
 CLIENT_RELATIONSHIPS = ['New', 'Existing']
 ACCOUNT_TYPES = ['Individual/Joint', 'Trust', 'PIV', 'Insurance Wrapper', 'Private Pension',
                  'Charity/Foundation/Endowment', 'Fund', 'Corporation']
@@ -169,9 +118,6 @@ _COLUMNS = (('requestId', 'proposalId', 'submittedAt', 'submittedBy') + FIELDS +
 
 _MAX_TEXT = {'mandateName': 200, 'taxDomicile': 100, 'custodianName': 200}
 
-_lock = threading.Lock()
-
-
 class ProposalNotFound(LookupError):
     """No proposal has that UID."""
 
@@ -182,23 +128,6 @@ def options() -> dict:
             'custodyPlatforms': list(CUSTODY_PLATFORMS), 'externalCustody': EXTERNAL_CUSTODY,
             'offeringEntities': list(OFFERING_ENTITIES), 'phasingTimelines': list(PHASING_TIMELINES),
             'phasingNote': PHASING_NOTE, 'defaults': dict(DEFAULTS), 'required': list(REQUIRED)}
-
-
-def _connect() -> sqlite3.Connection:
-    # the register's tables first: ours references one of them
-    conn = proposalRegister._connect()
-    with _lock:
-        held = {row[1] for row in conn.execute('PRAGMA table_info(accountRequests)')}
-        if 'clientName' in held:
-            conn.executescript(_REBUILD.format(schema=_SCHEMA))
-        conn.executescript(_SCHEMA)
-        held = {row[1] for row in conn.execute('PRAGMA table_info(accountRequests)')}
-        for column in SINCE:
-            if column not in held:
-                conn.execute('ALTER TABLE accountRequests ADD COLUMN {} TEXT'.format(column))
-        conn.commit()
-    conn.execute('PRAGMA foreign_keys = ON')
-    return conn
 
 
 def _now() -> str:
@@ -596,33 +525,28 @@ def record(user: str, payload) -> dict:
             payload = dict(payload, custodyPlatform=fixed, custodianName='')
     fields = validate(payload)
     proposalId = fields['proposalId']
-    conn = _connect()
-    try:
-        with conn:
-            entry = proposalRegister.getProposal(proposalId, conn=conn)
-            if entry is None:
-                raise ProposalNotFound(proposalId)
-            existing = _forProposal(conn, proposalId)
-            if existing:
-                first = existing[0]
-                raise ValidationError(
-                    'proposalId',
-                    'An account opening request already exists for this proposal: {} by {} '
-                    'on {}.'.format(first['requestId'], first['submittedBy'],
-                                    first['submittedAt'][:10]))
-            # the SMA Details worked out again, against the catalogue and the
-            # mandate codes as they are now (D206)
-            sma = smaRecord(entry, fields)
-            requestId = newRequestId()
-            conn.execute(
-                'INSERT INTO accountRequests ({}) VALUES ({})'.format(
-                    ', '.join(_WRITTEN), ', '.join('?' * len(_WRITTEN))),
-                (requestId, proposalId, _now(), user or '') + tuple(fields[f] for f in FIELDS)
-                + (json.dumps(allocationInfo(entry)), json.dumps(fields['restrictions']),
-                   json.dumps(sma)))
-        return get(requestId, conn=conn)
-    finally:
-        conn.close()
+    with dbSession.transaction('register') as session:
+        entry = proposalRegister.getProposal(proposalId, session=session)
+        if entry is None:
+            raise ProposalNotFound(proposalId)
+        existing = _forProposal(session, proposalId)
+        if existing:
+            first = existing[0]
+            raise ValidationError(
+                'proposalId',
+                'An account opening request already exists for this proposal: {} by {} '
+                'on {}.'.format(first['requestId'], first['submittedBy'],
+                                first['submittedAt'][:10]))
+        # the SMA Details worked out again, against the catalogue and the
+        # mandate codes as they are now (D206)
+        sma = smaRecord(entry, fields)
+        requestId = newRequestId()
+        values = ((requestId, proposalId, _now(), user or '') + tuple(fields[f] for f in FIELDS)
+                  + (json.dumps(allocationInfo(entry)), json.dumps(fields['restrictions']),
+                     json.dumps(sma)))
+        session.add(PMGPTAccountRequest(**dict(zip(_WRITTEN, values))))
+        session.flush()
+        return get(requestId, session=session)
 
 
 # ------------------------------------------------------------------- read ---
@@ -630,7 +554,7 @@ def record(user: str, payload) -> dict:
 def _row(row) -> dict:
     """A request as it was made: the answers the form asked for then, and none
     of the empty columns of a form it never saw."""
-    out = {key: row[key] for key in row.keys()
+    out = {key: row[key] for key in row
            if not ((key in BEFORE or key in SINCE) and row[key] is None)
            and not (key in RETIRED and not row[key])}
     for key in ('allocationInfo', 'restrictions', 'smaDetails'):
@@ -639,49 +563,44 @@ def _row(row) -> dict:
     return out
 
 
-def _forProposal(conn, proposalId) -> list:
-    return [_row(r) for r in conn.execute(
-        'SELECT {} FROM accountRequests WHERE proposalId = ? ORDER BY submittedAt, rowid'.format(
-            ', '.join(_COLUMNS)), (proposalId,))]
+def _rows(query) -> list:
+    """The requests *query* finds, each as it was made."""
+    held = PMGPTAccountRequest
+    return [_row(dict(zip(_COLUMNS, r)))
+            for r in query.with_entities(*[getattr(held, name) for name in _COLUMNS])]
+
+
+def _forProposal(session, proposalId) -> list:
+    held = PMGPTAccountRequest
+    return _rows(session.query(held).filter(held.proposalId == proposalId).order_by(
+        held.submittedAt, held.requestId))
 
 
 def forProposal(proposalId: str) -> list:
-    conn = _connect()
-    try:
-        return _forProposal(conn, proposalId)
-    finally:
-        conn.close()
+    with dbSession.transaction('register', write=False) as session:
+        return _forProposal(session, proposalId)
 
 
-def get(requestId: str, conn=None):
-    own = conn is None
-    conn = conn or _connect()
-    try:
-        row = conn.execute('SELECT {} FROM accountRequests WHERE requestId = ?'.format(
-            ', '.join(_COLUMNS)), (requestId,)).fetchone()
-        return _row(row) if row is not None else None
-    finally:
-        if own:
-            conn.close()
+def get(requestId: str, session=None):
+    if session is None:
+        with dbSession.transaction('register', write=False) as own:
+            return get(requestId, session=own)
+    row = session.query(PMGPTAccountRequest).filter_by(requestId=requestId).first()
+    return _row({name: getattr(row, name) for name in _COLUMNS}) if row is not None else None
 
 
 def listRequests(limit: int = 200) -> list:
     """Newest first, for whoever comes to read them."""
-    conn = _connect()
-    try:
-        return [_row(r) for r in conn.execute(
-            'SELECT {} FROM accountRequests ORDER BY submittedAt DESC, rowid DESC LIMIT ?'.format(
-                ', '.join(_COLUMNS)), (max(1, min(int(limit), 1000)),))]
-    finally:
-        conn.close()
+    held = PMGPTAccountRequest
+    with dbSession.transaction('register', write=False) as session:
+        return _rows(session.query(held).order_by(held.submittedAt.desc(), held.requestId.desc()).limit(
+            max(1, min(int(limit), 1000))))
 
 
 def describe() -> dict:
-    conn = _connect()
-    try:
-        row = conn.execute('SELECT COUNT(*) AS n, MIN(submittedAt) AS first, '
-                           'MAX(submittedAt) AS last FROM accountRequests').fetchone()
-        return {'path': proposalRegister.dbPath(), 'requests': row['n'],
-                'earliest': row['first'] or '', 'latest': row['last'] or ''}
-    finally:
-        conn.close()
+    held = PMGPTAccountRequest
+    with dbSession.transaction('register', write=False) as session:
+        n, first, last = session.query(func.count(held.requestId), func.min(held.submittedAt),
+                                       func.max(held.submittedAt)).one()
+    return {'path': proposalRegister.dbPath(), 'requests': n,
+            'earliest': first or '', 'latest': last or ''}
