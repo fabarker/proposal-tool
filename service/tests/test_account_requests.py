@@ -150,7 +150,7 @@ def test_under_pmg_esg_the_custody_platform_is_the_scenarios_custodian_and_fixed
     sent = _payload(uid, custodyPlatform='External COD', custodianName='Pictet')
     from cyrus_pmg.pmgService.scenario import mandateCodes
     monkeypatch.setattr(mandateCodes, 'codeForProposal',                     # the seed's table has none for ESG
-                        lambda key, sleeveId=None, table=None: ('PMG-ESG-TEST', None))
+                        lambda key, sleeveId=None, table=None, **account: ('PMG-ESG-TEST', None))
     r = dashboardRouter.createAccountRequest(sent, caller=_caller('alice'))['request']
     assert (r['custodyPlatform'], r['custodianName']) == ('GSI', '')
     other, _, _ = _deliver()

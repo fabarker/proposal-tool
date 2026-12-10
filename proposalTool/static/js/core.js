@@ -4509,7 +4509,23 @@ function accountMissing() {
    request until an admin gives it one. */
 function accountSmaRows() {
   var d = account.proposal && account.proposal.smaDetails;
-  return d ? d.rows || [] : [];
+  return d ? (d.rows || []).map(acSettled) : [];
+}
+/* The mandate's own code where Mandate Codes gives it by offering entity
+   or custodian (D319): the server sends the answer for each the request may
+   still choose, and the row takes it the moment the choices made settle it -
+   one code, or one reason there is none - and waits until then. */
+function acSettled(r) {
+  if (!r.byAccount) return r;
+  var e = account.fields.offeringEntity || '', c = account.fields.custodyPlatform || '';
+  var hits = Object.keys(r.byAccount).filter(function (k) {
+    var p = k.split('|');
+    return (!e || p[0] === e) && (!c || p[1] === c);
+  }).map(function (k) { return r.byAccount[k]; });
+  var one = hits.length && hits.every(function (h) { return h.code === hits[0].code && h.problem === hits[0].problem; });
+  /* a problem of the row's own - its benchmark - stands either way */
+  return Object.assign({}, r, one ? { code: hits[0].code, problem: hits[0].problem || r.problem, waiting: false }
+                                   : { code: '', waiting: true });
 }
 function accountSmaName(r) {
   return r.kind === 'mandate' ? (String(account.fields.mandateName || '').trim() || 'the mandate') : r.name;
@@ -4951,11 +4967,11 @@ function accountRestrictionListMarkup(busy) {
 function accountSmaMarkup(busy) {
   var d = account.proposal && account.proposal.smaDetails;
   if (!d) return '';
-  return '<div class="dlg-sect">SMA Details<span class="dlg-tag ac-fixed-tag">the mandate, then each SMA in the implementation · inferred</span></div>'
+  return '<div id="acsma"><div class="dlg-sect">SMA Details<span class="dlg-tag ac-fixed-tag">the mandate, then each SMA in the implementation · inferred</span></div>'
     + '<div class="ac-sma-wrap"><table class="ac-sma"><thead><tr><th scope="col">SMA · mandate code</th><th scope="col">Benchmark</th>'
     + '<th scope="col" class="n">Management fee</th><th scope="col" class="n">Funding size</th></tr></thead><tbody>'
-    + d.rows.map(function (r, i) { return accountSmaRowMarkup(r, i, d.fees, busy); }).join('')
-    + '</tbody></table></div>';
+    + accountSmaRows().map(function (r, i) { return accountSmaRowMarkup(r, i, d.fees, busy); }).join('')
+    + '</tbody></table></div></div>';
 }
 
 function acBp(v) { return (Math.round(v * 100) / 100).toString() + ' bp'; }
@@ -4982,6 +4998,7 @@ function accountSmaRowMarkup(r, i, kind, busy) {
     + '<td><span class="ac-sma-nm' + (mandate && !typed ? ' unnamed' : '') + '"' + (mandate ? ' id="acsmaname"' : '') + '>' + esc(name) + '</span>'
     + '<small>' + (mandate ? (typed ? 'The mandate' : 'Named once the Mandate Name is given') : esc(r.category))
     + (r.code ? ' · <code>' + esc(r.code) + '</code>' : '') + '</small>'
+    + (r.waiting ? '<span class="ac-sma-wait">The mandate code follows the Offering Entity and Custody Platform: choose them above.</span>' : '')
     + (r.problem ? '<span class="ac-sma-gap">' + esc(r.problem) + '</span>' : '') + '</td>'
     + '<td>' + (r.benchmark ? esc(r.benchmark) + (r.benchmarkMnemonic ? ' · <code>' + esc(r.benchmarkMnemonic) + '</code>' : '')
         + (from ? '<small>' + esc(from) + '</small>' : '') : '<span class="ac-sma-none">—</span>') + '</td>'
@@ -5108,7 +5125,17 @@ function onAccountInput(e) {
   /* the custody platform decides whether the custodian is asked for, so a
      change to it that adds or takes away that field redraws the card */
   if (acAsked({ external: true }) !== was) preserveFocus(renderAccountDialog);
-  else patchAccountFooter();
+  else {
+    /* the mandate's code may follow the offering entity and custody
+       platform (D319): its row is drawn again with them */
+    var sma = (key === 'offeringEntity' || key === 'custodyPlatform') && document.getElementById('acsma');
+    if (sma && accountSmaRows().some(function (r) { return r.byAccount; })) {
+      var tmp = document.createElement('div');
+      tmp.innerHTML = accountSmaMarkup(account.submitting);
+      sma.replaceWith(tmp.firstChild);
+    }
+    patchAccountFooter();
+  }
   return true;
 }
 

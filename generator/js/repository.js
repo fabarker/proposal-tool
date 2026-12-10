@@ -12128,13 +12128,16 @@ var aoc = { data: null, loaded: false, busy: false, error: null, flash: '', type
             draft: null, note: '', saving: false, history: null, confirming: false,
             askRestore: null, openRev: null, imp: null, showGaps: false, pick: null, drag: null, look: false };
 var AOC_DIMS = ['types', 'forms', 'risks', 'currencies', 'hedgings'];
-/* the five a portfolio is, and the Public Equity sleeve a group may also
-   name (D318): the chips a group carries */
-var AOC_CHIPS = AOC_DIMS.concat(['sleeves']);
+/* the five a portfolio is, the Public Equity sleeve a group may also name
+   (D318), and the account's offering entity and custodian (D319): the chips
+   a group carries */
+var AOC_ACCOUNT = ['entities', 'custodians'];
+var AOC_EXTRA = ['sleeves'].concat(AOC_ACCOUNT);
+var AOC_CHIPS = AOC_DIMS.concat(AOC_EXTRA);
 var AOC_DIM_LABEL = { types: 'Implementation type', forms: 'Allocation', risks: 'Risk level', currencies: 'Currency', hedgings: 'Hedging',
-                      sleeves: 'Public Equity sleeve' };
+                      sleeves: 'Public Equity sleeve', entities: 'Offering entity', custodians: 'Custodian' };
 var AOC_WORDS = { types: 'implementation types', forms: 'allocations', risks: 'risk levels', currencies: 'currencies', hedgings: 'hedging policies',
-                  sleeves: 'Public Equity sleeves' };
+                  sleeves: 'Public Equity sleeves', entities: 'offering entities', custodians: 'custodians' };
 function aocForget() {
   aoc.draft = null; aoc.note = ''; aoc.confirming = false; aoc.askRestore = null; aoc.imp = null;
   aoc.error = null; aoc.flash = ''; aoc.pick = null; aoc.drag = null;
@@ -12218,20 +12221,40 @@ function aocNamed(g) {
   }
   return (g.sleeves || []).map(function (id) { return names[id]; }).filter(Boolean);
 }
+/* whether *g* holds an account at entity *e* and custodian *c*: each All,
+   or naming it. Mirrors mandateCodes.admits (D319) */
+function aocAdmits(g, e, c) {
+  return (!(g.entities || []).length || g.entities.indexOf(e) !== -1)
+    && (!(g.custodians || []).length || g.custodians.indexOf(c) !== -1);
+}
+function aocByAccount(g) { return AOC_EXTRA.some(function (d) { return (g[d] || []).length; }); }
+/* an account as the table keys it, 'sleeve|entity|custodian', each part
+   null where the code does not turn on it. Mirrors mandateCodes.unitParts */
+function aocUnitParts(label) {
+  var p = label.split('|'), c = p.pop(), e = p.pop();
+  return [p.join('|') || null, e || null, c || null];
+}
+function aocUnitWords(label) {
+  var p = aocUnitParts(label);
+  return [p[0] && 'Public Equity sleeve ' + p[0], p[1] && 'offering entity ' + p[1], p[2] && 'custodian ' + p[2]]
+    .filter(Boolean).join(' · ');
+}
 /* {key: index of the group that gives it its code} for a portfolio that
-   takes its code by the portfolio alone, {key: {sleeve: index, or -1}} for
-   one some group naming sleeves holds (D318), and how many each gives and
-   holds - worked out once a change. Mirrors mandateCodes.resolve,
-   resolveSleeves and _given. */
+   takes its code by the portfolio alone, {key: {account: index, or -1}} for
+   one some group naming sleeves, entities or custodians holds (D318, D319),
+   and how many each gives and holds - worked out once a change. Mirrors
+   mandateCodes.resolve, resolveAccounts and _given. */
 function aocResolved() {
   var groups = aocGroups(), sig = JSON.stringify(groups);
   if (aoc._memo && aoc._memo.sig === sig) return aoc._memo;
-  var given = {}, bySleeve = {}, counts = groups.map(function () { return { gives: 0, holds: 0 }; });
+  var given = {}, byAccount = {}, counts = groups.map(function () { return { gives: 0, holds: 0 }; });
   var named = groups.map(aocNamed), under = aoc.data.sleevesByType || {};
+  var values = function (dim) { return (aoc.data.options[dim] || []).map(function (o) { return o.value; }); };
+  var ents = values('entities'), custs = values('custodians');
   aocAllCells().forEach(function (key) {
     var holding = groups.map(function (g) { return aocHolds(g, key); });
-    var decided = groups.some(function (g, n) { return holding[n] && (g.sleeves || []).length; });
-    if (!decided) {
+    var varies = groups.some(function (g, n) { return holding[n] && aocByAccount(g); });
+    if (!varies) {
       var first = -1;
       groups.forEach(function (g, n) {
         if (!holding[n]) return;
@@ -12241,56 +12264,83 @@ function aocResolved() {
       if (first !== -1) given[key] = first;
       return;
     }
-    var per = bySleeve[key] = {};
-    (under[key.split('|')[0]] || []).forEach(function (name) {
-      var found = -1, seen = false, done = false;
-      groups.forEach(function (g, n) {
-        if (!holding[n]) return;
-        var byName = (g.sleeves || []).length;
-        if (!byName || named[n].indexOf(name) !== -1) counts[n].holds += 1;
-        if (done) return;
-        if (byName) {
-          seen = true;
-          if (named[n].indexOf(name) !== -1) { found = n; done = true; }
-          return;
-        }
-        if (!seen) found = n;
-        done = true;
+    var names = function (dim) { return groups.some(function (g, n) { return holding[n] && (g[dim] || []).length; }); };
+    var across = [names('entities') ? ents : [null], names('custodians') ? custs : [null]];
+    var per = byAccount[key] = {};
+    across[0].forEach(function (e) {
+      across[1].forEach(function (c) {
+        var bySleeve = groups.some(function (g, n) { return holding[n] && (g.sleeves || []).length && aocAdmits(g, e, c); });
+        (bySleeve ? (under[key.split('|')[0]] || []) : [null]).forEach(function (name) {
+          var found = -1, seen = false, done = false;
+          groups.forEach(function (g, n) {
+            if (!holding[n] || !aocAdmits(g, e, c)) return;
+            var byName = (g.sleeves || []).length, hit = name !== null && named[n].indexOf(name) !== -1;
+            if (!byName || hit) counts[n].holds += 1;
+            if (done) return;
+            if (byName) {
+              seen = true;
+              if (hit) { found = n; done = true; }
+              return;
+            }
+            if (!seen) found = n;
+            done = true;
+          });
+          per[[name || '', e || '', c || ''].join('|')] = found;
+          if (found !== -1) counts[found].gives += 1;
+        });
       });
-      per[name] = found;
-      if (found !== -1) counts[found].gives += 1;
     });
   });
-  aoc._memo = { sig: sig, given: given, bySleeve: bySleeve, counts: counts };
+  aoc._memo = { sig: sig, given: given, byAccount: byAccount, counts: counts };
   return aoc._memo;
 }
 function aocCodeAt(key) {
   var n = aocResolved().given[key];
   return n === undefined ? '' : aocTidy(aocGroups()[n].code);
 }
-/* a portfolio that takes its code by its sleeve: {sleeve: code, '' for none} */
-function aocSleeveCodesAt(key) {
-  var per = aocResolved().bySleeve[key], groups = aocGroups(), out = {};
+/* a portfolio that takes its code by its account: {account: code, '' for none} */
+function aocAccountCodesAt(key) {
+  var per = aocResolved().byAccount[key], groups = aocGroups(), out = {};
   if (!per) return null;
-  Object.keys(per).forEach(function (name) { out[name] = per[name] === -1 ? '' : aocTidy(groups[per[name]].code); });
+  Object.keys(per).forEach(function (label) { out[label] = per[label] === -1 ? '' : aocTidy(groups[per[label]].code); });
   return out;
 }
+/* every account two tables tell apart at one portfolio, and the code each
+   gives it. Mirrors mandateCodes._unitsAcross and _codeAt */
+function aocUnitsAcross(a, b) {
+  var parts = [{}, {}, {}];
+  [a, b].forEach(function (units) {
+    Object.keys(units || {}).forEach(function (label) {
+      aocUnitParts(label).forEach(function (p, at) { if (p !== null) parts[at][p] = true; });
+    });
+  });
+  var lists = parts.map(function (m) { var k = Object.keys(m).sort(); return k.length ? k : [null]; }), out = [];
+  lists[0].forEach(function (n) { lists[1].forEach(function (e) { lists[2].forEach(function (c) { out.push([n, e, c]); }); }); });
+  return out;
+}
+function aocCodeAtUnit(units, plain, unit) {
+  if (!units) return plain;
+  var hit = Object.keys(units).filter(function (label) {
+    return aocUnitParts(label).every(function (p, at) { return p === null || p === unit[at]; });
+  })[0];
+  return hit === undefined ? '' : (units[hit] || '');
+}
 function aocGaps() {
-  var r = aocResolved(), given = r.given, noCode = 0, noSleeve = 0, sleeves = {}, groups = {}, order = [];
+  var r = aocResolved(), given = r.given, noCode = 0, noAccount = 0, accounts = {}, groups = {}, order = [];
   aocAllCells().forEach(function (k) {
-    var p = k.split('|'), g = p[0] + '|' + p[4] + '|' + p[1], per = r.bySleeve[k], missing = 0;
+    var p = k.split('|'), g = p[0] + '|' + p[4] + '|' + p[1], per = r.byAccount[k], missing = 0;
     if (per) {
-      Object.keys(per).forEach(function (name) { if (per[name] === -1) { missing += 1; sleeves[name] = true; } });
+      Object.keys(per).forEach(function (label) { if (per[label] === -1) { missing += 1; accounts[aocUnitWords(label) || 'no Public Equity sleeve'] = true; } });
       if (!missing) return;
-      noSleeve += missing;
+      noAccount += missing;
     } else {
       if (given[k] !== undefined) return;
       noCode += 1;
     }
-    if (!groups[g]) { groups[g] = { type: p[0], hedging: p[4], form: p[1], noCode: 0, noSleeve: 0 }; order.push(g); }
-    if (per) groups[g].noSleeve += missing; else groups[g].noCode += 1;
+    if (!groups[g]) { groups[g] = { type: p[0], hedging: p[4], form: p[1], noCode: 0, noAccount: 0 }; order.push(g); }
+    if (per) groups[g].noAccount += missing; else groups[g].noCode += 1;
   });
-  return { noCode: noCode, noSleeve: noSleeve, sleeves: Object.keys(sleeves), groups: order.map(function (g) { return groups[g]; }) };
+  return { noCode: noCode, noAccount: noAccount, accounts: Object.keys(accounts), groups: order.map(function (g) { return groups[g]; }) };
 }
 /* each group's problems, keyed by its place: {name, code, idle}. Mirrors
    mandateCodes.normalise */
@@ -12325,7 +12375,9 @@ function aocDimWords(dim, values) {
 }
 function aocGroupWords(g) {
   return AOC_DIMS.map(function (d) { return aocDimWords(d, g[d]); }).join(' · ')
-    + ((g.sleeves || []).length ? ' · Public Equity sleeve ' + aocDimWords('sleeves', g.sleeves) : '');
+    + ((g.sleeves || []).length ? ' · Public Equity sleeve ' + aocDimWords('sleeves', g.sleeves) : '')
+    + ((g.entities || []).length ? ' · offering entity ' + aocDimWords('entities', g.entities) : '')
+    + ((g.custodians || []).length ? ' · custodian ' + aocDimWords('custodians', g.custodians) : '');
 }
 /* what confirming would move, in the words the history uses. Mirrors
    mandateCodes._changes */
@@ -12355,15 +12407,12 @@ function aocChangeList() {
   if (shared.join('|') !== order.join('|')) {
     out.push('Group order: ' + was.map(function (g) { return g.name; }).join(', then ') + ' → ' + now.map(function (g) { return g.name; }).join(', then '));
   }
-  var moved = 0, saved = aoc.data.bySleeve || {};
+  var moved = 0, saved = aoc.data.byAccount || {};
   aocAllCells().forEach(function (k) {
-    var now = aocSleeveCodesAt(k), was = saved[k];
+    var now = aocAccountCodesAt(k), was = saved[k];
     if (!now && !was) { if ((aoc.data.codes[k] || '') !== aocCodeAt(k)) moved += 1; return; }
-    var names = {};
-    Object.keys(now || {}).concat(Object.keys(was || {})).forEach(function (n) { names[n] = true; });
-    Object.keys(names).forEach(function (n) {
-      var a = was ? (was[n] || '') : (aoc.data.codes[k] || ''), b = now ? (now[n] || '') : aocCodeAt(k);
-      if (a !== b) moved += 1;
+    aocUnitsAcross(was, now).forEach(function (u) {
+      if (aocCodeAtUnit(was, aoc.data.codes[k] || '', u) !== aocCodeAtUnit(now, aocCodeAt(k), u)) moved += 1;
     });
   });
   if (moved) out.push(moved + ' portfolio' + (moved === 1 ? ' takes' : 's take') + ' another code');
@@ -12400,7 +12449,7 @@ function aocDimHtml(g, i, dim) {
 function aocGroupHtml(g, i, count, probs) {
   var counts = aocResolved().counts[i] || { gives: 0, holds: 0 }, p = probs[i] || {}, held = aoc.confirming || aoc.saving;
   var saved = aoc.data.groups.filter(function (x) { return x.name.toLowerCase() === aocTidy(g.name).toLowerCase(); })[0];
-  var changed = !saved || JSON.stringify(aocCopy([saved])) !== JSON.stringify(aocCopy([{ name: aocTidy(g.name), code: aocTidy(g.code), types: g.types, forms: g.forms, risks: g.risks, currencies: g.currencies, hedgings: g.hedgings, sleeves: g.sleeves }]));
+  var changed = !saved || JSON.stringify(aocCopy([saved])) !== JSON.stringify(aocCopy([{ name: aocTidy(g.name), code: aocTidy(g.code), types: g.types, forms: g.forms, risks: g.risks, currencies: g.currencies, hedgings: g.hedgings, sleeves: g.sleeves, entities: g.entities, custodians: g.custodians }]));
   var label = esc(aocTidy(g.name) || 'group ' + (i + 1));
   var taken = counts.holds - counts.gives;
   return '<div class="aoc-grp' + (aoc.draft && changed ? ' is-chg' : '') + (p.idle ? ' is-idle' : '') + '" data-aocrow="' + i + '" role="listitem">'
@@ -12426,21 +12475,22 @@ function aocGroupHtml(g, i, count, probs) {
 
 function aocGapsHtml() {
   var g = aocGaps();
-  if (!g.noCode && !g.noSleeve) return '<div id="aocGaps"><p class="pmm-mut">Every portfolio on offer has a code.</p></div>';
+  if (!g.noCode && !g.noAccount) return '<div id="aocGaps"><p class="pmm-mut">Every portfolio on offer has a code.</p></div>';
   return '<div id="aocGaps" class="pmm-gaps aoc-gaps"><p>'
     + (g.noCode ? '<b>' + g.noCode + ' portfolio' + (g.noCode === 1 ? '' : 's') + ' on offer '
       + (g.noCode === 1 ? 'is' : 'are') + ' in no group, so ' + (g.noCode === 1 ? 'has' : 'have') + ' no code.</b> '
       + 'A last group of All gives everything else a code. ' : '')
-    /* by Public Equity sleeve (D318): no fall-through to a group of All */
-    + (g.noSleeve ? '<b>' + g.sleeves.length + ' Public Equity sleeve' + (g.sleeves.length === 1 ? '' : 's') + ' offered with portfolios that take their code by sleeve '
-      + (g.sleeves.length === 1 ? 'is' : 'are') + ' named by no group: ' + esc(g.sleeves.join(', ')) + '.</b> '
-      + 'Name each in a group; a proposal holding one, a custom sleeve, or none has no code until then. ' : '')
+    /* by Public Equity sleeve, offering entity or custodian (D318, D319): no
+       fall-through past a group naming sleeves to a group of All */
+    + (g.noAccount ? '<b>' + g.noAccount + ' portfolio' + (g.noAccount === 1 ? '' : 's') + ' that take their code by Public Equity sleeve, offering entity or custodian '
+      + (g.noAccount === 1 ? 'has' : 'have') + ' no code, with: ' + esc(g.accounts.slice(0, 8).join('; ')) + (g.accounts.length > 8 ? ' and ' + (g.accounts.length - 8) + ' more' : '') + '.</b> '
+      + 'Give each a group; a request for one cannot be submitted until then. ' : '')
     + 'An account opening request without a code cannot be submitted. '
     + '<button type="button" class="cat-link" data-aoc="gaps">' + (aoc.showGaps ? 'Hide them' : 'Show them') + '</button></p>'
     + (aoc.showGaps ? '<ul class="aoc-gaplist">' + g.groups.map(function (x) {
         return '<li><button type="button" class="cat-link" data-aoc="goto" data-aocarg="' + esc(x.type + '|' + x.hedging) + '">'
           + esc(x.type + ' · ' + x.hedging + ' · ' + aocFormLabel(x.form)) + '</button> '
-          + [x.noCode ? x.noCode + ' without a code' : '', x.noSleeve ? x.noSleeve + ' portfolio and sleeve pairs without a code' : '']
+          + [x.noCode ? x.noCode + ' without a code' : '', x.noAccount ? x.noAccount + ' with a sleeve, entity or custodian without a code' : '']
               .filter(Boolean).join(', ') + '</li>';
       }).join('') + '</ul>' : '') + '</div>';
 }
@@ -12470,8 +12520,8 @@ function aocSaveHtml() {
 function aocImportHtml() {
   var i = aoc.imp, pv = i.preview;
   var html = '<div class="pmm-imp" role="region" aria-label="Import a mandate codes file"><h3 class="sv-h3">Import a mandate codes file</h3>'
-    + '<p class="pmm-mut">A row a group, in order: Group, MandateCode, ImplementationType, AllocationType, RiskLevel, Currency, Hedging and PublicEquitySleeve, '
-    + 'each of the last six All, blank, or the ones the group holds separated by commas - as Download as Excel gives them; the sleeves by name. The file replaces every group. '
+    + '<p class="pmm-mut">A row a group, in order: Group, MandateCode, ImplementationType, AllocationType, RiskLevel, Currency, Hedging, PublicEquitySleeve, OfferingEntity and Custodian, '
+    + 'each of the last eight All, blank, or the ones the group holds separated by commas - as Download as Excel gives them; the sleeves by name. The file replaces every group. '
     + 'A file in the layout before groups, a row a portfolio with All for every one, is read too: each row a group, the rows naming more first.</p>'
     + '<input type="file" id="aocFile" accept=".xlsx,.csv"' + (i.busy ? ' disabled' : '') + '>'
     + (i.busy ? '<p class="repo-loading">Reading ' + esc(i.name) + '…</p>' : '')
@@ -12544,13 +12594,14 @@ function aocBlockHtml(type, f) {
         return '<tr><th scope="row">' + esc(r.label) + '</th>' + ccys.map(function (c) {
           if (r.currencies.indexOf(c) === -1) return '<td class="no">not offered</td>';
           var key = aocKey(type, f.form, r.risk, c, aoc.hedging), n = given[key];
-          /* by its Public Equity sleeve (D318): each code it can take */
-          var per = aocSleeveCodesAt(key);
+          /* by its Public Equity sleeve, offering entity or custodian (D318,
+             D319): each code it can take */
+          var per = aocAccountCodesAt(key);
           if (per) {
             var names = Object.keys(per), codes = [], missing = names.filter(function (x) { return !per[x]; }).length;
             names.forEach(function (x) { if (per[x] && codes.indexOf(per[x]) === -1) codes.push(per[x]); });
-            return '<td class="aoc-v' + (missing ? ' gap' : '') + '" title="' + esc('By Public Equity sleeve: ' + names.map(function (x) {
-              return x + ' ' + (per[x] || 'no code'); }).join('; ')) + '">' + esc(codes.join(' / ') || '—') + (missing ? ' <small>+' + missing + ' none</small>' : '') + '</td>';
+            return '<td class="aoc-v' + (missing ? ' gap' : '') + '" title="' + esc(names.map(function (x) {
+              return (aocUnitWords(x) || 'no Public Equity sleeve') + ': ' + (per[x] || 'no code'); }).join('; ')) + '">' + esc(codes.join(' / ') || '—') + (missing ? ' <small>+' + missing + ' none</small>' : '') + '</td>';
           }
           if (n === undefined) return '<td class="gap" title="In no group">—</td>';
           var g = groups[n], changed = (aoc.data.codes[key] || '') !== aocTidy(g.code);
@@ -12576,6 +12627,7 @@ function mandateCodesViewHtml(subs) {
     + 'Mandates share codes by group: a group holds the portfolios its five choices name - implementation type, allocation, risk level, currency and hedging, All where none is chosen. '
     + 'A portfolio takes the code of the <b>first</b> group that holds it, so put a narrow group above a wide one, and a last group of All for everything else. '
     + 'A group may also name the <b>Public Equity sleeves</b> it holds: a portfolio such a group holds then takes its code by its sleeve, and a sleeve no group names has no code - it never falls through to a group of All. '
+    + 'And it may name the <b>offering entities and custodians</b> it holds: an account opening request at another is passed over it. The request fills the code once its choices settle it, and until then the code waits. '
     + 'The mandate’s benchmark is in MAP Benchmarks, and a separate account’s own code and benchmark come from the Catalogue.</p>'
     + (aoc.flash ? '<p class="prd-flash" role="status">' + esc(aoc.flash) + '</p>' : '')
     + (aoc.error ? '<p class="md-err" role="alert">' + esc(aoc.error) + '</p>' : '')

@@ -88,10 +88,10 @@ def test_before_a_save_pmg_esg_takes_g3_and_everything_else_7l(store):
     assert at(ESG, 'Custom', 'All Equity', 'EUR', 'Equity Not Hedged') == 'G3'
     assert at(MA, 'Full', 'Moderate', 'USD', 'Hedged') == '7L'
     assert at('US Onshore', 'Custom', 'LowVol', 'CHF', 'Hedged') == '7L'
-    assert mandateCodes.gaps() == {'noCode': [], 'noSleeveCode': []}
+    assert mandateCodes.gaps() == {'noCode': [], 'noAccountCode': []}
     assert mandateCodes.history() == [], 'a read never writes'
-    assert mandateCodes.exportRows() == [HEAD, ['PMG ESG', 'G3', ESG, 'All', 'All', 'All', 'All', 'All'],
-                                         ['Everything else', '7L', 'All', 'All', 'All', 'All', 'All', 'All']]
+    assert mandateCodes.exportRows() == [HEAD, ['PMG ESG', 'G3', ESG, 'All', 'All', 'All', 'All', 'All', 'All', 'All'],
+                                         ['Everything else', '7L', 'All', 'All', 'All', 'All', 'All', 'All', 'All', 'All']]
 
 
 def test_the_first_group_that_holds_a_portfolio_gives_its_code(store):
@@ -158,10 +158,11 @@ def test_a_file_a_row_a_group_in_order(store, tmp_path):
     assert top['action'] == 'imported' and top['note'] == 'Loaded codes.csv' and top['current']
     # the export loads back with nothing to do
     out = mandateCodes.exportRows()
-    # the Public Equity sleeve column comes last, All where a group names none (D318)
-    assert out[0] == HEAD and HEAD[-1] == 'PublicEquitySleeve'
+    # the Public Equity sleeve (D318), offering entity and custodian (D319)
+    # columns come last, All where a group names none
+    assert out[0] == HEAD and HEAD[-3:] == ['PublicEquitySleeve', 'OfferingEntity', 'Custodian']
     assert out[3] == ['Multi-Asset Full', 'MA-F', MA, 'Full, Full ex-RA', 'Low Vol, Moderate-Aggressive',
-                      'All', 'All', 'All']
+                      'All', 'All', 'All', 'All', 'All']
     again = mandateCodes.preview('again.csv', _upload(tmp_path, out, 'again.csv'))
     assert again['problems'] == [] and again['changed'] == 0
     feed = [e for e in repositoryFeed.activity(limit=50)['entries'] if e['area'] == 'mandateCodes']
@@ -306,7 +307,8 @@ def test_the_tab_is_the_admins_and_answers_over_its_routes(store, tmp_path):
 
 def test_the_console_mirrors_which_group_gives_a_portfolio_its_code():
     """The page's own reading of the groups (aocHolds, aocResolved) gives
-    each portfolio the code the server does."""
+    each portfolio, and each account where the code turns on it, the code
+    the server does."""
     import json
     import os
     import shutil
@@ -327,31 +329,41 @@ def test_the_console_mirrors_which_group_gives_a_portfolio_its_code():
     library = mandateCodes._library()
     choices = mandateCodes.families(library)
     named = next(f for f in choices if ESG in f['types'])
+    # and groups naming offering entities and custodians (D319), one of them
+    # above the sleeve group, so some ESG accounts pass it and some do not
     groups = [_group('GBP Core', 'A', types=[MA], forms=['Core'], currencies=['GBP']),
+              dict(_group('ESG at GSBZ', 'G7', types=[ESG]), entities=['GSBZ'], custodians=['GSBZ', 'GSLU']),
               dict(_group('ESG by sleeve', 'G9', types=[ESG]), sleeves=[named['id']]),
-              _group('ESG', 'G3', types=[ESG]), _group('Rest', '7L', risks=['Moderate'])]
+              _group('ESG', 'G3', types=[ESG]),
+              dict(_group('Moderate at GSI', 'M1', risks=['Moderate']), entities=['GSI']),
+              _group('Rest', '7L', risks=['Moderate'])]
     cells = mandateCodes.cells()
+    opts = mandateCodes.options()
     data = {'_cells': cells,
-            'options': {'sleeves': [{'value': f['id'], 'label': f['name'], 'types': f['types']} for f in choices]},
+            'options': dict({'sleeves': [{'value': f['id'], 'label': f['name'], 'types': f['types']} for f in choices]},
+                            **{d: [{'value': v, 'label': v} for v in opts[d]] for d in mandateCodes.ACCOUNT_DIMENSIONS}),
             'sleevesByType': {t: mandateCodes._sleevesUnder(t, library) for t in mandateCodes.types()}}
-    script = ('var AOC_DIMS = %s; var aoc = { draft: %s, data: %s };\n' % (
-        json.dumps(list(mandateCodes.GROUP_DIMENSIONS)), json.dumps(groups), json.dumps(data))
-        + fn('aocAllCells') + fn('aocGroups') + fn('aocHolds') + fn('aocNamed') + fn('aocResolved') + '''
+    script = ('var AOC_DIMS = %s; var AOC_EXTRA = %s; var aoc = { draft: %s, data: %s };\n' % (
+        json.dumps(list(mandateCodes.GROUP_DIMENSIONS)), json.dumps(list(mandateCodes.EXTRA)), json.dumps(groups),
+        json.dumps(data))
+        + fn('aocAllCells') + fn('aocGroups') + fn('aocHolds') + fn('aocNamed') + fn('aocAdmits')
+        + fn('aocByAccount') + fn('aocResolved') + '''
 var r = aocResolved(), out = {}, by = {};
 Object.keys(r.given).forEach(function (k) { out[k] = aoc.draft[r.given[k]].code; });
-Object.keys(r.bySleeve).forEach(function (k) {
+Object.keys(r.byAccount).forEach(function (k) {
   by[k] = {};
-  Object.keys(r.bySleeve[k]).forEach(function (s) { var n = r.bySleeve[k][s]; by[k][s] = n === -1 ? null : n; });
+  Object.keys(r.byAccount[k]).forEach(function (s) { var n = r.byAccount[k][s]; by[k][s] = n === -1 ? null : n; });
 });
-process.stdout.write(JSON.stringify({ codes: out, bySleeve: by, counts: r.counts }));
+process.stdout.write(JSON.stringify({ codes: out, byAccount: by, counts: r.counts }));
 ''')
     got = json.loads(subprocess.run([node, '-e', script], capture_output=True, text=True, check=True).stdout)
     given = mandateCodes.resolve(groups)
-    bySleeve = mandateCodes.resolveSleeves(groups, library)
+    byAccount = mandateCodes.resolveAccounts(groups, library)
     assert got['codes'] == {k: groups[n]['code'] for k, n in given.items()}
-    assert got['bySleeve'] == bySleeve and bySleeve
-    server = mandateCodes._given(groups, given, bySleeve, library)
+    assert got['byAccount'] == byAccount and byAccount
+    server = mandateCodes._given(groups, given, byAccount, library)
     assert got['counts'] == server
-    # the group of All below the sleeve group gives nothing: every ESG
-    # portfolio is decided by its sleeve
-    assert server[2]['gives'] == 0
+    # every group gives some account its code, but the group of All below
+    # the sleeve group: every ESG account it might hold, the GSBZ group
+    # passed, is decided by its sleeve
+    assert [c['gives'] > 0 for c in server] == [True, True, True, False, True, True]

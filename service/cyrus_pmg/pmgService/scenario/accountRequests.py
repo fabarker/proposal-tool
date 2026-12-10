@@ -269,13 +269,57 @@ def mandateBenchmark(entry: dict):
     return found.get('benchmark') or '', found.get('mnemonic') or '', 'table' if found else ''
 
 
-def smaDetails(entry: dict) -> dict:
+def _mandateProblem(cellKey, why, equity, chosen=False) -> str:
+    """Why the mandate's own row has no code: *why* as codeForProposal gives
+    it; *chosen* where the code turns on the offering entity and custodian
+    (D319)."""
+    at = ' at the offering entity and custodian chosen' if chosen else ''
+    if why == 'sleeve':
+        held = ('a custom Public Equity sleeve' if equity and equity.get('custom')
+                else 'the Public Equity sleeve {}'.format(equity['sleeve']) if equity and equity.get('sleeve')
+                else 'no Public Equity sleeve')
+        return ('No mandate code for {} with {}{}: Mandate Codes gives these portfolios their code by '
+                'Public Equity sleeve, and no group names this one. An admin adds it in Account Opening, '
+                'Mandate Codes.'.format(mandateCodes.cellWords(cellKey), held, at))
+    return ('No mandate code for {}{}: no group in Account Opening, Mandate Codes holds it. An admin '
+            'adds it to a group there.'.format(mandateCodes.cellWords(cellKey), at))
+
+
+def mandateCode(entry, cellKey, entity=None, custodian=None) -> dict:
+    """The mandate's own code (D205, D318, D319): {code, problem}, and, where
+    it turns on an offering entity or custodian not chosen yet, *waiting*
+    and *byAccount* - {'entity|custodian': {code, problem}} for each the
+    request may still choose, so the form fills the code the moment the
+    choice settles it. A custodian the proposal fixes (D255) is chosen."""
+    custodian = custodian or fixedCustody(entry) or None
+    # the Public Equity sleeve it was delivered with, where the codes are
+    # given by it (D318): the library's own, by its id, or None for a custom
+    # sleeve or none
+    equity = next((p for p in entry.get('sleeves') or [] if p.get('category') == mandateCodes.SLEEVE_CATEGORY), None)
+    sleeveId = (equity or {}).get('sleeveId')
+    table = mandateCodes.current()
+    code, why = mandateCodes.codeForProposal(cellKey, sleeveId, table=table, entity=entity, custodian=custodian)
+    if why != 'account':
+        return {'code': code or '', 'problem': _mandateProblem(cellKey, why, equity) if code is None else ''}
+    byAccount = {}
+    for e in [entity] if entity else mandateCodes.entities():
+        for c in [custodian] if custodian else mandateCodes.custodians():
+            found, reason = mandateCodes.codeForProposal(cellKey, sleeveId, table=table, entity=e, custodian=c)
+            byAccount['{}|{}'.format(e, c)] = {
+                'code': found or '', 'problem': _mandateProblem(cellKey, reason, equity, True) if found is None else ''}
+    return {'code': '', 'problem': '', 'waiting': True, 'byAccount': byAccount}
+
+
+def smaDetails(entry: dict, entity=None, custodian=None) -> dict:
     """The mandate and each separate account the proposal implements, as the
     request states them (D206): {fees: 'byProduct' | 'oneRate' | 'none',
     rows: [...]} - each row its key, kind, name, category, code, benchmark
     and where it came from, management fee in basis points and where it
     came from, funding and initial funding, and the problem that stops the
-    request, if any."""
+    request, if any. The mandate's code turns on the offering *entity* and
+    *custodian* where Mandate Codes names them (D319): until the request
+    chooses them it is filled where every choice still open gives one code,
+    and waits otherwise (``mandateCode``)."""
     currency, hedging, variant = entry['currency'], entry['hedging'], entry['variant']
     schedule = entry.get('feeSchedule') if entry.get('includeFees') else None
     try:
@@ -318,39 +362,26 @@ def smaDetails(entry: dict) -> dict:
     custom = entry.get('customPortfolio')
     cellKey = mandateCodes.keyOf(variant, keyStr=None if custom else entry['baseKey'],
                                  profile=(custom or {}).get('profile'), currency=currency, hedging=hedging)
-    # the Public Equity sleeve it was delivered with, where the codes are
-    # given by it (D318): the library's own, by its id, or None for a custom
-    # sleeve or none
-    equity = next((p for p in entry.get('sleeves') or [] if p.get('category') == mandateCodes.SLEEVE_CATEGORY), None)
-    code, why = mandateCodes.codeForProposal(cellKey, (equity or {}).get('sleeveId'))
+    own = mandateCode(entry, cellKey, entity, custodian)
     benchmark, mnemonic, benchmarkFrom = mandateBenchmark(entry)
-    problem = ''
-    if code is None and why == 'sleeve':
-        held = ('a custom Public Equity sleeve' if equity and equity.get('custom')
-                else 'the Public Equity sleeve {}'.format(equity['sleeve']) if equity and equity.get('sleeve')
-                else 'no Public Equity sleeve')
-        problem = ('No mandate code for {} with {}: Mandate Codes gives these portfolios their code by '
-                   'Public Equity sleeve, and no group names this one. An admin adds it in Account Opening, '
-                   'Mandate Codes.'.format(mandateCodes.cellWords(cellKey), held))
-    elif code is None:
-        problem = ('No mandate code for {}: no group in Account Opening, Mandate Codes holds it. An admin '
-                   'adds it to a group there.'.format(mandateCodes.cellWords(cellKey)))
-    elif not benchmark and custom:
+    problem = own['problem']
+    if not problem and not benchmark:
         problem = ('No benchmark was chosen for this custom portfolio. Choose one on the proposal and '
-                   'download it again.')
-    elif not benchmark:
-        problem = 'No benchmark for {}. An admin adds it in Account Opening, MAP Benchmarks.'.format(
-            portfolioBenchmarks.cellWords(portfolioBenchmarks.keyOf(entry['baseKey'], hedging)))
+                   'download it again.') if custom else (
+            'No benchmark for {}. An admin adds it in Account Opening, MAP Benchmarks.'.format(
+                portfolioBenchmarks.cellWords(portfolioBenchmarks.keyOf(entry['baseKey'], hedging))))
     weighted = None
     if kind != 'none' and items and all(f is not None for f in perLine):
         weighted = round(sum(f * float(i.get('printedPct') or 0) / 100.0 for f, (_, i) in zip(perLine, items)), 2)
     mandateRow = {'key': 'mandate', 'kind': 'mandate', 'productId': '', 'name': '', 'category': '',
-                  'code': code or '', 'benchmark': benchmark, 'benchmarkMnemonic': mnemonic,
+                  'code': own['code'], 'benchmark': benchmark, 'benchmarkMnemonic': mnemonic,
                   'benchmarkFrom': benchmarkFrom,
                   'feeBp': weighted, 'feeFrom': 'proposal' if kind != 'none' else 'typed',
                   'funding': float(entry['mandateSize']),
                   'inSmas': sum(r['funding'] or 0.0 for r in rows), 'initialFunding': None,
                   'problem': problem}
+    if own.get('waiting'):
+        mandateRow.update(waiting=True, byAccount=own['byAccount'])
     if kind != 'none' and weighted is None:
         mandateRow['problem'] = mandateRow['problem'] or 'The delivered workbook gives no management fee to read.'
     return {'fees': kind, 'rows': [mandateRow] + rows}
@@ -506,7 +537,7 @@ def smaRecord(entry, fields) -> list:
     """The SMA Details as the request records them, worked out again now
     (D206): a row that stops the request is refused, naming it, and a fee
     the proposal never priced is taken from what was typed."""
-    details = smaDetails(entry)
+    details = smaDetails(entry, fields['offeringEntity'], fields['custodyPlatform'])
     out = []
     for row in details['rows']:
         name = fields['mandateName'] if row['kind'] == 'mandate' else row['name']

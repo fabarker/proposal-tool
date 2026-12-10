@@ -511,6 +511,7 @@ p.hf-note.is-done{font-size:12px;color:var(--rail-ink-2);line-height:1.45}
 .ac-sma tr.mand td{background:var(--surface-2)}
 .ac-sma tr.blocked td{background:#FBEDED}
 .ac-sma-gap{display:block;color:#9B1C1C;font-size:12px;font-weight:600;margin-top:3px;white-space:normal}
+.ac-sma-wait{display:block;color:var(--ink-2);font-size:12px;font-style:italic;margin-top:3px;white-space:normal}
 .ac-sma-none{color:var(--ink-3)}
 .ac-bp{display:inline-flex;align-items:center;gap:4px}
 .ac-bp input{width:72px;font:inherit;font-family:var(--f-num);font-size:13.5px;text-align:right;padding:5px 7px;

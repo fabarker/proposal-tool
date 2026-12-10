@@ -82,9 +82,9 @@ def test_a_sleeve_no_group_names_has_no_code_rather_than_falling_through(store):
     # nothing else
     gaps = mandateCodes.gaps()
     assert gaps['noCode'] == []
-    missing = {g['sleeve'] for g in gaps['noSleeveCode']}
+    missing = {g['sleeve'] for g in gaps['noAccountCode']}
     assert A not in missing and B not in missing and C in missing
-    assert all(g['cell'].startswith(ESG + '|') for g in gaps['noSleeveCode'])
+    assert all(g['cell'].startswith(ESG + '|') for g in gaps['noAccountCode'])
 
 
 def test_a_group_of_all_sleeves_above_the_sleeve_groups_still_takes_everything(store):
@@ -126,15 +126,15 @@ def test_the_changes_and_the_history_name_the_sleeves(store):
 def test_the_file_carries_the_sleeves_by_name_and_loads_back(store, tmp_path):
     _desk()
     rows = mandateCodes.exportRows()
-    assert rows[0][-1] == 'PublicEquitySleeve'
-    assert [r[-1] for r in rows[1:]] == [A, B, 'All']
+    assert rows[0][-3] == 'PublicEquitySleeve'
+    assert [r[-3] for r in rows[1:]] == [A, B, 'All']
     path = tmp_path / 'codes.csv'
     with open(path, 'w', newline='', encoding='utf-8') as fh:
         csv.writer(fh).writerows(rows)
     content = base64.b64encode(path.read_bytes()).decode('ascii')
     again = mandateCodes.preview('codes.csv', content)
     assert again['problems'] == [] and again['changed'] == 0
-    rows[1][-1] = 'No Such Sleeve'
+    rows[1][-3] = 'No Such Sleeve'
     with open(path, 'w', newline='', encoding='utf-8') as fh:
         csv.writer(fh).writerows(rows)
     bad = mandateCodes.preview('codes.csv', base64.b64encode(path.read_bytes()).decode('ascii'))
