@@ -7,8 +7,8 @@ files said - and from nothing the tool would work out again today:
 
   ``forProposal(uid)``   the record in one structured answer, with a format
                          number a reader checks before it reads the rest.
-                         The dashboard's router serves the same answer at
-                         ``GET /scenario/proposals/{uid}/construction``, so a
+                         The dashboard's router serves the same answer at the
+                         proposal's ``{uid}/construction`` address, so a
                          module inside the service calls the function and one
                          outside it asks the address; the two never differ.
   ``changedSince(e)``    what the library and the catalogue have done since
