@@ -53,6 +53,7 @@ from cyrus_pmg.pmgService.scenario import fxHedging
 from cyrus_pmg.pmgService.scenario.rules import validateVariantCurrency, variantOffersCurrency
 from cyrus_pmg.pmgService.scenario import constructionConditions
 from cyrus_pmg.pmgService.scenario import exportLock
+from cyrus_pmg.pmgService.scenario import constructionParameters
 
 router = APIRouter(dependencies=[Depends(requireAuth)])
 
@@ -1027,6 +1028,8 @@ def getRegisterProposal(proposalId: str, caller=Depends(requireAdmin)):
     entry = proposalRegister.getProposal(proposalId)
     if entry is None:
         return JSONResponse(status_code=404, content={'error': 'No proposal {}.'.format(proposalId)})
+    # what has changed since that bears on trading it (D317)
+    entry['changedSince'] = constructionParameters.changedSince(entry)
     return {'proposal': entry}
 
 
@@ -1668,6 +1671,24 @@ def lookupProposal(proposalId: str):
             'field': 'proposalId'})
 
 
+@router.get('/scenario/proposals/{proposalId}/construction')
+def constructionOfProposal(proposalId: str):
+    """Everything a delivered proposal asks to be constructed, for whatever
+    constructs it (D316): the register's record in one structured answer -
+    the mandate, the portfolio, both allocations, every line with the
+    listing it held and every listing its product had, the fees and what has
+    changed since. The same answer ``constructionParameters.forProposal``
+    gives a module inside the service. 422 for something that is not a UID,
+    404 for one the register does not hold."""
+    try:
+        return constructionParameters.forProposal(proposalId)
+    except ValidationError as exc:
+        return _validationError(exc)
+    except constructionParameters.UnknownProposal as exc:
+        return JSONResponse(status_code=404, content={
+            'error': 'No proposal has the UID {}.'.format(exc), 'field': 'proposalId'})
+
+
 @router.get('/scenario/proposals/{proposalId}/download')
 def downloadProposal(proposalId: str, caller=Depends(requireAuth)):
     """A delivered proposal again, as it was delivered: its workbook and its
@@ -1723,6 +1744,21 @@ def getScenario(scenarioId: str):
         return _scenarioPayload(scenarioStore.getScenario(scenarioId))
     except ScenarioNotFound:
         return _notFound(scenarioId)
+
+
+@router.get('/scenario/{scenarioId}/delivered')
+def deliveredFromScenario(scenarioId: str):
+    """The proposal a scenario delivered last, and what has changed since
+    that bears on trading it (D317): the page says so when the scenario is
+    opened again, since it shows the sleeves as they are now and the client
+    agreed to them as they were. ``{'proposal': None}`` for a scenario that
+    has delivered nothing."""
+    entry = proposalRegister.latestForScenario(scenarioId)
+    if entry is None:
+        return {'proposal': None, 'changedSince': []}
+    return {'proposal': {'proposalId': entry['proposalId'], 'exportedAt': entry['exportedAt'],
+                         'exportedBy': entry['exportedBy'], 'delivered': entry['delivered']},
+            'changedSince': constructionParameters.changedSince(entry)}
 
 
 # --------------------------------------------------------------- writes -----

@@ -91,6 +91,13 @@ _LIST_COLUMNS = ('proposalId', 'scenarioId', 'sequence', 'exportedAt', 'exported
 _ITEM_FIELDS = ('productId', 'name', 'assetClass', 'style', 'vehicle',
                 'shareClass', 'source', 'liquidity', 'exposureCurrency',
                 'printedPct', 'notional',
+                # the weight before it was rounded for print (D316): kept for
+                # whoever constructs the portfolio, never printed; None on
+                # anything delivered before it
+                'exactPct',
+                # ISG's tick on the listing it held (D316), which tells one
+                # mandate from another at the same currency and hedging
+                'isg',
                 # the initial allocation's figures, for a private-markets book
                 # (D136); absent - None - on anything delivered before it
                 'initialPct', 'initialNotional',
@@ -182,6 +189,33 @@ def _pinSleeve(category: str, sleeveName, variant: str, key=None):
     return None, None
 
 
+#: what the record keeps of a listing (D316): everything that identifies and
+#: describes it, and - as for the line itself - never a fee, a cost or a yield
+LISTING_KEPT = tuple(f for f in _products.LISTING_FIELDS
+                     if f not in ('productCost', 'feeGroup', 'distributionYield'))
+
+
+def _listingsAtDelivery(item) -> list:
+    """Every listing of a line's product as the catalogue holds it at
+    delivery (D316): each with its facts and the name it goes by, ``held``
+    on the one the line holds, and ``offered`` false on one an answer under
+    a condition set aside. Whoever constructs the portfolio chooses among
+    them; the files name only the one held."""
+    product = _products.get(item.get('productId'))
+    every = _products.modernise(product)['listings'] if product else []
+    held = _products.findListing(product, item) if product else None
+    offered = item.get('listings')
+    out = []
+    for listing in every:
+        kept = {field: listing.get(field) for field in LISTING_KEPT}
+        kept['listing'] = _products.listingLabel(listing, every)
+        kept['held'] = held is not None and _products.sameListing(listing, held)
+        kept['offered'] = (offered is None
+                           or any(_products.sameListing(listing, one) for one in offered))
+        out.append(kept)
+    return out
+
+
 def implementedPicture(model: dict, variant: str, key=None, customSleeves=None) -> list:
     """Picture two: the implemented model, sleeves pinned to their revision,
     products carried by name, and no fee field anywhere. A custom sleeve
@@ -210,7 +244,8 @@ def implementedPicture(model: dict, variant: str, key=None, customSleeves=None) 
             'sleeveId': sleeveId,
             'revision': revision,
             'custom': custom,
-            'items': [{field: item.get(field) for field in _ITEM_FIELDS}
+            'items': [dict({field: item.get(field) for field in _ITEM_FIELDS},
+                           listings=_listingsAtDelivery(item))
                       for item in group.get('items', [])],
         })
     return out
@@ -537,6 +572,20 @@ def getProposal(proposalId: str, session=None):
             group['items'] = [_heldAsNow(item) for item in group.get('items') or []]
         entry['sleeves'] = _sleevesFor(session, proposalId)
         return entry
+
+
+def latestForScenario(scenarioId: str):
+    """The proposal a scenario delivered last, as ``getProposal`` reads it,
+    with ``delivered`` - how many it has delivered - or None for a scenario
+    that has delivered none (D317)."""
+    with dbSession.transaction('register', write=False) as session:
+        rows = session.query(PMGPTProposal.proposalId).filter(
+            PMGPTProposal.scenarioId == scenarioId).order_by(PMGPTProposal.sequence.desc()).all()
+        if not rows:
+            return None
+        entry = getProposal(rows[0].proposalId, session)
+    entry['delivered'] = len(rows)
+    return entry
 
 
 def deck(proposalId: str):

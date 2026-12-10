@@ -68,7 +68,8 @@ from cyrus_pmg.dataModel.sqlAlchemyModel.ptModels import PMGPTAccountRequest
 
 from . import dbSession
 from . import entities as _entities
-from . import fees, mandateCodes, portfolioBenchmarks, products, proposalRegister, restrictions, rules
+from . import (constructionParameters, fees, mandateCodes, portfolioBenchmarks, products, proposalRegister,
+               restrictions, rules)
 from .types import PortfolioKey, ValidationError
 
 # A table from before the current fields is rebuilt into the one above in one
@@ -317,10 +318,21 @@ def smaDetails(entry: dict) -> dict:
     custom = entry.get('customPortfolio')
     cellKey = mandateCodes.keyOf(variant, keyStr=None if custom else entry['baseKey'],
                                  profile=(custom or {}).get('profile'), currency=currency, hedging=hedging)
-    code = mandateCodes.codeFor(cellKey)
+    # the Public Equity sleeve it was delivered with, where the codes are
+    # given by it (D318): the library's own, by its id, or None for a custom
+    # sleeve or none
+    equity = next((p for p in entry.get('sleeves') or [] if p.get('category') == mandateCodes.SLEEVE_CATEGORY), None)
+    code, why = mandateCodes.codeForProposal(cellKey, (equity or {}).get('sleeveId'))
     benchmark, mnemonic, benchmarkFrom = mandateBenchmark(entry)
     problem = ''
-    if code is None:
+    if code is None and why == 'sleeve':
+        held = ('a custom Public Equity sleeve' if equity and equity.get('custom')
+                else 'the Public Equity sleeve {}'.format(equity['sleeve']) if equity and equity.get('sleeve')
+                else 'no Public Equity sleeve')
+        problem = ('No mandate code for {} with {}: Mandate Codes gives these portfolios their code by '
+                   'Public Equity sleeve, and no group names this one. An admin adds it in Account Opening, '
+                   'Mandate Codes.'.format(mandateCodes.cellWords(cellKey), held))
+    elif code is None:
         problem = ('No mandate code for {}: no group in Account Opening, Mandate Codes holds it. An admin '
                    'adds it to a group there.'.format(mandateCodes.cellWords(cellKey)))
     elif not benchmark and custom:
@@ -409,6 +421,9 @@ def lookup(proposalId: str) -> dict:
     if entry is None:
         raise ProposalNotFound(proposalId)
     return {'proposal': proposalSummary(entry), 'requests': forProposal(proposalId),
+            # what has changed since it was delivered that bears on trading
+            # it (D317)
+            'changedSince': constructionParameters.changedSince(entry),
             # the list on offer now, so a change the desk confirmed shows at
             # the next lookup (D203)
             'restrictions': restrictions.served()}

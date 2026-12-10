@@ -500,7 +500,7 @@ def test_the_new_routes_are_admin_only_and_the_count_is_thirty_seven():
     # the asset class order's two (D240); the implementation types' two (D241); FX hedging's two (D244),
     # its write gone again (D261); the construction conditions' four (D264); a type's rename (D287);
     # the seed files (D295); a sleeve's editions renamed together (D313)
-    assert len(found) == 111
+    assert len(found) == 113
     assert 'requireAdmin' in found[('/scenario/repository/construction-conditions', ('PUT',))]
     assert 'requireAdmin' in found[('/scenario/repository/sleeves/{sleeveId}/rename', ('POST',))]
     assert ('/scenario/repository/mandates/import', ('POST',)) not in found

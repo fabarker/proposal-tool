@@ -94,6 +94,10 @@
   <!-- Host convention: every page surfaces API errors here. -->
   <div id="alertArea"></div>
 
+  <!-- A scenario opened again after it delivered a proposal, where the
+       sleeves or products that proposal holds have changed since. -->
+  <div class="since-note" id="deliveredNote" role="status" hidden></div>
+
   <!-- Schema failure: the page cannot render without field options, so this
        replaces everything until Retry succeeds (spec 10.3). -->
   <!-- The service is not answering and there is nothing cached to show, so

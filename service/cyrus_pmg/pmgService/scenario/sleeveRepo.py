@@ -1058,6 +1058,19 @@ def sleeveExists(category: str, name, variant: str, key=None, entity=None) -> bo
     return any(s['name'] == name for s in listSleeves(category, variant, key, entity))
 
 
+def sleevesOf(category: str) -> dict:
+    """{id: {name, live, types}} for every sleeve of *category*, the ones
+    taken out of the library too: what a mandate code group naming a sleeve
+    reads it by (D318). Its name is the one it goes by now, so a sleeve
+    renamed is the same sleeve."""
+    held = PMGPTSleeve
+    with dbSession.transaction('library', write=False) as session:
+        rows = session.query(held.id, held.name, held.variant, held.deletedAt).filter(
+            held.category == category).order_by(held.id).all()
+    return {row.id: {'name': row.name, 'live': not row.deletedAt, 'types': typesOf(row.variant)}
+            for row in rows}
+
+
 def listAll(variant: str = None) -> list:
     """Every live sleeve, broken ones included, for the console and the census."""
     with dbSession.transaction('library', write=False) as session:
@@ -2120,10 +2133,17 @@ def _importInto(session, rows, replace, user, strict, action='imported', ruleRow
     stamp = _now()
     held = PMGPTSleeve
     if replace:
-        # 'clears the library first' means exactly that, and no more: the
-        # sleeves leave the library the same way a hand delete takes them
-        # out, each recording its own final state, none of them destroyed
+        # 'clears the library first' means every sleeve the file does not
+        # hold leaves it, the way a hand delete takes one out, recording its
+        # own final state, none of them destroyed. One the file holds - the
+        # same types, category, name and edition - stays the sleeve it was,
+        # its id and its history unbroken, and takes the file's products
+        # and rules as its next version (D318): a proposal, or a mandate
+        # code group, that names it still names it.
+        inFile = set(order)
         for row in _sleeveRows(session):
+            if (row['variant'], row['category'], row['name'], row['label']) in inFile:
+                continue
             _setSleeve(session, row['id'], deletedBy=user, deletedAt=stamp)
             _recordHistory(session, row['id'], 'deleted', row['variant'], row['category'],
                            row['name'], row['note'],
@@ -2151,6 +2171,12 @@ def _importInto(session, rows, replace, user, strict, action='imported', ruleRow
                                           name, category, typesLabel(variant)))
         if existing is not None:
             sleeveId = existing
+            # the same products and rules: nothing changed, so no new
+            # version - a proposal holding it has not been moved past (D318)
+            if [tuple(p) for p in _held(_productRows(session, sleeveId))] == \
+                    [(p[0], float(p[1]), p[2] if len(p) > 2 else '') for p in cleaned] \
+                    and _ruleRows(session, sleeveId) == rules:
+                continue
             _setSleeve(session, sleeveId, updatedBy=user, updatedAt=stamp)
         else:
             sleeveId = _addSleeve(session, variant=variant, category=category, name=name, label=label,

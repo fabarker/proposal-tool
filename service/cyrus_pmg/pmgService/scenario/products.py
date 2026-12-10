@@ -1526,6 +1526,18 @@ def _sameListing(a, b) -> bool:
     return not any(not _same(a.get(f), b.get(f)) for f in LISTING_FIELDS)
 
 
+def sameListing(a, b) -> bool:
+    """Whether two listings carry the same value in every field."""
+    return _sameListing(a, b)
+
+
+def sameKey(a, b, sma) -> bool:
+    """Whether two listings are the same one of their product's - an SMA's
+    by mandate code, currency and hedging, a fund's by share class, exchange
+    and issue currency - whatever else about them differs."""
+    return _listingKey(a, sma) == _listingKey(b, sma)
+
+
 def _hedging(value, isg, record, sma, key, isgKey, where):
     """A listing's hedging as stored (D224): (the proportion hedged, a
     percentage from 0 to 100 or None for not said; ISG's tick, 'Yes' or '').

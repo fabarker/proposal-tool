@@ -88,10 +88,10 @@ def test_before_a_save_pmg_esg_takes_g3_and_everything_else_7l(store):
     assert at(ESG, 'Custom', 'All Equity', 'EUR', 'Equity Not Hedged') == 'G3'
     assert at(MA, 'Full', 'Moderate', 'USD', 'Hedged') == '7L'
     assert at('US Onshore', 'Custom', 'LowVol', 'CHF', 'Hedged') == '7L'
-    assert mandateCodes.gaps() == {'noCode': []}
+    assert mandateCodes.gaps() == {'noCode': [], 'noSleeveCode': []}
     assert mandateCodes.history() == [], 'a read never writes'
-    assert mandateCodes.exportRows() == [HEAD, ['PMG ESG', 'G3', ESG, 'All', 'All', 'All', 'All'],
-                                         ['Everything else', '7L', 'All', 'All', 'All', 'All', 'All']]
+    assert mandateCodes.exportRows() == [HEAD, ['PMG ESG', 'G3', ESG, 'All', 'All', 'All', 'All', 'All'],
+                                         ['Everything else', '7L', 'All', 'All', 'All', 'All', 'All', 'All']]
 
 
 def test_the_first_group_that_holds_a_portfolio_gives_its_code(store):
@@ -158,8 +158,10 @@ def test_a_file_a_row_a_group_in_order(store, tmp_path):
     assert top['action'] == 'imported' and top['note'] == 'Loaded codes.csv' and top['current']
     # the export loads back with nothing to do
     out = mandateCodes.exportRows()
-    assert out[0] == HEAD and out[3] == ['Multi-Asset Full', 'MA-F', MA, 'Full, Full ex-RA', 'Low Vol, Moderate-Aggressive',
-                                         'All', 'All']
+    # the Public Equity sleeve column comes last, All where a group names none (D318)
+    assert out[0] == HEAD and HEAD[-1] == 'PublicEquitySleeve'
+    assert out[3] == ['Multi-Asset Full', 'MA-F', MA, 'Full, Full ex-RA', 'Low Vol, Moderate-Aggressive',
+                      'All', 'All', 'All']
     again = mandateCodes.preview('again.csv', _upload(tmp_path, out, 'again.csv'))
     assert again['problems'] == [] and again['changed'] == 0
     feed = [e for e in repositoryFeed.activity(limit=50)['entries'] if e['area'] == 'mandateCodes']
@@ -319,17 +321,37 @@ def test_the_console_mirrors_which_group_gives_a_portfolio_its_code():
     def fn(name):
         start = source.index('function ' + name + '(')
         return source[start:source.index('\n}\n', start)] + '\n}\n'
+    # one group names Public Equity sleeves (D318): the console reads those
+    # portfolios by sleeve, as the server does
+    sleeveRepo.describe()
+    library = mandateCodes._library()
+    choices = mandateCodes.families(library)
+    named = next(f for f in choices if ESG in f['types'])
     groups = [_group('GBP Core', 'A', types=[MA], forms=['Core'], currencies=['GBP']),
+              dict(_group('ESG by sleeve', 'G9', types=[ESG]), sleeves=[named['id']]),
               _group('ESG', 'G3', types=[ESG]), _group('Rest', '7L', risks=['Moderate'])]
     cells = mandateCodes.cells()
-    script = ('var AOC_DIMS = %s; var aoc = { draft: %s, data: { _cells: %s } };\n' % (
-        json.dumps(list(mandateCodes.GROUP_DIMENSIONS)), json.dumps(groups), json.dumps(cells))
-        + fn('aocAllCells') + fn('aocGroups') + fn('aocHolds') + fn('aocResolved') + '''
-var r = aocResolved(), out = {};
+    data = {'_cells': cells,
+            'options': {'sleeves': [{'value': f['id'], 'label': f['name'], 'types': f['types']} for f in choices]},
+            'sleevesByType': {t: mandateCodes._sleevesUnder(t, library) for t in mandateCodes.types()}}
+    script = ('var AOC_DIMS = %s; var aoc = { draft: %s, data: %s };\n' % (
+        json.dumps(list(mandateCodes.GROUP_DIMENSIONS)), json.dumps(groups), json.dumps(data))
+        + fn('aocAllCells') + fn('aocGroups') + fn('aocHolds') + fn('aocNamed') + fn('aocResolved') + '''
+var r = aocResolved(), out = {}, by = {};
 Object.keys(r.given).forEach(function (k) { out[k] = aoc.draft[r.given[k]].code; });
-process.stdout.write(JSON.stringify({ codes: out, counts: r.counts }));
+Object.keys(r.bySleeve).forEach(function (k) {
+  by[k] = {};
+  Object.keys(r.bySleeve[k]).forEach(function (s) { var n = r.bySleeve[k][s]; by[k][s] = n === -1 ? null : n; });
+});
+process.stdout.write(JSON.stringify({ codes: out, bySleeve: by, counts: r.counts }));
 ''')
     got = json.loads(subprocess.run([node, '-e', script], capture_output=True, text=True, check=True).stdout)
     given = mandateCodes.resolve(groups)
+    bySleeve = mandateCodes.resolveSleeves(groups, library)
     assert got['codes'] == {k: groups[n]['code'] for k, n in given.items()}
-    assert [c['gives'] for c in got['counts']] == [sum(1 for n in given.values() if n == i) for i in range(3)]
+    assert got['bySleeve'] == bySleeve and bySleeve
+    server = mandateCodes._given(groups, given, bySleeve, library)
+    assert got['counts'] == server
+    # the group of All below the sleeve group gives nothing: every ESG
+    # portfolio is decided by its sleeve
+    assert server[2]['gives'] == 0

@@ -4562,6 +4562,8 @@ async function exportProposal() {
     link.remove();
     window.setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
     exporting.status = 'idle';
+    /* what the page shows is what was just delivered (D317) */
+    App.delivered();
     App.announce('polite', 'Proposal downloaded: the workbook and the presentation.');
   } catch (err) {
     exporting.status = 'error';

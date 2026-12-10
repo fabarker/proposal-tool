@@ -42,6 +42,15 @@ row naming more winning - is still read, each row a group, the ones naming
 more first. Every change is a revision with who, when, an optional note and
 what moved, and an earlier revision can be put back.
 
+A group may also name the PUBLIC EQUITY SLEEVES it holds (D318): it then
+gives its code only to a proposal whose Public Equity sleeve is one of them,
+read by the sleeve itself, so a sleeve renamed is still named. A portfolio
+some such group holds takes its code by its sleeve or not at all: where a
+group of All sleeves is reached after a group naming sleeves held it, the
+proposal has no code, and its account opening request waits for a group
+that names its sleeve - a custom sleeve, or none, included. A portfolio no
+such group holds takes its code as before.
+
 Storage. The ``PMGPTPolicy`` and ``PMGPTPolicyHistory`` tables (policyStore)
 under the kind 'mandateCodes' and the one scope '*', the groups in order. A
 revision from before groups holds each portfolio's code under its key - an
@@ -86,19 +95,25 @@ GROUP_DIMENSIONS = ('types', 'forms', 'risks', 'currencies', 'hedgings')
 _WORDS = {'types': 'implementation types', 'forms': 'allocations', 'risks': 'risk levels',
           'currencies': 'currencies', 'hedgings': 'hedging policies'}
 _ALL_WORDS = {d: 'All ' + w for d, w in _WORDS.items()}
+#: the category whose sleeve a group may name (D318), and the words for it
+SLEEVE_CATEGORY = 'Public Equity'
+SLEEVES = 'sleeves'
+_WORDS_SLEEVES = 'Public Equity sleeves'
 #: the groups before the first save: the desk's two codes
 SEED = ({'name': 'PMG ESG', 'code': 'G3', 'types': ['PMG ESG']},
         {'name': 'Everything else', 'code': '7L'})
 #: the file's columns, in the order an export writes them, matched by name
 #: whatever the case or spacing
-COLUMNS = ('Group', 'MandateCode', 'ImplementationType', 'AllocationType', 'RiskLevel', 'Currency', 'Hedging')
+COLUMNS = ('Group', 'MandateCode', 'ImplementationType', 'AllocationType', 'RiskLevel', 'Currency', 'Hedging',
+           'PublicEquitySleeve')
 _HEADS = {'group': 'name', 'groupname': 'name', 'name': 'name',
           'implementationtype': 'type', 'implementation': 'type', 'type': 'type', 'variant': 'type',
           'currency': 'currency', 'basecurrency': 'currency', 'ccy': 'currency',
           'risklevel': 'risk', 'risk': 'risk', 'riskprofile': 'risk',
           'allocationtype': 'form', 'allocation': 'form',
           'hedging': 'hedging', 'hedgingpolicy': 'hedging', 'currencyhedgingpolicy': 'hedging',
-          'mandatecode': 'code', 'code': 'code'}
+          'mandatecode': 'code', 'code': 'code',
+          'publicequitysleeve': 'sleeve', 'publicequitysleeves': 'sleeve', 'sleeve': 'sleeve', 'sleeves': 'sleeve'}
 _COLUMN_OF = {'name': 'Group', 'code': 'MandateCode', 'type': 'ImplementationType', 'form': 'AllocationType',
               'risk': 'RiskLevel', 'currency': 'Currency', 'hedging': 'Hedging'}
 #: what a file in the layout before groups must have: a row a portfolio
@@ -268,15 +283,103 @@ def holds(group, key) -> bool:
     return not any(group.get(d) and parts[at] not in group[d] for at, d in enumerate(GROUP_DIMENSIONS))
 
 
+# ------------------------------------------------- by Public Equity sleeve ---
+
+def _library() -> dict:
+    """{id: {name, live, types}} for every Public Equity sleeve, removed ones
+    too; {} where there is no library to read."""
+    try:
+        return sleeveRepo.sleevesOf(SLEEVE_CATEGORY)
+    except Exception:                          # noqa: BLE001 - no library yet
+        return {}
+
+
+def families(library=None) -> list:
+    """The Public Equity sleeves a group may name, one a name, in the
+    library's order: [{id, name, types}], *id* the first live sleeve of that
+    name - several sleeves of a name under different types are one choice."""
+    library = _library() if library is None else library
+    out, at = [], {}
+    for sleeveId, s in library.items():
+        if not s['live']:
+            continue
+        held = at.get(s['name'])
+        if held is None:
+            at[s['name']] = held = {'id': sleeveId, 'name': s['name'], 'types': []}
+            out.append(held)
+        held['types'] += [t for t in s['types'] if t not in held['types']]
+    return out
+
+
+def _named(group, library) -> set:
+    """The names of the sleeves a group names, as they go by now."""
+    return {library[i]['name'] for i in group.get(SLEEVES) or [] if i in library}
+
+
+def _sleevesHold(group, key) -> bool:
+    return bool(group.get(SLEEVES)) and holds(group, key)
+
+
+def _byName(groups, key, name, library) -> int:
+    """The group that gives the portfolio at *key* with the Public Equity
+    sleeve called *name* (None for a custom sleeve, or none) its code, or
+    None: the first group holding it that names that sleeve - unless a group
+    of All sleeves comes first after one naming sleeves held it."""
+    named = False
+    for n, group in enumerate(groups):
+        if not holds(group, key):
+            continue
+        if group.get(SLEEVES):
+            named = True
+            if name is not None and name in _named(group, library):
+                return n
+            continue
+        return None if named else n
+    return None
+
+
+def decided(groups, key) -> bool:
+    """Whether the portfolio at *key* takes its code by its Public Equity
+    sleeve: some group naming sleeves holds it."""
+    return any(_sleevesHold(g, key) for g in groups)
+
+
 def resolve(groups) -> dict:
     """{cell: index of the group that gives it its code}: the first group
-    that holds it, for every portfolio on offer that one holds."""
+    that holds it, for every portfolio on offer that one holds and that
+    takes its code by its portfolio alone."""
     out = {}
     for key in cells():
+        if decided(groups, key):
+            continue
         for n, group in enumerate(groups):
             if holds(group, key):
                 out[key] = n
                 break
+    return out
+
+
+def _sleevesUnder(variant, library) -> list:
+    """The names of the Public Equity sleeves offered under *variant*."""
+    return [f['name'] for f in families(library) if variant in f['types']]
+
+
+def resolveSleeves(groups, library=None) -> dict:
+    """{cell: {sleeve name: index of the group that gives it, or None}} for
+    every portfolio that takes its code by its sleeve, each Public Equity
+    sleeve offered under its type."""
+    if not any(g.get(SLEEVES) for g in groups):
+        return {}
+    library = _library() if library is None else library
+    under = {}
+    out = {}
+    for key in cells():
+        if not decided(groups, key):
+            continue
+        variant = key.split('|')[0]
+        if variant not in under:
+            under[variant] = _sleevesUnder(variant, library)
+        out[key] = {name: _byName(groups, key, name, library) for name in under[variant]}
     return out
 
 
@@ -285,14 +388,32 @@ def _codesOf(groups, given=None) -> dict:
     return {key: groups[n]['code'] for key, n in given.items()}
 
 
-def _given(groups, given=None) -> list:
-    """How many portfolios each group gives their code, and how many it
-    holds that a group above it takes: [{gives, holds}]."""
+def _sleeveCodesOf(groups, bySleeve) -> dict:
+    return {key: {name: (groups[n]['code'] if n is not None else None) for name, n in names.items()}
+            for key, names in bySleeve.items()}
+
+
+def _given(groups, given=None, bySleeve=None, library=None) -> list:
+    """How many portfolios - a portfolio and a sleeve, where it takes its
+    code by its sleeve - each group gives their code, and how many it holds
+    that a group above it takes: [{gives, holds}]."""
+    library = _library() if library is None and any(g.get(SLEEVES) for g in groups) else (library or {})
     given = resolve(groups) if given is None else given
+    bySleeve = resolveSleeves(groups, library) if bySleeve is None else bySleeve
     out = [{'gives': 0, 'holds': 0} for _ in groups]
     for n in given.values():
         out[n]['gives'] += 1
+    for names in bySleeve.values():
+        for n in names.values():
+            if n is not None:
+                out[n]['gives'] += 1
     for key in cells():
+        if key in bySleeve:
+            for name in bySleeve[key]:
+                for n, group in enumerate(groups):
+                    if holds(group, key) and (not group.get(SLEEVES) or name in _named(group, library)):
+                        out[n]['holds'] += 1
+            continue
         for n, group in enumerate(groups):
             if holds(group, key):
                 out[n]['holds'] += 1
@@ -305,9 +426,19 @@ def _dimWords(dim, values) -> str:
     return ', '.join(_label(dim, v) for v in values)
 
 
-def groupWords(group) -> str:
-    """A group as a history line shows it: 'PMG ESG · All allocations · ...'."""
-    return ' · '.join(_dimWords(d, group.get(d)) for d in GROUP_DIMENSIONS)
+def _sleeveWords(ids, library=None) -> str:
+    library = _library() if library is None else library
+    return ', '.join('{}{}'.format(library[i]['name'], '' if library[i]['live'] else ' (removed)')
+                     if i in library else 'sleeve {} (removed)'.format(i) for i in ids)
+
+
+def groupWords(group, library=None) -> str:
+    """A group as a history line shows it: 'PMG ESG · All allocations · ...',
+    and the Public Equity sleeves it names, where it names any."""
+    words = ' · '.join(_dimWords(d, group.get(d)) for d in GROUP_DIMENSIONS)
+    if group.get(SLEEVES):
+        words += ' · Public Equity sleeve ' + _sleeveWords(group[SLEEVES], library)
+    return words
 
 
 # --------------------------------------------------------------- storage ---
@@ -329,8 +460,9 @@ def _parse(text) -> dict:
     groups - the portfolios it gave a code, as groups (``_fromCodes``)."""
     body = json.loads(text) if isinstance(text, str) else (text or {})
     if isinstance(body.get('groups'), list):
-        return {'groups': [{'name': str(g.get('name') or ''), 'code': str(g.get('code') or ''),
-                            **{d: [str(v) for v in g.get(d) or []] for d in GROUP_DIMENSIONS}}
+        return {'groups': [dict({'name': str(g.get('name') or ''), 'code': str(g.get('code') or ''),
+                                 **{d: [str(v) for v in g.get(d) or []] for d in GROUP_DIMENSIONS}},
+                                **({SLEEVES: [int(v) for v in g[SLEEVES]]} if g.get(SLEEVES) else {}))
                            for g in body['groups'] if isinstance(g, dict)]}
     codes = {k: _code(v) for k, v in (body.get('codes') or {}).items()}
     return {'groups': _fromCodes({k: codes[k] for k in cells() if codes.get(k)})}
@@ -392,8 +524,12 @@ _seedTable = None
 
 
 def _table(groups, **stamp) -> dict:
+    library = _library() if any(g.get(SLEEVES) for g in groups) else {}
     given = resolve(groups)
-    return dict({'groups': groups, 'codes': _codesOf(groups, given), 'given': _given(groups, given)}, **stamp)
+    bySleeve = resolveSleeves(groups, library)
+    return dict({'groups': groups, 'codes': _codesOf(groups, given),
+                 'bySleeve': _sleeveCodesOf(groups, bySleeve),
+                 'given': _given(groups, given, bySleeve, library)}, **stamp)
 
 
 def _stored():
@@ -422,8 +558,11 @@ def _stored():
 
 
 def _copy(table) -> dict:
-    return dict(table, groups=[dict(g, **{d: list(g[d]) for d in GROUP_DIMENSIONS}) for g in table['groups']],
-                codes=dict(table['codes']), given=[dict(x) for x in table['given']])
+    return dict(table, groups=[dict(g, **{d: list(g[d]) for d in GROUP_DIMENSIONS},
+                                    **({SLEEVES: list(g[SLEEVES])} if g.get(SLEEVES) else {}))
+                               for g in table['groups']],
+                codes=dict(table['codes']), bySleeve={k: dict(v) for k, v in table.get('bySleeve', {}).items()},
+                given=[dict(x) for x in table['given']])
 
 
 def current() -> dict:
@@ -446,10 +585,40 @@ def codeFor(cellKey, table=None):
     return table['codes'].get(cellKey) or None
 
 
-def gaps(table=None) -> dict:
-    """{noCode: [cell]}: the portfolios on offer no group holds."""
+def codeForProposal(cellKey, sleeveId=None, table=None) -> tuple:
+    """(the code, None) for a proposal at *cellKey* holding the Public Equity
+    sleeve *sleeveId* (None for a custom sleeve, or none), or (None, why):
+    'portfolio' where no group holds the portfolio, 'sleeve' where it takes
+    its code by its sleeve and no group names that one (D318). The sleeve is
+    read as it goes by now, so one renamed since is still named; one taken
+    out of the library is read by its last name."""
     table = current() if table is None else table
-    return {'noCode': [c for c in cells() if not table['codes'].get(c)]}
+    groups = table['groups']
+    if not decided(groups, cellKey):
+        code = table['codes'].get(cellKey) or None
+        return (code, None) if code else (None, 'portfolio')
+    library = _library()
+    held = library.get(sleeveId) if sleeveId is not None else None
+    for n, group in enumerate(groups):
+        if not holds(group, cellKey):
+            continue
+        if group.get(SLEEVES):
+            if held is not None and (sleeveId in group[SLEEVES] or held['name'] in _named(group, library)):
+                return group['code'], None
+            continue
+        break
+    return None, 'sleeve'
+
+
+def gaps(table=None) -> dict:
+    """{noCode: [cell], noSleeveCode: [{cell, sleeve}]}: the portfolios on
+    offer no group holds, and the Public Equity sleeves offered with a
+    portfolio that takes its code by its sleeve that no group names."""
+    table = current() if table is None else table
+    bySleeve = table.get('bySleeve') or {}
+    return {'noCode': [c for c in cells() if c not in bySleeve and not table['codes'].get(c)],
+            'noSleeveCode': [{'cell': c, 'sleeve': name} for c in cells() if c in bySleeve
+                             for name, code in bySleeve[c].items() if not code]}
 
 
 # ------------------------------------------------------------ the groups ---
@@ -485,6 +654,35 @@ def _chosen(dim, given, field, where, opts) -> list:
     return [] if len(out) == len(allowed) else out
 
 
+def _chosenSleeves(given, field, where, library=None) -> list:
+    """The Public Equity sleeves a group names, as stored: each by the id of
+    the first live sleeve of its name, in the library's order, or [] for
+    All. A sleeve taken out of the library is refused, naming it."""
+    if given is None or given == '' or given == ALL or given == []:
+        return []
+    if not isinstance(given, list):
+        given = [given]
+    library = _library() if library is None else library
+    first = {f['name']: f['id'] for f in families(library)}
+    picked = set()
+    for value in given:
+        if value == ALL:
+            return []
+        try:
+            sleeveId = int(value)
+        except (TypeError, ValueError):
+            raise ValidationError(field, '{}: {!r} is not a Public Equity sleeve.'.format(where, value))
+        held = library.get(sleeveId)
+        if held is None:
+            raise ValidationError(field, '{}: there is no Public Equity sleeve {}.'.format(where, sleeveId))
+        if held['name'] not in first:
+            raise ValidationError(field, '{} names {}, which has been taken out of the library: choose '
+                                  'again.'.format(where, held['name']))
+        picked.add(first[held['name']])
+    order = [f['id'] for f in families(library)]
+    return [i for i in order if i in picked]
+
+
 def _idle(groups) -> list:
     """[(index, words)] for each group that gives no portfolio its code."""
     counts = _given(groups)
@@ -495,7 +693,8 @@ def _idle(groups) -> list:
         if not count['holds']:
             out.append((n, '{} holds no portfolio on offer: choose again, or take it off.'.format(group['name'])))
             continue
-        above = next(g['name'] for g in groups[:n] if any(holds(g, k) and holds(group, k) for k in cells()))
+        above = next((g['name'] for g in groups[:n] if any(holds(g, k) and holds(group, k) for k in cells())),
+                     'a group above it')
         out.append((n, 'Every portfolio {} holds is taken by a group above it, {}: move it up, or take it '
                        'off.'.format(group['name'], above)))
     return out
@@ -532,6 +731,9 @@ def normalise(body) -> dict:
         group = {'name': name, 'code': code}
         for dim in GROUP_DIMENSIONS:
             group[dim] = _chosen(dim, raw.get(dim), 'group{}{}'.format(n, dim), name, opts)
+        sleeves = _chosenSleeves(raw.get(SLEEVES), 'group{}{}'.format(n, SLEEVES), name)
+        if sleeves:
+            group[SLEEVES] = sleeves
         out.append(group)
     idle = _idle(out)
     if idle:
@@ -627,6 +829,8 @@ def readFile(name, content) -> dict:
     if missing:
         raise ValidationError('file', '{}: missing column(s) {}.'.format(name, ', '.join(missing)))
     pickers = {d: _picker(d) for d in GROUP_DIMENSIONS}
+    library = _library() if 'sleeve' in at else {}
+    sleeveIds = {_squash(f['name']): f['id'] for f in families(library)}
     groups, problems, count, names = [], [], 0, {}
 
     def field(row, key):
@@ -651,6 +855,18 @@ def readFile(name, content) -> dict:
             bad += ['{} "{}" is not one the table takes'.format(_COLUMN_OF[_DIM_FIELD[dim]], _text(w))
                     for w, p in said[dim] if p is None]
             chosen[dim] = [] if ALL in picked else [p for p in picked if p is not None]
+        # the Public Equity sleeves it names, by name (D318)
+        sleeves = []
+        if not before:
+            said = [w for w in re.split(r'[,;\n]', _text(field(row, 'sleeve'))) if w.strip()]
+            if not any(_squash(w) == 'all' for w in said):
+                for w in said:
+                    sleeveId = sleeveIds.get(_squash(w))
+                    if sleeveId is None:
+                        bad.append('PublicEquitySleeve "{}" is not a Public Equity sleeve in the '
+                                   'library'.format(_text(w)))
+                    elif sleeveId not in sleeves:
+                        sleeves.append(sleeveId)
         if bad:
             problems.append('{}: {}.'.format(where, '; '.join(bad)))
             continue
@@ -672,6 +888,9 @@ def readFile(name, content) -> dict:
             problems.append('{}: no Group name.'.format(where))
             continue
         group = dict({'name': label, 'code': code, 'row': n}, **chosen)
+        if sleeves:
+            order = [f['id'] for f in families(library)]
+            group[SLEEVES] = [i for i in order if i in sleeves]
         held = names.get(label.lower())
         if held is not None:
             if before and held['code'] == code:
@@ -699,7 +918,8 @@ def readFile(name, content) -> dict:
                             a['row'], b['row'], cellWords(both), a['code'], b['code']))
     if count == 0:
         problems.append('{} holds no rows.'.format(name))
-    table = {'groups': [{k: g[k] for k in ('name', 'code') + GROUP_DIMENSIONS} for g in groups]}
+    table = {'groups': [dict({k: g[k] for k in ('name', 'code') + GROUP_DIMENSIONS},
+                             **({SLEEVES: g[SLEEVES]} if g.get(SLEEVES) else {})) for g in groups]}
     for n, words in _idle(table['groups']):
         problems.append('Row {}: {}'.format(groups[n]['row'], words))
     return {'name': name, 'table': table, 'rows': count, 'problems': problems, 'before': before,
@@ -711,13 +931,14 @@ def _changes(before, after) -> list:
     group that came, went or changed, their order, and how many portfolios
     take another code."""
     was, now = before['groups'], after['groups']
+    library = _library() if any(g.get(SLEEVES) for g in was + now) else {}
     wasBy = {g['name'].lower(): g for g in was}
     nowBy = {g['name'].lower(): g for g in now}
     out = []
     for g in now:
         old = wasBy.get(g['name'].lower())
         if old is None:
-            out.append('Group {} added: {} · {}'.format(g['name'], g['code'], groupWords(g)))
+            out.append('Group {} added: {} · {}'.format(g['name'], g['code'], groupWords(g, library)))
             continue
         if old['name'] != g['name']:
             out.append('Group {} renamed {}'.format(old['name'], g['name']))
@@ -727,16 +948,30 @@ def _changes(before, after) -> list:
             if list(old[dim]) != list(g[dim]):
                 out.append('{}: {} {} → {}'.format(g['name'], _WORDS[dim], _dimWords(dim, old[dim]),
                                                   _dimWords(dim, g[dim])))
+        if list(old.get(SLEEVES) or []) != list(g.get(SLEEVES) or []):
+            out.append('{}: {} {} → {}'.format(
+                g['name'], _WORDS_SLEEVES,
+                _sleeveWords(old[SLEEVES], library) if old.get(SLEEVES) else 'All ' + _WORDS_SLEEVES,
+                _sleeveWords(g[SLEEVES], library) if g.get(SLEEVES) else 'All ' + _WORDS_SLEEVES))
     for g in was:
         if g['name'].lower() not in nowBy:
-            out.append('Group {} taken off ({} · {})'.format(g['name'], g['code'], groupWords(g)))
+            out.append('Group {} taken off ({} · {})'.format(g['name'], g['code'], groupWords(g, library)))
     shared = [g['name'].lower() for g in was if g['name'].lower() in nowBy]
     order = [g['name'].lower() for g in now if g['name'].lower() in wasBy]
     if shared != order:
         out.append('Group order: {} → {}'.format(', then '.join(g['name'] for g in was),
                                                   ', then '.join(g['name'] for g in now)))
     a, b = _codesOf(was), _codesOf(now)
-    moved = sum(1 for c in cells() if a.get(c) != b.get(c))
+    sa = _sleeveCodesOf(was, resolveSleeves(was, library))
+    sb = _sleeveCodesOf(now, resolveSleeves(now, library))
+    moved = 0
+    for c in cells():
+        if c in sa or c in sb:
+            names = set(sa.get(c, {})) | set(sb.get(c, {}))
+            moved += sum(1 for name in names
+                         if sa.get(c, {}).get(name, a.get(c)) != sb.get(c, {}).get(name, b.get(c)))
+        elif a.get(c) != b.get(c):
+            moved += 1
     if moved:
         out.append('{} portfolio{} take{} another code'.format(moved, '' if moved == 1 else 's',
                                                               's' if moved == 1 else ''))
@@ -759,7 +994,8 @@ def preview(name, content) -> dict:
             'before': read['before'], 'benchmarkColumn': read['benchmarkColumn'],
             'groups': len(read['table']['groups']), 'cells': len(table['codes']),
             'changes': _summary(changes), 'changed': len(changes),
-            'noCode': len(gaps(table)['noCode']), 'base': now['revision']}
+            'noCode': len(gaps(table)['noCode']), 'noSleeveCode': len(gaps(table)['noSleeveCode']),
+            'base': now['revision']}
 
 
 # ------------------------------------------------------------ the record ---
@@ -881,8 +1117,15 @@ def revert(revision, note='', user='', base=None) -> dict:
             raise ValidationError('revision', 'There is no revision {} of the mandate codes.'.format(number))
         body = _parse(row['body'])
     opts = options()
-    body = {'groups': [dict(g, **{d: [v for v in g[d] if v in opts[d]] for d in GROUP_DIMENSIONS})
-                       for g in body['groups']]}
+    library = _library()
+    live = {f['name']: f['id'] for f in families(library)}
+
+    def stillThere(ids):
+        # a sleeve taken out of the library since is left out; one renamed
+        # is the sleeve it was (D318)
+        return [live[library[i]['name']] for i in ids or [] if i in library and library[i]['name'] in live]
+    body = {'groups': [dict(g, **{d: [v for v in g[d] if v in opts[d]] for d in GROUP_DIMENSIONS},
+                            **{SLEEVES: stillThere(g.get(SLEEVES))}) for g in body['groups']]}
     return _put(normalise(body), 'reverted', note or 'Restored revision {}'.format(number), user, base)
 
 
@@ -890,9 +1133,12 @@ def exportRows() -> list:
     """The groups in force as the file they load from: the header, then a
     row a group, in order."""
     out = [list(COLUMNS)]
-    for g in current()['groups']:
+    groups = current()['groups']
+    library = _library() if any(g.get(SLEEVES) for g in groups) else {}
+    for g in groups:
         out.append([g['name'], g['code']] + [', '.join(_label(d, v) if d == 'risks' else v for v in g[d]) or ALL
-                                             for d in GROUP_DIMENSIONS])
+                                             for d in GROUP_DIMENSIONS]
+                   + [', '.join(library[i]['name'] for i in g.get(SLEEVES) or [] if i in library) or ALL])
     return out
 
 
@@ -909,7 +1155,7 @@ def exportWorkbook() -> bytes:
     for c in sheet[1]:
         c.font = Font(bold=True, color='FFFFFF')
         c.fill = PatternFill('solid', fgColor='0B2545')
-    for letter, width in zip('ABCDEFG', (28, 16, 30, 30, 30, 16, 30)):
+    for letter, width in zip('ABCDEFGH', (28, 16, 30, 30, 30, 16, 30, 34)):
         sheet.column_dimensions[letter].width = width
     for row in sheet.iter_rows(min_row=2):
         for c in row:
@@ -926,7 +1172,19 @@ def describe() -> dict:
     table = current()
     gap = gaps(table)
     opts = options()
+    library = _library()
+    choices = families(library)
+    # a sleeve a group names that has been taken out of the library since is
+    # shown by its last name, so the group says what it holds
+    shown = {f['id'] for f in choices}
+    gone = [{'value': i, 'label': library[i]['name'] + ' (removed)' if i in library else 'sleeve {} (removed)'.format(i),
+             'types': [], 'removed': True}
+            for g in table['groups'] for i in g.get(SLEEVES) or [] if i not in shown]
+    sleeveOptions = [{'value': f['id'], 'label': f['name'], 'types': f['types']} for f in choices] + gone
     return dict(table, layout=layout(), hedgings=hedgings(), currencies=list(CURRENCIES),
-                options={d: [{'value': v, 'label': _label(d, v)} for v in opts[d]] for d in GROUP_DIMENSIONS},
+                options=dict({d: [{'value': v, 'label': _label(d, v)} for v in opts[d]] for d in GROUP_DIMENSIONS},
+                             **{SLEEVES: sleeveOptions}),
+                sleevesByType={t: _sleevesUnder(t, library) for t in types()},
+                sleeveCategory=SLEEVE_CATEGORY,
                 seed=_seeded(), gaps=gap, cells=len(cells()), codeMax=CODE_MAX, nameMax=NAME_MAX,
                 groupsMax=GROUPS_MAX, noteMax=NOTE_MAX)

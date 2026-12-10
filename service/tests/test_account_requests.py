@@ -149,7 +149,8 @@ def test_under_pmg_esg_the_custody_platform_is_the_scenarios_custodian_and_fixed
     assert dashboardRouter.lookupProposal(uid)['proposal']['custodyPlatform'] == 'GSI'
     sent = _payload(uid, custodyPlatform='External COD', custodianName='Pictet')
     from cyrus_pmg.pmgService.scenario import mandateCodes
-    monkeypatch.setattr(mandateCodes, 'codeFor', lambda key: 'PMG-ESG-TEST')   # the seed's table has none for ESG
+    monkeypatch.setattr(mandateCodes, 'codeForProposal',                     # the seed's table has none for ESG
+                        lambda key, sleeveId=None, table=None: ('PMG-ESG-TEST', None))
     r = dashboardRouter.createAccountRequest(sent, caller=_caller('alice'))['request']
     assert (r['custodyPlatform'], r['custodianName']) == ('GSI', '')
     other, _, _ = _deliver()
@@ -452,7 +453,7 @@ def test_the_proposal_flow_needs_only_the_allowlist_and_the_repository_needs_the
             assert set(names) <= {'requireAuth'}, (route.path, names)
     # 32, the funding split's five (D148), the overlays' five (D155), the
     # catalogue's nine (D165), the fee card's seven (D166), the sleeve switch (D169) and custom sleeves' one (D170)
-    assert seen == 111                     # a sleeve's editions renamed together (D313); the seed files (D295); a type renamed (D287); the export lock's switch (D272); the construction conditions' four (D264); the proposal's download from the account form (D255); FX hedging's two (D244); the asset class order and the types, two each (D240, D241); bulk withdrawal (D234); custom portfolios' three (D171), the switch (D172), sharing (D179), the notices' four where the marketing lists' were (D196, D199); the entities' four gone (D195); the SMA mandate file's three (D197) gone again (D207); the private markets minimums' seven (D200); the restrictions' four (D203); the mandate codes' seven (D205); the MAP benchmarks' seven (D211); the listings' order (D214); the library export (D221)
+    assert seen == 113                     # the construction parameters by UID and what a scenario delivered (D316, D317); a sleeve's editions renamed together (D313); the seed files (D295); a type renamed (D287); the export lock's switch (D272); the construction conditions' four (D264); the proposal's download from the account form (D255); FX hedging's two (D244); the asset class order and the types, two each (D240, D241); bulk withdrawal (D234); custom portfolios' three (D171), the switch (D172), sharing (D179), the notices' four where the marketing lists' were (D196, D199); the entities' four gone (D195); the SMA mandate file's three (D197) gone again (D207); the private markets minimums' seven (D200); the restrictions' four (D203); the mandate codes' seven (D205); the MAP benchmarks' seven (D211); the listings' order (D214); the library export (D221)
 
 
 def test_a_pwa_runs_the_flow_end_to_end_and_only_an_admin_reaches_the_repository(monkeypatch):

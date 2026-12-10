@@ -151,8 +151,10 @@ def test_the_pictures_carry_no_analytics_and_no_fee_figures():
         assert set(category) == {'name', 'weightPct', 'assets'}
     for group in entry['implemented']:
         for item in group['items']:
-            for banned in ('managementFee', 'wtdFeeBp', 'feeGroup', 'productCost', 'exactPct'):
+            for banned in ('managementFee', 'wtdFeeBp', 'feeGroup', 'productCost'):
                 assert banned not in item, banned
+                # nor does any listing kept for whoever constructs it (D316)
+                assert not any(banned in listing for listing in item['listings']), banned
             assert item['name'] and 'printedPct' in item and 'notional' in item
     assert 'metrics' not in json.dumps(entry)
 

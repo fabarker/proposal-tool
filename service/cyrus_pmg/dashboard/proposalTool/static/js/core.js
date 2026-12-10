@@ -1933,6 +1933,7 @@ async function boot() {
       state.answers = stored.answers || {};
       state.phase = 'workspace';
       await fetchSchema();                /* now with the mandate size */
+      checkDelivered(stored.id);          /* what it delivered, if that has moved (D317) */
       var keys = [];
       if (stored.base) keys.push({ str: stored.base, role: 'base' });
       (stored.comparisons || []).forEach(function (k) {
@@ -4454,6 +4455,7 @@ async function lookupProposal(uid, seq) {
     if (!account || account.seq !== seq) return;
     account.status = 'found'; account.message = '';
     account.proposal = found.proposal; account.requests = found.requests || [];
+    account.changedSince = found.changedSince || [];
     /* a platform the proposal fixes is the answer; one fixed by a proposal
        looked up before is not (D255) */
     if (found.proposal.custodyPlatform) {
@@ -4728,6 +4730,51 @@ function accountDigestMarkup(rows, cls, label) {
     }).join('') + '</dl>';
 }
 
+/* What has changed since a proposal was delivered that bears on trading it
+   (D317): the sleeves and products as they are now against the ones it
+   holds, in the server's words. Nothing where nothing has. */
+function changedSinceHtml(changes, lead) {
+  if (!changes || !changes.length) return '';
+  return '<div class="since" role="note"><p class="since-lead"><b>Changed since delivery</b>'
+    + (lead ? ' · ' + esc(lead) : '') + '</p><ul>' + changes.map(function (c) {
+      return '<li>' + esc(c.text) + '</li>';
+    }).join('') + '</ul></div>';
+}
+
+/* The scenario opened again after it delivered a proposal (D317): the page
+   shows its sleeves as they are now, and the client agreed to them as they
+   were. Asked once, when the scenario is reopened; said only where
+   something has changed, and until it is dismissed. */
+var deliveredNote = null;
+async function checkDelivered(scenarioId) {
+  deliveredNote = null;
+  try {
+    var found = await apiFetch('/scenario/' + encodeURIComponent(scenarioId) + '/delivered');
+    if (state.scenarioId !== scenarioId) return;
+    if (found.proposal && (found.changedSince || []).length) {
+      deliveredNote = { scenarioId: scenarioId, proposal: found.proposal, changes: found.changedSince };
+    }
+  } catch (err) { /* the note is a courtesy: the scenario opens without it */ }
+  renderDeliveredNote();
+}
+function renderDeliveredNote() {
+  var host = document.getElementById('deliveredNote');
+  if (!host) return;
+  var note = state.phase === 'workspace' && deliveredNote
+    && deliveredNote.scenarioId === state.scenarioId ? deliveredNote : null;
+  host.hidden = !note;
+  if (!note) { host.innerHTML = ''; return; }
+  var p = note.proposal;
+  host.innerHTML = '<div class="since-top"><span class="since-txt"><b>This scenario delivered '
+    + esc(p.proposalId) + '</b> on ' + esc(whenText(p.exportedAt)) + ', and the sleeves or products it '
+    + 'holds have changed since. This page shows them as they are now, not as delivered. '
+    + 'Downloading again makes a new proposal with a new UID.</span>'
+    + '<a class="btn btn-ghost since-dl" href="' + esc(window.API_BASE + '/scenario/proposals/'
+    + encodeURIComponent(p.proposalId) + '/download') + '" download>Download the delivered proposal</a>'
+    + '<button type="button" class="since-x" id="deliveredNoteClose" aria-label="Dismiss">×</button></div>'
+    + changedSinceHtml(note.changes);
+}
+
 function accountProposalMarkup(busy) {
   var p = account.proposal;
   var terms = [
@@ -4749,6 +4796,7 @@ function accountProposalMarkup(busy) {
     /* the proposal again, as delivered: its workbook and deck (D255) */
     + '<a class="btn btn-ghost ac-dl" id="acdownload" href="' + esc(window.API_BASE + '/scenario/proposals/'
     + encodeURIComponent(p.proposalId) + '/download') + '" download>Download proposal</a></div>'
+    + changedSinceHtml(account.changedSince, 'the request is for the proposal as delivered')
     + '<div class="dlg-sect">The proposal<span class="dlg-tag">from the register</span></div>'
     + accountDigestMarkup(terms)
     /* the conditions its products came under, and the answers given (D264) */
@@ -5461,6 +5509,7 @@ function refresh() {
   preserveFocus(function () {
     renderRailToggle();
     renderPhase();
+    renderDeliveredNote();
     renderDialog();
     renderMandate();
     renderBasis();
@@ -5531,6 +5580,11 @@ document.addEventListener('click', function (e) {
   }
   if (e.target.id === 'startbtn' || e.target.id === 'mdedit') {
     openMandateDialog(e.target); return;
+  }
+  if (e.target.id === 'deliveredNoteClose') {
+    deliveredNote = null;
+    renderDeliveredNote();
+    return;
   }
   if (e.target.id === 'schema-retry' || e.target.id === 'degraded-now') {
     state.retryStep = 0;
@@ -6107,6 +6161,9 @@ return {
   announce: announce,
   money: money,
   esc: esc,
+  changedSince: changedSinceHtml,
+  /* a proposal has just been delivered: nothing has changed since it */
+  delivered: function () { deliveredNote = null; },
   num: num,
   refresh: refresh,
   writesSettled: writesSettled,
