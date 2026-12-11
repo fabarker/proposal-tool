@@ -4332,9 +4332,11 @@ var UID_SHAPE = 'A Proposal UID is PMG- followed by twelve letters or digits.';
    (options.accountRequest), so the page never carries a list of its own; so
    does the one default, and so does a field's note. Every field is required;
    the custodian's name is asked for, and required, only for external
-   custody. */
+   custody. The group account number is checked as typed against what it
+   may start with, which also rides the schema (D323). */
 var AC_FIELDS = [
   { id: 'acname',   key: 'mandateName',        label: 'Mandate Name',         kind: 'text',   required: true },
+  { id: 'acgroup',  key: 'groupAccountNumber', label: 'Group Account Number (C8/09)', kind: 'text', required: true, check: 'groupAccountPrefixes' },
   { id: 'acrel',    key: 'clientRelationship', label: 'Client Relationship',  kind: 'select', required: true, options: 'clientRelationships' },
   { id: 'actype',   key: 'accountType',        label: 'Account Type',         kind: 'select', required: true, options: 'accountTypes' },
   { id: 'acmifid',  key: 'mifidClass',         label: 'MiFID Class',          kind: 'select', required: true, options: 'mifidClasses' },
@@ -4369,6 +4371,22 @@ function acBlankFields() {
   var fields = {};
   AC_FIELDS.forEach(function (spec) { fields[spec.key] = defaults[spec.key] || ''; });
   return fields;
+}
+
+/* A checked field's value (D323): 'ok'; 'short' while it may still become
+   one - empty, part of a prefix, or a prefix with nothing after it yet; or
+   'bad', which no more typing mends. Only 'ok' counts as given. */
+function acCheck(spec, value) {
+  var t = String(value == null ? '' : value).trim().toUpperCase();
+  if (!spec.check) return t ? 'ok' : 'short';
+  var starts = opt('options.accountRequest.' + spec.check, []) || [];
+  if (!starts.length) return t ? 'ok' : 'short';
+  if (starts.some(function (p) { return t.length > p.length && t.indexOf(p) === 0; })) return 'ok';
+  return starts.some(function (p) { return p.indexOf(t) === 0 || t === p; }) ? 'short' : 'bad';
+}
+function acCheckHint(spec) {
+  var starts = opt('options.accountRequest.' + spec.check, []) || [];
+  return starts.length ? 'Starts ' + starts.join(' or ') + ', then the rest of the number.' : '';
 }
 
 function acFieldId(key) {
@@ -4499,8 +4517,7 @@ function accountMissing() {
   var f = account.fields;
   return AC_FIELDS.filter(function (spec) {
     if (!spec.required || !acAsked(spec)) return false;
-    var v = f[spec.key];
-    return !(v && String(v).trim());
+    return acCheck(spec, f[spec.key]) !== 'ok';
   }).concat(accountFeesMissing());
 }
 
@@ -4867,9 +4884,12 @@ function accountFieldsMarkup(busy) {
     }
     var described = [errField === spec.id ? 'acerr' : '', note ? noteId : '']
       .filter(Boolean).join(' ');
+    var hint = spec.check ? acCheckHint(spec) : spec.hint;
+    var hintId = spec.id + 'hint';
+    if (hint) described = (described ? described + ' ' : '') + hintId;
     var common = ' id="' + spec.id + '" data-acf="' + spec.key + '"'
       + (spec.required ? ' aria-required="true"' : '')
-      + (errField === spec.id ? ' aria-invalid="true"' : '')
+      + (errField === spec.id || acCheck(spec, v) === 'bad' ? ' aria-invalid="true"' : '')
       + (described ? ' aria-describedby="' + described + '"' : '')
       + (busy ? ' disabled' : '');
     var control;
@@ -4885,7 +4905,7 @@ function accountFieldsMarkup(busy) {
         + ' value="' + esc(v || '') + '">';
     }
     return '<div class="field' + (spec.wide ? ' wide' : '') + '">' + label + control
-      + (spec.hint ? '<span class="field-hint">' + esc(spec.hint) + '</span>' : '') + '</div>';
+      + (hint ? '<span class="field-hint" id="' + hintId + '">' + esc(hint) + '</span>' : '') + '</div>';
   }).join('') + '</div>';
 }
 
@@ -5080,9 +5100,12 @@ function patchAccountFooter() {
   status.classList.toggle('ok', ready);
   status.classList.toggle('off', accountExpanded() && accountBlocked().length > 0);
   submit.disabled = !ready;
-  var bad = document.querySelector('#accountDialog [data-acf][aria-invalid="true"]');
+  /* the server's word on a field goes once it is changed; a checked
+     field's own mark stays while its value is still wrong (D323) */
+  var bad = document.querySelector('#accountDialog [data-acf][aria-describedby~="acerr"]');
   if (bad) {
-    bad.removeAttribute('aria-invalid');
+    var badSpec = AC_FIELDS.filter(function (s) { return s.key === bad.dataset.acf; })[0];
+    if (!badSpec || acCheck(badSpec, bad.value) !== 'bad') bad.removeAttribute('aria-invalid');
     var kept = (bad.getAttribute('aria-describedby') || '').split(' ')
       .filter(function (id) { return id && id !== 'acerr'; }).join(' ');
     if (kept) bad.setAttribute('aria-describedby', kept); else bad.removeAttribute('aria-describedby');
@@ -5109,6 +5132,10 @@ function onAccountInput(e) {
   var was = acAsked({ external: true });
   account.fields[key] = t.value;
   account.err = null; account.dirty = true;
+  if (spec.check) {
+    if (acCheck(spec, t.value) === 'bad') t.setAttribute('aria-invalid', 'true');
+    else t.removeAttribute('aria-invalid');
+  }
   /* the mandate's row of the SMA Details is named as the mandate is (D206) */
   if (key === 'mandateName') {
     var row = document.getElementById('acsmaname');

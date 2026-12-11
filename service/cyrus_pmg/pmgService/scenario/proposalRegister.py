@@ -59,7 +59,7 @@ from . import products as _products
 from .types import PortfolioKey, ValidationError
 from .workbook import stampedProposalId
 
-SCHEMA_VERSION = 17         # 2: customFees (D96); 3: the deck (D123); 4: the funding split (D148);
+SCHEMA_VERSION = 18         # 2: customFees (D96); 3: the deck (D123); 4: the funding split (D148);
                             # 5: the overlay rules (D155); 6: the catalogue and fee card versions (D165, D166);
                             # 7: custom sleeves, and whether the strategic allocation was left out (D170);
                             # 8: custom portfolios (D171); 9: the other charges (D177);
@@ -70,7 +70,8 @@ SCHEMA_VERSION = 17         # 2: customFees (D96); 3: the deck (D123); 4: the fu
                             # 14: the portfolio's benchmark and its mnemonic (D211);
                             # 15: the conditions its products came under, and the answers (D264);
                             # 16: the order a proposal's sleeves were recorded in (D305);
-                            # 17: the tables take their PMGPT names (D308)
+                            # 17: the tables take their PMGPT names (D308);
+                            # 18: the account request's group account number (D323)
 LIST_LIMIT_MAX = 500
 
 _DEFAULT_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)),

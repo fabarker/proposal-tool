@@ -440,6 +440,7 @@ class PMGPTAccountRequest(RegisterBase):
     allocationInfo = Column('allocationInfo', Text, nullable=True, quote=_QUOTE_ID)
     restrictions = Column('restrictions', Text, nullable=True, quote=_QUOTE_ID)
     smaDetails = Column('smaDetails', Text, nullable=True, quote=_QUOTE_ID)
+    groupAccountNumber = Column('groupAccountNumber', Unicode(50), nullable=True, quote=_QUOTE_ID)
 
     __table_args__ = (
         _index('PMGPTAccountRequest_proposal', 'proposalId', 'submittedAt'),

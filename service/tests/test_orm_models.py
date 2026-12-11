@@ -150,7 +150,7 @@ def test_an_older_register_brought_up_to_date_is_what_the_classes_build(tmp_path
     assert sorted(classes) == sorted(upgraded) and len(classes) == 4
     for table in upgraded:
         assert classes[table] == upgraded[table], table
-    assert proposalRegister.describe()['schemaVersion'] == proposalRegister.SCHEMA_VERSION == 17
+    assert proposalRegister.describe()['schemaVersion'] == proposalRegister.SCHEMA_VERSION == 18
     with dbSession.transaction('register', write=False) as session:
         assert [p.sleeveName for p in proposalRegister._pins(session, 'pr_a')] == ['One', 'Three', 'Five']
         assert [p.sleeveName for p in proposalRegister._pins(session, 'pr_b')] == ['Two', 'Four']

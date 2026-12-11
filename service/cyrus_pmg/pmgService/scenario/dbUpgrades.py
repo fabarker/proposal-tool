@@ -200,8 +200,26 @@ def register(path) -> None:
 
         _underOldNames(conn, _REGISTER_NAMES, older)
         _rename(conn, _REGISTER_NAMES, _REGISTER_INDEXES, REGISTER_NAMED)
+        _groupAccount(conn)
     finally:
         conn.close()
+
+
+def _groupAccount(conn) -> None:
+    """17 -> 18 (D323): an account request names its group account number;
+    NULL, for every request already here, means it was never asked. Workers
+    starting together may both ask: the one that finds the column made
+    meanwhile has nothing left to do."""
+    table = 'PMGPTAccountRequest'
+    if table not in _tables(conn) or 'groupAccountNumber' in _columns(conn, '"{}"'.format(table)):
+        return
+    try:
+        conn.execute('ALTER TABLE "{}" ADD COLUMN "groupAccountNumber" VARCHAR(50)'.format(table))
+        conn.commit()
+    except sqlite3.OperationalError:
+        conn.rollback()
+        if 'groupAccountNumber' not in _columns(conn, '"{}"'.format(table)):
+            raise
 
 
 def _proposals(conn) -> None:

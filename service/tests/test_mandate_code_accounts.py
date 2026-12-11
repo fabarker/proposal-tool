@@ -36,7 +36,7 @@ def _save(*groups):
 
 
 def _payload(uid, **over):
-    return dict({'proposalId': uid, 'mandateName': 'Herrera Family Trust', 'clientRelationship': 'New',
+    return dict({'proposalId': uid, 'mandateName': 'Herrera Family Trust', 'groupAccountNumber': 'C8123456', 'clientRelationship': 'New',
                  'accountType': 'Trust', 'mifidClass': 'Professional', 'taxDomicile': 'Spain',
                  'ukRndClient': 'No', 'gsAffiliate': 'No', 'offeringEntity': 'GSBE',
                  'phasingTimeline': '3 months', 'custodyPlatform': 'GSI', 'restrictions': []}, **over)

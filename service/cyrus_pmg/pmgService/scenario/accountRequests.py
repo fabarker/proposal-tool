@@ -29,6 +29,10 @@ the capital/income split it once asked Yes or No is one of them now, so a
 request made since reads without that answer. A request recorded before has
 none of what was asked since, and reads without it.
 
+GROUP ACCOUNT NUMBER (D323). The request names the group account the
+mandate's account sits under, as the desk numbers it: it starts C8 or 09,
+and is required. A request recorded before reads without it.
+
 CUSTODY (D255). Under an implementation type that asks for a custodian
 (PMG ESG, D193) the scenario names one, and its funds are that custodian's:
 the request's custody platform is that custodian, filled in and fixed, never
@@ -97,19 +101,23 @@ PHASING_NOTE = ('Timeline for the mandate to be fully invested, as discussed wit
 EQUITY_CATEGORY = 'Public Equity'
 #: the platform that is someone else's custody, so the custodian is named
 EXTERNAL_CUSTODY = 'External COD'
+#: what a group account number starts with (D323): one of these, then the
+#: rest of the number
+GROUP_ACCOUNT_PREFIXES = ['C8', '09']
 #: the answers the form gives before the user does: none, since the
 #: capital/income split became a restriction (D203)
 DEFAULTS = {}
 
 #: What the form must have before Submit is live; the server re-enforces. The
 #: custodian's name is required too, but only for external custody.
-REQUIRED = ('mandateName', 'clientRelationship', 'accountType', 'mifidClass',
+REQUIRED = ('mandateName', 'groupAccountNumber', 'clientRelationship', 'accountType', 'mifidClass',
             'taxDomicile', 'ukRndClient', 'gsAffiliate',
             'offeringEntity', 'phasingTimeline', 'custodyPlatform')
 FIELDS = REQUIRED + ('custodianName',)
 BEFORE = ('bookingCentre', 'fundingAmount', 'fundingSource', 'fundingDate', 'kycReference', 'notes')
-#: the columns added since (D202, D203, D206): NULL on a request recorded before them
-SINCE = ('offeringEntity', 'phasingTimeline', 'allocationInfo', 'restrictions', 'smaDetails')
+#: the columns added since (D202, D203, D206, D323): NULL on a request recorded before them
+SINCE = ('offeringEntity', 'phasingTimeline', 'allocationInfo', 'restrictions', 'smaDetails',
+         'groupAccountNumber')
 #: a management fee typed for a proposal that was not priced: basis points
 FEE_BP_MAX = 500
 #: asked once and no longer: empty on a request made since
@@ -119,7 +127,7 @@ _WRITTEN = (('requestId', 'proposalId', 'submittedAt', 'submittedBy') + FIELDS
 _COLUMNS = (('requestId', 'proposalId', 'submittedAt', 'submittedBy') + FIELDS + RETIRED
             + ('allocationInfo', 'restrictions', 'smaDetails') + BEFORE)
 
-_MAX_TEXT = {'mandateName': 200, 'taxDomicile': 100, 'custodianName': 200}
+_MAX_TEXT = {'mandateName': 200, 'groupAccountNumber': 50, 'taxDomicile': 100, 'custodianName': 200}
 
 class ProposalNotFound(LookupError):
     """No proposal has that UID."""
@@ -130,7 +138,8 @@ def options() -> dict:
             'mifidClasses': list(MIFID_CLASSES), 'yesNo': list(YES_NO),
             'custodyPlatforms': list(CUSTODY_PLATFORMS), 'externalCustody': EXTERNAL_CUSTODY,
             'offeringEntities': list(OFFERING_ENTITIES), 'phasingTimelines': list(PHASING_TIMELINES),
-            'phasingNote': PHASING_NOTE, 'defaults': dict(DEFAULTS), 'required': list(REQUIRED)}
+            'phasingNote': PHASING_NOTE, 'groupAccountPrefixes': list(GROUP_ACCOUNT_PREFIXES),
+            'defaults': dict(DEFAULTS), 'required': list(REQUIRED)}
 
 
 def _now() -> str:
@@ -481,6 +490,16 @@ def _choice(payload, field, choices, label) -> str:
     return value
 
 
+def _groupAccount(payload) -> str:
+    """The group account number (D323): required, starting C8 or 09 with
+    more after it, kept in capitals."""
+    value = _text(payload, 'groupAccountNumber', True, _MAX_TEXT['groupAccountNumber']).upper()
+    if not any(value.startswith(p) and len(value) > len(p) for p in GROUP_ACCOUNT_PREFIXES):
+        raise ValidationError('groupAccountNumber', 'A group account number starts {}, then the rest of '
+                                                    'the number.'.format(' or '.join(GROUP_ACCOUNT_PREFIXES)))
+    return value
+
+
 def validate(payload) -> dict:
     """The fields of one request, cleaned, or a ValidationError naming the
     first field that is wrong. The proposal's existence is checked at record
@@ -493,6 +512,7 @@ def validate(payload) -> dict:
                               'A Proposal UID is PMG- followed by twelve letters or digits.')
     out = {'proposalId': proposalId}
     out['mandateName'] = _text(payload, 'mandateName', True, _MAX_TEXT['mandateName'])
+    out['groupAccountNumber'] = _groupAccount(payload)
     out['clientRelationship'] = _choice(payload, 'clientRelationship', CLIENT_RELATIONSHIPS,
                                         'the client relationship')
     out['accountType'] = _choice(payload, 'accountType', ACCOUNT_TYPES, 'an account type')

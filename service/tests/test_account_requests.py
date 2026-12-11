@@ -67,7 +67,8 @@ def _request(kerberos=None):
 
 
 def _payload(uid, **over):
-    base = {'proposalId': uid, 'mandateName': 'Herrera Family Trust', 'clientRelationship': 'New',
+    base = {'proposalId': uid, 'mandateName': 'Herrera Family Trust', 'groupAccountNumber': 'C8123456',
+            'clientRelationship': 'New',
             'accountType': 'Trust', 'mifidClass': 'Professional',
             'taxDomicile': 'Spain', 'ukRndClient': 'No', 'gsAffiliate': 'No',
             'offeringEntity': 'GSBE', 'phasingTimeline': '3 months', 'custodyPlatform': 'GSI',
@@ -233,6 +234,8 @@ def test_a_request_for_a_uid_the_register_does_not_hold_is_404():
     ('custodyPlatform', 'Elsewhere'), ('proposalId', 'sc_0123456789ab'),
     ('offeringEntity', ''), ('offeringEntity', 'GSLU'), ('phasingTimeline', None),
     ('phasingTimeline', '13 months'), ('phasingTimeline', 'Immediate'),
+    ('groupAccountNumber', ''), ('groupAccountNumber', 'C8'), ('groupAccountNumber', '08123'),
+    ('groupAccountNumber', 'AC8123'), ('groupAccountNumber', ' 9123'), ('groupAccountNumber', 'C8' + '1' * 49),
 ])
 def test_each_wrong_field_is_named_and_nothing_is_written(field, value):
     entry, _, _ = _deliver()
@@ -288,6 +291,8 @@ def test_the_options_ride_the_schema():
                                      + ['%d months' % n for n in range(2, 13)])
     assert o['phasingNote'].startswith('Timeline for the mandate to be fully invested')
     assert o['phasingNote'].endswith('to the final implementation target.')
+    assert o['groupAccountPrefixes'] == ['C8', '09']
+    assert o['required'][:2] == ['mandateName', 'groupAccountNumber']
     assert o['defaults'] == {}, 'no answer before the user gives one, now the split is a restriction'
     assert 'capitalIncomeSplit' not in o['required']
     assert set(o['required']) == set(accountRequests.REQUIRED)
@@ -389,6 +394,39 @@ def test_a_table_from_before_the_offering_entity_is_given_its_columns_in_place(t
     held = storeTools.columnsOf(PMGPTAccountRequest, 'register')
     assert held[-len(accountRequests.SINCE):] == list(accountRequests.SINCE)
     assert storeTools.count(PMGPTAccountRequest, 'register') == 2
+
+
+def test_the_group_account_number_is_kept_in_capitals_and_a_register_at_17_is_given_its_column(
+        tmp_path, monkeypatch):
+    """D323. A request names its group account number, starting C8 or 09,
+    kept in capitals. A register at version 17 already holding requests is
+    given the column in place, and its requests read as they were made,
+    without it."""
+    monkeypatch.setenv('SCENARIO_REGISTER_DB', str(tmp_path / 'at17.db'))
+    entry, _, _ = _deliver()
+    uid = entry['proposalId']
+    storeTools.registerAsLeftBy(
+        17,
+        'ALTER TABLE "PMGPTAccountRequest" DROP COLUMN "groupAccountNumber"',
+        ('INSERT INTO "PMGPTAccountRequest" (requestId, proposalId, submittedAt, submittedBy, mandateName, '
+         'accountType, taxDomicile, custodyPlatform) VALUES (?,?,?,?,?,?,?,?)',
+         ('ar_0123456789ab', uid, '2026-12-01T09:00:00', 'jmercer', 'Ashworth', 'Trust', 'Spain', 'GSI')))
+
+    [r] = accountRequests.forProposal(uid)
+    assert r['requestId'] == 'ar_0123456789ab' and 'groupAccountNumber' not in r
+    assert proposalRegister.describe()['schemaVersion'] == 18
+    held = storeTools.columnsOf(PMGPTAccountRequest, 'register')
+    assert held[-1] == 'groupAccountNumber'
+    for typed, kept in (('  c8-0042 ', 'C8-0042'), ('09123', '09123')):
+        other, _, _ = _deliver()
+        made = dashboardRouter.createAccountRequest(_payload(other['proposalId'], groupAccountNumber=typed),
+                                                    caller=_caller('alice'))['request']
+        assert made['groupAccountNumber'] == kept
+        assert accountRequests.get(made['requestId'])['groupAccountNumber'] == kept
+    refused = dashboardRouter.createAccountRequest(_payload(uid, groupAccountNumber='C9123'),
+                                                   caller=_caller('alice'))
+    assert refused.status_code == 422 and _body(refused)['field'] == 'groupAccountNumber'
+    assert _body(refused)['error'] == 'A group account number starts C8 or 09, then the rest of the number.'
 
 
 def test_the_allocation_info_of_a_custom_portfolio_and_of_the_edge_cases():
@@ -580,7 +618,7 @@ function money(n) { return '$' + Math.round(n).toLocaleString('en-US'); }
 const OPTIONS = { accountTypes: ['Trust', 'Fund'], yesNo: ['Yes', 'No'], custodyPlatforms: ['GSI', 'External COD'],
   externalCustody: 'External COD', defaults: { capitalIncomeSplit: 'No' },
   offeringEntities: ['GSI', 'GSBE'], phasingTimelines: ['Immediate', '1 month'],
-  phasingNote: 'Timeline for the mandate <to be> fully invested.' };
+  phasingNote: 'Timeline for the mandate <to be> fully invested.', groupAccountPrefixes: ['C8', '09'] };
 function opt(path, d) { const k = path.split('.').pop(); return k in OPTIONS ? OPTIONS[k] : d; }
 function riskLabel(r) { return 'Risk ' + r; }
 var window = { API_BASE: '/api/v1' };
@@ -626,7 +664,9 @@ function snap(name) {
       .match(/<dt>[^<]*<\/dt><dd>[^<]*/g),
     entity: html.includes('id="acentity"'),
     note: (html.match(/<p class="ac-note" id="acphasingnote" role="tooltip">([^<]*)</) || [])[1] || null,
-    described: (html.match(/<select id="acphasing"[^>]*aria-describedby="([^"]*)"/) || [])[1] || null };
+    described: (html.match(/<select id="acphasing"[^>]*aria-describedby="([^"]*)"/) || [])[1] || null,
+    group: (html.match(/<input type="text" autocomplete="off" id="acgroup"[^>]*>/) || [])[0] || null,
+    groupHint: (html.match(/<span class="field-hint" id="acgrouphint">([^<]*)/) || [])[1] || null };
 }
 account = fresh(); snap('idle');
 account.uid = 'pr_bafdb99b80ba'; account.status = 'looking'; snap('looking');
@@ -644,7 +684,12 @@ account.chosen = []; snap('foldedNone');
 account.chosen = ['r2']; account.rOpen = true; snap('found');
 ['clientRelationship','accountType','mifidClass','taxDomicile','ukRndClient','gsAffiliate',
  'offeringEntity','phasingTimeline'].forEach(k => account.fields[k] = 'x');
-account.fields.custodyPlatform = 'External COD'; snap('external');
+account.fields.custodyPlatform = 'External COD';
+account.fields.groupAccountNumber = 'C'; snap('groupShort');
+account.fields.groupAccountNumber = 'D8123'; snap('groupBad');
+account.fields.groupAccountNumber = 'c8123'; snap('groupLower');
+account.fields.groupAccountNumber = '0912'; snap('group09');
+snap('external');
 account.fields.custodianName = 'Pictet'; snap('ready');
 account.fields.custodyPlatform = 'GSI'; account.fields.custodianName = ''; snap('ownCustody');
 P.custodyPlatform = 'GSBZ'; P.variant = 'PMG ESG'; account.fields.custodyPlatform = 'GSBZ'; snap('esgCustody');
@@ -716,8 +761,20 @@ process.stdout.write(JSON.stringify(out));
     assert folded['ticks'] == [] and folded['chips'] == [] and not folded['rsearch']
     assert folded['rsum'] == '1 applied: <b>No UK &lt;Situs&gt; Asset</b>'
     assert none['rsum'] == 'None applied.' and f['rsum'] is None
-    assert not got['untouched']['kept'] and got['untouched']['status'].startswith('10 required fields'), \
+    assert not got['untouched']['kept'] and got['untouched']['status'].startswith('11 required fields'), \
         'the default is the card\'s answer, not the user\'s, and is not one left to give'
+    # the group account number (D323): required, beside the mandate's name,
+    # checked as typed - marked wrong only once no more typing can mend it
+    assert got['untouched']['status'].split(': ')[1].startswith('Mandate Name, Group Account Number (C8/09), ')
+    assert got['groupShort']['groupHint'] == 'Starts C8 or 09, then the rest of the number.'
+    assert 'aria-describedby="acgrouphint"' in got['groupShort']['group']
+    for state in ('groupShort', 'groupBad'):
+        assert got[state]['status'] == ('2 required fields remaining: Group Account Number (C8/09), '
+                                        'Custodian Name.'), state
+    assert 'aria-invalid' not in got['groupShort']['group'] and 'aria-invalid="true"' in got['groupBad']['group']
+    for state in ('groupLower', 'group09'):
+        assert got[state]['status'] == '1 required field remaining: Custodian Name.', state
+        assert 'aria-invalid' not in got[state]['group'], state
     # the custodian is asked for only for external custody, and then required
     assert not f['custodian'] and got['external']['custodian']
     assert got['external']['status'] == '1 required field remaining: Custodian Name.'

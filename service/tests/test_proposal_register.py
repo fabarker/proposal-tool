@@ -479,7 +479,7 @@ def test_saved_views_count_and_filter_the_whole_register(monkeypatch):
     monkeypatch.setattr(accountRequests, 'smaRecord', lambda entry, fields: [])
     accountRequests.record('viewer', {
         'proposalId': proposalId,
-        'mandateName': 'View Test', 'clientRelationship': 'New',
+        'mandateName': 'View Test', 'groupAccountNumber': '09000001', 'clientRelationship': 'New',
         'accountType': accountRequests.ACCOUNT_TYPES[0], 'mifidClass': 'Retail',
         'capitalIncomeSplit': 'No', 'taxDomicile': 'CH', 'ukRndClient': 'No',
         'gsAffiliate': 'No', 'offeringEntity': accountRequests.OFFERING_ENTITIES[0],
@@ -622,7 +622,7 @@ def test_a_register_from_before_decks_gains_the_columns_and_keeps_its_rows():
         columns = set(storeTools.columnsOf(PMGPTProposal, 'register'))
         version = str(proposalRegister.describe()['schemaVersion'])
         assert {'deck', 'deckName', 'deckSha', 'deckBytes', 'fundingSplit', 'overlays'} <= columns
-        assert version == str(proposalRegister.SCHEMA_VERSION) == '17'     # D148, D155, D165, D170, D171, D177, D193, D196, D198, D199, D211, D264, D305, D308
+        assert version == str(proposalRegister.SCHEMA_VERSION) == '18'     # D148, D155, D165, D170, D171, D177, D193, D196, D198, D199, D211, D264, D305, D308, D323
         assert proposalRegister.deck('pr_00000000abcd') is None, 'an old row keeps its NULLs'
         assert proposalRegister.workbook('pr_00000000abcd')['name'] == 'old.xlsx'
     finally:

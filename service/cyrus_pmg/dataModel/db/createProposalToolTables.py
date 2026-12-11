@@ -36,7 +36,7 @@ from cyrus_pmg.dataModel.sqlAlchemyModel.ptModelBase import LibraryBase, Registe
 
 #: the version of each store these classes make: the sleeve library's and
 #: the proposal register's (sleeveRepo and proposalRegister SCHEMA_VERSION)
-VERSIONS = ((ptModels.PMGPTRepositoryMeta, '20'), (ptModels.PMGPTRegisterMeta, '17'))
+VERSIONS = ((ptModels.PMGPTRepositoryMeta, '20'), (ptModels.PMGPTRegisterMeta, '18'))
 
 #: the databases that keep the live-edition rule as a partial index
 PARTIAL = ('sqlite', 'postgresql')
