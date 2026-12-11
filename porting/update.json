@@ -1,11 +1,11 @@
 {
-  "from": "bc9bd90",
-  "to": "7af95dd",
+  "from": "7af95dd",
+  "to": "7755817",
   "write": [
-    "page/static/css/proposalTool.css",
-    "page/static/js/repository.js"
+    "package/accountRequests.py",
+    "package/mandateCodes.py"
   ],
   "delete": [],
   "routerBlock": false,
-  "bytes": 54556
+  "bytes": 52051
 }
