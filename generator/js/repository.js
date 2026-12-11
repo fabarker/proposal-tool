@@ -12188,10 +12188,23 @@ function aocAllCells() {
   return out;
 }
 function aocTidy(v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); }
+/* a group's line, or its own choices, with every chip (D320) */
+function aocLineCopy(line) {
+  var c = {};
+  AOC_CHIPS.forEach(function (d) { c[d] = (line[d] || []).slice(); });
+  return c;
+}
+/* a line as the service keeps it: only what it chooses */
+function aocLineStored(line) {
+  var c = {};
+  AOC_CHIPS.forEach(function (d) { if ((line[d] || []).length) c[d] = line[d].slice(); });
+  return c;
+}
 function aocCopy(groups) {
   return groups.map(function (g) {
     var c = { name: g.name, code: g.code };
     AOC_CHIPS.forEach(function (d) { c[d] = (g[d] || []).slice(); });
+    c.lines = (g.lines || []).map(aocLineCopy);
     return c;
   });
 }
@@ -12200,19 +12213,34 @@ function aocEnsureDraft() {
   if (!aoc.draft) aoc.draft = aocCopy(aoc.data.groups);
   return aoc.draft;
 }
-/* whether *g* holds the portfolio at *key*: each of its five All, or
-   naming the portfolio's. Mirrors mandateCodes.holds. */
-function aocHolds(g, key) {
+/* what *g* holds, a clause a line: its own choices with each line's, or -
+   without lines - its own alone. Mirrors mandateCodes.clauses (D320) */
+function aocClauses(g) {
+  if (!(g.lines || []).length) return [g];
+  return g.lines.map(function (line) {
+    var c = {};
+    AOC_CHIPS.forEach(function (d) { c[d] = (line[d] || []).length ? line[d] : (g[d] || []); });
+    return c;
+  });
+}
+function aocHoldsOne(c, key) {
   var parts = key.split('|');
   for (var at = 0; at < AOC_DIMS.length; at += 1) {
-    var chosen = g[AOC_DIMS[at]] || [];
+    var chosen = c[AOC_DIMS[at]] || [];
     if (chosen.length && chosen.indexOf(parts[at]) === -1) return false;
   }
   return true;
 }
-/* {key: index of the group that gives it its code}, and how many each
-   gives and holds - for the groups as they stand, worked out once a change */
-/* the names of the Public Equity sleeves a group names, as they go by now */
+function aocAdmitsOne(c, e, cu) {
+  return (!(c.entities || []).length || c.entities.indexOf(e) !== -1)
+    && (!(c.custodians || []).length || c.custodians.indexOf(cu) !== -1);
+}
+/* whether *g* holds the portfolio at *key*: each of its five All, or
+   naming the portfolio's - on one of its lines at least. Mirrors
+   mandateCodes.holds. */
+function aocHolds(g, key) { return aocClauses(g).some(function (c) { return aocHoldsOne(c, key); }); }
+/* the names of the Public Equity sleeves a group, or a line, names, as they
+   go by now */
 function aocNamed(g) {
   var names = aoc.data._sleeveNames;
   if (!names) {
@@ -12222,12 +12250,11 @@ function aocNamed(g) {
   return (g.sleeves || []).map(function (id) { return names[id]; }).filter(Boolean);
 }
 /* whether *g* holds an account at entity *e* and custodian *c*: each All,
-   or naming it. Mirrors mandateCodes.admits (D319) */
-function aocAdmits(g, e, c) {
-  return (!(g.entities || []).length || g.entities.indexOf(e) !== -1)
-    && (!(g.custodians || []).length || g.custodians.indexOf(c) !== -1);
-}
-function aocByAccount(g) { return AOC_EXTRA.some(function (d) { return (g[d] || []).length; }); }
+   or naming it, on one of its lines at least. Mirrors mandateCodes.admits
+   (D319, D320) */
+function aocAdmits(g, e, c) { return aocClauses(g).some(function (x) { return aocAdmitsOne(x, e, c); }); }
+function aocExtra(c) { return AOC_EXTRA.some(function (d) { return (c[d] || []).length; }); }
+function aocByAccount(g) { return aocClauses(g).some(aocExtra); }
 /* an account as the table keys it, 'sleeve|entity|custodian', each part
    null where the code does not turn on it. Mirrors mandateCodes.unitParts */
 function aocUnitParts(label) {
@@ -12248,44 +12275,44 @@ function aocResolved() {
   var groups = aocGroups(), sig = JSON.stringify(groups);
   if (aoc._memo && aoc._memo.sig === sig) return aoc._memo;
   var given = {}, byAccount = {}, counts = groups.map(function () { return { gives: 0, holds: 0 }; });
-  var named = groups.map(aocNamed), under = aoc.data.sleevesByType || {};
+  var under = aoc.data.sleevesByType || {}, clauses = groups.map(aocClauses);
   var values = function (dim) { return (aoc.data.options[dim] || []).map(function (o) { return o.value; }); };
   var ents = values('entities'), custs = values('custodians');
   aocAllCells().forEach(function (key) {
-    var holding = groups.map(function (g) { return aocHolds(g, key); });
-    var varies = groups.some(function (g, n) { return holding[n] && aocByAccount(g); });
-    if (!varies) {
+    /* the clauses of each group that hold the portfolio (D320) */
+    var holding = clauses.map(function (cs) { return cs.filter(function (c) { return aocHoldsOne(c, key); }); });
+    var all = [].concat.apply([], holding);
+    if (!all.some(aocExtra)) {
       var first = -1;
       groups.forEach(function (g, n) {
-        if (!holding[n]) return;
+        if (!holding[n].length) return;
         counts[n].holds += 1;
         if (first === -1) { first = n; counts[n].gives += 1; }
       });
       if (first !== -1) given[key] = first;
       return;
     }
-    var names = function (dim) { return groups.some(function (g, n) { return holding[n] && (g[dim] || []).length; }); };
+    var names = function (dim) { return all.some(function (c) { return (c[dim] || []).length; }); };
     var across = [names('entities') ? ents : [null], names('custodians') ? custs : [null]];
     var per = byAccount[key] = {};
     across[0].forEach(function (e) {
-      across[1].forEach(function (c) {
-        var bySleeve = groups.some(function (g, n) { return holding[n] && (g.sleeves || []).length && aocAdmits(g, e, c); });
+      across[1].forEach(function (cu) {
+        var bySleeve = all.some(function (c) { return (c.sleeves || []).length && aocAdmitsOne(c, e, cu); });
         (bySleeve ? (under[key.split('|')[0]] || []) : [null]).forEach(function (name) {
           var found = -1, seen = false, done = false;
           groups.forEach(function (g, n) {
-            if (!holding[n] || !aocAdmits(g, e, c)) return;
-            var byName = (g.sleeves || []).length, hit = name !== null && named[n].indexOf(name) !== -1;
-            if (!byName || hit) counts[n].holds += 1;
+            /* one line must hold both the portfolio and the account (D320) */
+            var fit = holding[n].filter(function (c) { return aocAdmitsOne(c, e, cu); });
+            if (!fit.length) return;
+            var hit = fit.some(function (c) { return (c.sleeves || []).length && name !== null && aocNamed(c).indexOf(name) !== -1; });
+            var any = fit.some(function (c) { return !(c.sleeves || []).length; });
+            if (hit || any) counts[n].holds += 1;
             if (done) return;
-            if (byName) {
-              seen = true;
-              if (hit) { found = n; done = true; }
-              return;
-            }
-            if (!seen) found = n;
-            done = true;
+            if (hit) { found = n; done = true; return; }
+            if (any) { if (!seen) found = n; done = true; return; }
+            seen = true;
           });
-          per[[name || '', e || '', c || ''].join('|')] = found;
+          per[[name || '', e || '', cu || ''].join('|')] = found;
           if (found !== -1) counts[found].gives += 1;
         });
       });
@@ -12352,6 +12379,14 @@ function aocProblems() {
     else if (name.length > (d.nameMax || 60)) p.name = 'Keep the name to ' + (d.nameMax || 60) + ' characters.';
     else if (names[name.toLowerCase()] !== undefined) p.name = 'Group ' + (names[name.toLowerCase()] + 1) + ' is called ' + name + ' too: give each a name of its own.';
     if (name && names[name.toLowerCase()] === undefined) names[name.toLowerCase()] = n;
+    /* a line choosing nothing holds all the group does (D320) */
+    var empty = (g.lines || []).map(function (line, k) { return AOC_CHIPS.some(function (d2) { return (line[d2] || []).length; }) ? -1 : k; })
+      .filter(function (k) { return k !== -1; });
+    if (empty.length) {
+      p.lines = (empty.length === 1 ? 'Line ' + (empty[0] + 1) + ' chooses' : 'Lines ' + empty.map(function (k) { return k + 1; }).join(', ') + ' choose')
+        + ' nothing: choose what ' + (empty.length === 1 ? 'it holds' : 'each holds') + ', or take ' + (empty.length === 1 ? 'it' : 'them') + ' off.';
+      p.emptyLines = empty;
+    }
     if (!code) p.code = 'Give the group its mandate code.';
     else if (code.length > (d.codeMax || 40)) p.code = 'Keep the code to ' + (d.codeMax || 40) + ' characters.';
     if (!counts[n].gives) {
@@ -12373,11 +12408,33 @@ function aocDimWords(dim, values) {
   aoc.data.options[dim].forEach(function (o) { labels[o.value] = o.label; });
   return values.map(function (v) { return labels[v] || v; }).join(', ');
 }
+var AOC_FIELD_WORD = { types: 'implementation type', forms: 'allocation', risks: 'risk level', currencies: 'currency', hedgings: 'hedging',
+                       sleeves: 'Public Equity sleeve', entities: 'offering entity', custodians: 'custodian' };
+/* a line in words: 'currency GBP, USD · offering entity GSBZ'. Mirrors
+   mandateCodes.lineWords (D320) */
+function aocLineWords(line) {
+  return AOC_CHIPS.filter(function (d) { return (line[d] || []).length; })
+    .map(function (d) { return AOC_FIELD_WORD[d] + ' ' + aocDimWords(d, line[d]); }).join(' · ');
+}
+function aocLinesWords(lines) {
+  return (lines || []).length ? 'either ' + lines.map(function (l) { return '[' + aocLineWords(l) + ']'; }).join(' or ') : 'no lines';
+}
+function aocOnline(list) {
+  var on = {};
+  list.forEach(function (g) { (g.lines || []).forEach(function (l) { AOC_CHIPS.forEach(function (d) { if ((l[d] || []).length) on[d] = true; }); }); });
+  return on;
+}
+/* mirrors mandateCodes.groupWords */
 function aocGroupWords(g) {
-  return AOC_DIMS.map(function (d) { return aocDimWords(d, g[d]); }).join(' · ')
-    + ((g.sleeves || []).length ? ' · Public Equity sleeve ' + aocDimWords('sleeves', g.sleeves) : '')
-    + ((g.entities || []).length ? ' · offering entity ' + aocDimWords('entities', g.entities) : '')
-    + ((g.custodians || []).length ? ' · custodian ' + aocDimWords('custodians', g.custodians) : '');
+  var on = aocOnline([g]);
+  var words = AOC_DIMS.filter(function (d) { return !on[d]; }).map(function (d) { return aocDimWords(d, g[d]); }).join(' · ');
+  AOC_EXTRA.forEach(function (d) { if ((g[d] || []).length) words += ' · ' + AOC_FIELD_WORD[d] + ' ' + aocDimWords(d, g[d]); });
+  if ((g.lines || []).length) words += (words ? ' · ' : '') + aocLinesWords(g.lines);
+  return words;
+}
+function aocOnlineWords(g, on) {
+  return AOC_CHIPS.filter(function (d) { return on[d] && (g[d] || []).length; })
+    .map(function (d) { return AOC_FIELD_WORD[d] + ' ' + aocDimWords(d, g[d]); }).concat([aocLinesWords(g.lines)]).join(' · ');
 }
 /* what confirming would move, in the words the history uses. Mirrors
    mandateCodes._changes */
@@ -12386,6 +12443,7 @@ function aocChangeList() {
   var was = aoc.data.groups, now = aoc.draft.map(function (g) {
     var c = { name: aocTidy(g.name), code: aocTidy(g.code) };
     AOC_CHIPS.forEach(function (d) { c[d] = g[d] || []; });
+    c.lines = (g.lines || []).map(aocLineStored);
     return c;
   });
   var by = function (list) { var m = {}; list.forEach(function (g) { m[g.name.toLowerCase()] = g; }); return m; };
@@ -12395,11 +12453,17 @@ function aocChangeList() {
     if (!old) { out.push('Group ' + (g.name || 'unnamed') + ' added: ' + (g.code || '—') + ' · ' + aocGroupWords(g)); return; }
     if (old.name !== g.name) out.push('Group ' + old.name + ' renamed ' + g.name);
     if (old.code !== g.code) out.push(g.name + ': code ' + (old.code || '—') + ' → ' + (g.code || '—'));
+    /* a choice on lines, before or now, is told with the lines (D320) */
+    var on = aocOnline([old, g]);
     AOC_CHIPS.forEach(function (d) {
-      if ((old[d] || []).join('|') !== (g[d] || []).join('|')) {
+      if (!on[d] && (old[d] || []).join('|') !== (g[d] || []).join('|')) {
         out.push(g.name + ': ' + AOC_WORDS[d] + ' ' + aocDimWords(d, old[d]) + ' → ' + aocDimWords(d, g[d]));
       }
     });
+    if (JSON.stringify((old.lines || []).map(aocLineStored)) !== JSON.stringify(g.lines)
+        || Object.keys(on).some(function (d) { return (old[d] || []).join('|') !== (g[d] || []).join('|'); })) {
+      out.push(g.name + ': ' + aocOnlineWords(old, on) + ' → ' + aocOnlineWords(g, on));
+    }
   });
   was.forEach(function (g) { if (!nowBy[g.name.toLowerCase()]) out.push('Group ' + g.name + ' taken off (' + g.code + ' · ' + aocGroupWords(g) + ')'); });
   var shared = was.filter(function (g) { return nowBy[g.name.toLowerCase()]; }).map(function (g) { return g.name.toLowerCase(); });
@@ -12422,22 +12486,33 @@ function aocDirty() { return !!aoc.draft && JSON.stringify(aocCopy(aoc.draft)) !
 
 /* one of a group's five: a chip naming what it holds, opening a list to
    choose from - All, or any of them */
-function aocDimHtml(g, i, dim) {
-  var at = i + '|' + dim, open = aoc.pick === at, chosen = g[dim] || [], held = aoc.confirming || aoc.saving;
-  var words = aocDimWords(dim, chosen), opts = aoc.data.options[dim] || [];
+/* *loc* is a group's place, '3', or one of its lines', '3.1' (D320) */
+function aocTarget(loc) {
+  var p = String(loc).split('.'), g = aocGroups()[parseInt(p[0], 10)];
+  if (!g || p.length < 2) return g;
+  return (g.lines || [])[parseInt(p[1], 10)];
+}
+function aocDimHtml(g, loc, dim) {
+  var at = loc + '|' + dim, open = aoc.pick === at, onLine = String(loc).indexOf('.') !== -1;
+  var obj = onLine ? g.lines[parseInt(String(loc).split('.')[1], 10)] : g, chosen = obj[dim] || [], held = aoc.confirming || aoc.saving;
+  var words = aocDimWords(dim, chosen), opts = aoc.data.options[dim] || [], id = String(loc).replace('.', '-') + dim;
+  /* a choice its lines make is theirs, not the group's (D320) */
+  var byLine = !onLine && (g.lines || []).some(function (l) { return (l[dim] || []).length; });
   /* a group's sleeves are the ones offered under its types (D318) */
   if (dim === 'sleeves') {
+    var types = (obj.types || []).length ? obj.types : (g.types || []);
     opts = opts.filter(function (o) {
-      return chosen.indexOf(o.value) !== -1 || (!o.removed && (!(g.types || []).length
-        || (o.types || []).some(function (t) { return g.types.indexOf(t) !== -1; })));
+      return chosen.indexOf(o.value) !== -1 || (!o.removed && (!types.length
+        || (o.types || []).some(function (t) { return types.indexOf(t) !== -1; })));
     });
   }
-  var shown = !chosen.length ? 'All' : chosen.length > 2 ? chosen.length + ' of ' + opts.length : words;
-  return '<span class="cat-chipwrap aoc-dim"><span class="aoc-dl" id="aocDl-' + i + dim + '">' + AOC_DIM_LABEL[dim] + '</span>'
-    + '<button type="button" class="cat-chip' + (chosen.length ? ' on' : '') + '" data-aoc="pick" data-aocarg="' + at + '"'
-    + ' aria-expanded="' + open + '" aria-labelledby="aocDl-' + i + dim + ' aocDv-' + i + dim + '" title="' + esc(words) + '"' + (held ? ' disabled' : '') + '>'
-    + '<span id="aocDv-' + i + dim + '">' + esc(shown) + '</span> <span class="car">▾</span></button>'
-    + (open ? '<div class="cat-menu aoc-menu" role="group" aria-label="' + esc(AOC_DIM_LABEL[dim] + ' of ' + (aocTidy(g.name) || 'the group')) + '">'
+  var shown = byLine ? 'By line' : !chosen.length ? 'All' : chosen.length > 2 ? chosen.length + ' of ' + opts.length : words;
+  return '<span class="cat-chipwrap aoc-dim"><span class="aoc-dl" id="aocDl-' + id + '">' + AOC_DIM_LABEL[dim] + '</span>'
+    + '<button type="button" class="cat-chip' + (chosen.length ? ' on' : '') + (byLine ? ' by-line' : '') + '" data-aoc="pick" data-aocarg="' + at + '"'
+    + ' aria-expanded="' + open + '" aria-labelledby="aocDl-' + id + ' aocDv-' + id + '" title="' + esc(byLine ? 'Chosen on each line below' : words) + '"' + (held || byLine ? ' disabled' : '') + '>'
+    + '<span id="aocDv-' + id + '">' + esc(shown) + '</span> <span class="car">▾</span></button>'
+    + (open ? '<div class="cat-menu aoc-menu" role="group" aria-label="' + esc(AOC_DIM_LABEL[dim] + ' of ' + (aocTidy(g.name) || 'the group')
+        + (onLine ? ', line ' + (parseInt(String(loc).split('.')[1], 10) + 1) : '')) + '">'
         + '<label class="cat-opt aoc-all"><input type="checkbox" data-aocall="' + at + '"' + (chosen.length ? '' : ' checked') + '> <span>All ' + AOC_WORDS[dim] + '</span></label>'
         + opts.map(function (o) {
             return '<label class="cat-opt"><input type="checkbox" data-aocopt="' + esc(at + '|' + o.value) + '"'
@@ -12449,7 +12524,7 @@ function aocDimHtml(g, i, dim) {
 function aocGroupHtml(g, i, count, probs) {
   var counts = aocResolved().counts[i] || { gives: 0, holds: 0 }, p = probs[i] || {}, held = aoc.confirming || aoc.saving;
   var saved = aoc.data.groups.filter(function (x) { return x.name.toLowerCase() === aocTidy(g.name).toLowerCase(); })[0];
-  var changed = !saved || JSON.stringify(aocCopy([saved])) !== JSON.stringify(aocCopy([{ name: aocTidy(g.name), code: aocTidy(g.code), types: g.types, forms: g.forms, risks: g.risks, currencies: g.currencies, hedgings: g.hedgings, sleeves: g.sleeves, entities: g.entities, custodians: g.custodians }]));
+  var changed = !saved || JSON.stringify(aocCopy([saved])) !== JSON.stringify(aocCopy([Object.assign({}, g, { name: aocTidy(g.name), code: aocTidy(g.code) })]));
   var label = esc(aocTidy(g.name) || 'group ' + (i + 1));
   var taken = counts.holds - counts.gives;
   return '<div class="aoc-grp' + (aoc.draft && changed ? ' is-chg' : '') + (p.idle ? ' is-idle' : '') + '" data-aocrow="' + i + '" role="listitem">'
@@ -12469,10 +12544,32 @@ function aocGroupHtml(g, i, count, probs) {
     + '<button type="button" class="cat-link x" data-aoc="remove" data-aocarg="' + i + '"' + (held ? ' disabled' : '') + ' aria-label="Take off ' + label + '" title="Take it off">×</button>'
     + '</div>'
     + '<div class="aoc-dims">' + AOC_CHIPS.map(function (d) { return aocDimHtml(g, i, d); }).join('') + '</div>'
-    + '<p class="prd-err aoc-gerr" id="aocGErr-' + i + '" role="status">' + esc([p.name, p.code, p.idle].filter(Boolean).join(' ')) + '</p>'
+    + aocLinesHtml(g, i, p, label, held)
+    + '<p class="prd-err aoc-gerr" id="aocGErr-' + i + '" role="status">' + esc([p.name, p.code, p.lines, p.idle].filter(Boolean).join(' ')) + '</p>'
     + '</div></div>';
 }
 
+/* a group's lines (D320): it holds what its own choices and any one of
+   them hold. A line shows the chips the group leaves open. */
+function aocLinesHtml(g, i, p, label, held) {
+  var lines = g.lines || [], bad = p.emptyLines || [];
+  if (!lines.length) {
+    return '<button type="button" class="cat-link aoc-addline" data-aoc="addline" data-aocarg="' + i + '"' + (held ? ' disabled' : '')
+      + ' title="Hold what any one of several lines holds - an offering entity with its custodian, say">+ Add lines (any one of)</button>';
+  }
+  var open = AOC_CHIPS.filter(function (d) { return !(g[d] || []).length; });
+  return '<div class="aoc-lines" role="group" aria-label="' + label + ': any one of these lines">'
+    + '<span class="aoc-lh">And any one of these lines</span>'
+    + lines.map(function (line, k) {
+        return (k ? '<span class="aoc-or">OR</span>' : '')
+          + '<div class="aoc-line' + (bad.indexOf(k) !== -1 ? ' is-bad' : '') + '"><span class="aoc-ln">Line ' + (k + 1) + '</span>'
+          + open.map(function (d) { return aocDimHtml(g, i + '.' + k, d); }).join('')
+          + '<button type="button" class="cat-link x" data-aoc="rmline" data-aocarg="' + i + '.' + k + '"' + (held ? ' disabled' : '')
+          + ' aria-label="Take off line ' + (k + 1) + ' of ' + label + '" title="Take the line off">×</button></div>';
+      }).join('')
+    + '<button type="button" class="cat-link aoc-addline" data-aoc="addline" data-aocarg="' + i + '"'
+    + (held || lines.length >= (aoc.data.linesMax || 50) ? ' disabled' : '') + '>+ Add a line</button></div>';
+}
 function aocGapsHtml() {
   var g = aocGaps();
   if (!g.noCode && !g.noAccount) return '<div id="aocGaps"><p class="pmm-mut">Every portfolio on offer has a code.</p></div>';
@@ -12521,7 +12618,8 @@ function aocImportHtml() {
   var i = aoc.imp, pv = i.preview;
   var html = '<div class="pmm-imp" role="region" aria-label="Import a mandate codes file"><h3 class="sv-h3">Import a mandate codes file</h3>'
     + '<p class="pmm-mut">A row a group, in order: Group, MandateCode, ImplementationType, AllocationType, RiskLevel, Currency, Hedging, PublicEquitySleeve, OfferingEntity and Custodian, '
-    + 'each of the last eight All, blank, or the ones the group holds separated by commas - as Download as Excel gives them; the sleeves by name. The file replaces every group. '
+    + 'each of the last eight All, blank, or the ones the group holds separated by commas - as Download as Excel gives them; the sleeves by name. '
+    + 'Rows that share a group’s name and code are its lines: the group holds what any one of them holds. The file replaces every group. '
     + 'A file in the layout before groups, a row a portfolio with All for every one, is read too: each row a group, the rows naming more first.</p>'
     + '<input type="file" id="aocFile" accept=".xlsx,.csv"' + (i.busy ? ' disabled' : '') + '>'
     + (i.busy ? '<p class="repo-loading">Reading ' + esc(i.name) + '…</p>' : '')
@@ -12628,6 +12726,7 @@ function mandateCodesViewHtml(subs) {
     + 'A portfolio takes the code of the <b>first</b> group that holds it, so put a narrow group above a wide one, and a last group of All for everything else. '
     + 'A group may also name the <b>Public Equity sleeves</b> it holds: a portfolio such a group holds then takes its code by its sleeve, and a sleeve no group names has no code - it never falls through to a group of All. '
     + 'And it may name the <b>offering entities and custodians</b> it holds: an account opening request at another is passed over it. The request fills the code once its choices settle it, and until then the code waits. '
+    + 'Where a group holds one of several combinations - GBP or USD at offering entity GSBZ with custodian GSBZ, or at GSBE with custodian GSLU - give it <b>lines</b>: it holds what its own choices and any one of its lines hold. '
     + 'The mandate’s benchmark is in MAP Benchmarks, and a separate account’s own code and benchmark come from the Catalogue.</p>'
     + (aoc.flash ? '<p class="prd-flash" role="status">' + esc(aoc.flash) + '</p>' : '')
     + (aoc.error ? '<p class="md-err" role="alert">' + esc(aoc.error) + '</p>' : '')
@@ -12659,7 +12758,7 @@ function mandateCodesViewHtml(subs) {
 function aocRefreshParts(i) {
   var probs = aocProblems(), p = probs[i] || {};
   var err = document.getElementById('aocGErr-' + i);
-  if (err) err.textContent = [p.name, p.code, p.idle].filter(Boolean).join(' ');
+  if (err) err.textContent = [p.name, p.code, p.lines, p.idle].filter(Boolean).join(' ');
   ['aocName-' + i, 'aocCode-' + i].forEach(function (id, k) {
     var el = document.getElementById(id);
     if (!el) return;
@@ -12683,10 +12782,10 @@ function aocAdd() {
   var list = aocEnsureDraft(), names = {}, n = 1;
   list.forEach(function (g) { names[aocTidy(g.name).toLowerCase()] = true; });
   while (names[('New group ' + n).toLowerCase()]) n += 1;
-  var g = { name: 'New group ' + n, code: '' };
+  var g = { name: 'New group ' + n, code: '', lines: [] };
   AOC_CHIPS.forEach(function (d) { g[d] = []; });
   var last = list[list.length - 1];
-  var at = last && AOC_DIMS.every(function (d) { return !(last[d] || []).length; }) ? list.length - 1 : list.length;
+  var at = last && AOC_DIMS.every(function (d) { return !(last[d] || []).length; }) && !(last.lines || []).length ? list.length - 1 : list.length;
   list.splice(at, 0, g);
   aoc.pick = at + '|types';
   return at;
@@ -12759,6 +12858,36 @@ function aocClick(ds) {
     App.announce('polite', (aocTidy(gone && gone.name) || 'The group') + ' taken off. Confirm to keep it so.');
     render(); return true;
   }
+  /* lines (D320): the first two come together - one line is the group's
+     own choices; down to one, its choices are the group's again */
+  if (what === 'addline') {
+    var lg = aocEnsureDraft()[parseInt(arg, 10)];
+    if (!lg) return true;
+    var blank = function () { var l = {}; AOC_CHIPS.forEach(function (d3) { l[d3] = []; }); return l; };
+    lg.lines = lg.lines || [];
+    if (!lg.lines.length) lg.lines.push(blank());
+    lg.lines.push(blank());
+    var first = AOC_CHIPS.filter(function (d3) { return !(lg[d3] || []).length; })[0];
+    aoc.pick = null; render();
+    var chip = first && document.querySelector('[data-aoc="pick"][data-aocarg="' + arg + '.' + (lg.lines.length - 1) + '|' + first + '"]');
+    if (chip) chip.focus();
+    App.announce('polite', (aocTidy(lg.name) || 'The group') + ' has ' + lg.lines.length + ' lines: it holds what any one of them holds.');
+    return true;
+  }
+  if (what === 'rmline') {
+    var lp = arg.split('.'), rg = aocEnsureDraft()[parseInt(lp[0], 10)];
+    if (!rg || !rg.lines) return true;
+    rg.lines.splice(parseInt(lp[1], 10), 1);
+    if (rg.lines.length === 1) {
+      var only = rg.lines[0];
+      AOC_CHIPS.forEach(function (d3) { if ((only[d3] || []).length) rg[d3] = only[d3].slice(); });
+      rg.lines = [];
+    }
+    aoc.pick = null; render();
+    var back2 = document.querySelector('[data-aocrow="' + lp[0] + '"] [data-aoc="addline"]'); if (back2) back2.focus();
+    App.announce('polite', 'Line taken off. Confirm to keep it so.');
+    return true;
+  }
   if (what === 'move') {
     var m = arg.split('|'), from = parseInt(m[0], 10), to = from + parseInt(m[1], 10);
     if (aocMove(from, to)) {
@@ -12777,6 +12906,7 @@ function aocClick(ds) {
     var groups = aoc.draft.map(function (x) {
       var c = { name: aocTidy(x.name), code: aocTidy(x.code) };
       AOC_CHIPS.forEach(function (d2) { c[d2] = (x[d2] || []).slice(); });
+      c.lines = (x.lines || []).map(aocLineStored);
       return c;
     });
     aocWrite('PUT', '', { groups: groups, note: aoc.note.trim() }, 'Changes confirmed.');
@@ -12809,7 +12939,8 @@ function aocChange(el) {
   var ds = el.dataset || {};
   if (ds.aocall === undefined && ds.aocopt === undefined) return false;
   var parts = (ds.aocall !== undefined ? ds.aocall : ds.aocopt).split('|');
-  var g = aocEnsureDraft()[parseInt(parts[0], 10)], dim = parts[1];
+  aocEnsureDraft();
+  var g = aocTarget(parts[0]), dim = parts[1];             /* a group, or a line of one (D320) */
   if (!g) return true;
   if (ds.aocall !== undefined) g[dim] = [];
   else {

@@ -189,7 +189,7 @@ def test_a_group_below_one_that_takes_all_it_holds_is_a_problem(store, tmp_path)
     rows = [HEAD, ['Everything', '7L', 'All', 'All', 'All', 'All', 'All'],
             ['PMG ESG', 'G3', ESG, 'All', 'All', 'All', 'All'], ['Everything', '7M', 'All', 'All', 'All', 'All', 'All']]
     problems = mandateCodes.preview('codes.csv', _upload(tmp_path, rows))['problems']
-    assert 'Rows 2 and 4 are both the group Everything.' in problems
+    assert 'Rows 2 and 4 are both the group Everything, with codes 7L and 7M: a group gives one code.' in problems
     assert any(p.startswith('Row 3: Every portfolio PMG ESG holds is taken by a group above it, Everything') for p in problems)
 
 
@@ -305,10 +305,9 @@ def test_the_tab_is_the_admins_and_answers_over_its_routes(store, tmp_path):
             assert requireAdmin in [d.call for d in route.dependant.dependencies], route.path
 
 
-def test_the_console_mirrors_which_group_gives_a_portfolio_its_code():
-    """The page's own reading of the groups (aocHolds, aocResolved) gives
-    each portfolio, and each account where the code turns on it, the code
-    the server does."""
+def _mirror(groups):
+    """The page's own reading of *groups* (aocResolved) beside the
+    server's: (the page's, the server's given, byAccount, library)."""
     import json
     import os
     import shutil
@@ -323,31 +322,21 @@ def test_the_console_mirrors_which_group_gives_a_portfolio_its_code():
     def fn(name):
         start = source.index('function ' + name + '(')
         return source[start:source.index('\n}\n', start)] + '\n}\n'
-    # one group names Public Equity sleeves (D318): the console reads those
-    # portfolios by sleeve, as the server does
-    sleeveRepo.describe()
     library = mandateCodes._library()
     choices = mandateCodes.families(library)
-    named = next(f for f in choices if ESG in f['types'])
-    # and groups naming offering entities and custodians (D319), one of them
-    # above the sleeve group, so some ESG accounts pass it and some do not
-    groups = [_group('GBP Core', 'A', types=[MA], forms=['Core'], currencies=['GBP']),
-              dict(_group('ESG at GSBZ', 'G7', types=[ESG]), entities=['GSBZ'], custodians=['GSBZ', 'GSLU']),
-              dict(_group('ESG by sleeve', 'G9', types=[ESG]), sleeves=[named['id']]),
-              _group('ESG', 'G3', types=[ESG]),
-              dict(_group('Moderate at GSI', 'M1', risks=['Moderate']), entities=['GSI']),
-              _group('Rest', '7L', risks=['Moderate'])]
     cells = mandateCodes.cells()
     opts = mandateCodes.options()
     data = {'_cells': cells,
             'options': dict({'sleeves': [{'value': f['id'], 'label': f['name'], 'types': f['types']} for f in choices]},
                             **{d: [{'value': v, 'label': v} for v in opts[d]] for d in mandateCodes.ACCOUNT_DIMENSIONS}),
             'sleevesByType': {t: mandateCodes._sleevesUnder(t, library) for t in mandateCodes.types()}}
-    script = ('var AOC_DIMS = %s; var AOC_EXTRA = %s; var aoc = { draft: %s, data: %s };\n' % (
-        json.dumps(list(mandateCodes.GROUP_DIMENSIONS)), json.dumps(list(mandateCodes.EXTRA)), json.dumps(groups),
-        json.dumps(data))
-        + fn('aocAllCells') + fn('aocGroups') + fn('aocHolds') + fn('aocNamed') + fn('aocAdmits')
-        + fn('aocByAccount') + fn('aocResolved') + '''
+    script = ('var AOC_DIMS = %s; var AOC_EXTRA = %s; var AOC_CHIPS = AOC_DIMS.concat(AOC_EXTRA); '
+              'var aoc = { draft: %s, data: %s };\n' % (
+                  json.dumps(list(mandateCodes.GROUP_DIMENSIONS)), json.dumps(list(mandateCodes.EXTRA)),
+                  json.dumps(groups), json.dumps(data))
+              + ''.join(fn(f) for f in ('aocAllCells', 'aocGroups', 'aocClauses', 'aocHoldsOne', 'aocAdmitsOne',
+                                        'aocHolds', 'aocNamed', 'aocAdmits', 'aocExtra', 'aocByAccount',
+                                        'aocResolved')) + '''
 var r = aocResolved(), out = {}, by = {};
 Object.keys(r.given).forEach(function (k) { out[k] = aoc.draft[r.given[k]].code; });
 Object.keys(r.byAccount).forEach(function (k) {
@@ -359,6 +348,26 @@ process.stdout.write(JSON.stringify({ codes: out, byAccount: by, counts: r.count
     got = json.loads(subprocess.run([node, '-e', script], capture_output=True, text=True, check=True).stdout)
     given = mandateCodes.resolve(groups)
     byAccount = mandateCodes.resolveAccounts(groups, library)
+    return got, given, byAccount, library
+
+
+def test_the_console_mirrors_which_group_gives_a_portfolio_its_code():
+    """The page's own reading of the groups (aocHolds, aocResolved) gives
+    each portfolio, and each account where the code turns on it, the code
+    the server does."""
+    # one group names Public Equity sleeves (D318): the console reads those
+    # portfolios by sleeve, as the server does
+    sleeveRepo.describe()
+    named = next(f for f in mandateCodes.families(mandateCodes._library()) if ESG in f['types'])
+    # and groups naming offering entities and custodians (D319), one of them
+    # above the sleeve group, so some ESG accounts pass it and some do not
+    groups = [_group('GBP Core', 'A', types=[MA], forms=['Core'], currencies=['GBP']),
+              dict(_group('ESG at GSBZ', 'G7', types=[ESG]), entities=['GSBZ'], custodians=['GSBZ', 'GSLU']),
+              dict(_group('ESG by sleeve', 'G9', types=[ESG]), sleeves=[named['id']]),
+              _group('ESG', 'G3', types=[ESG]),
+              dict(_group('Moderate at GSI', 'M1', risks=['Moderate']), entities=['GSI']),
+              _group('Rest', '7L', risks=['Moderate'])]
+    got, given, byAccount, library = _mirror(groups)
     assert got['codes'] == {k: groups[n]['code'] for k, n in given.items()}
     assert got['byAccount'] == byAccount and byAccount
     server = mandateCodes._given(groups, given, byAccount, library)
@@ -367,3 +376,23 @@ process.stdout.write(JSON.stringify({ codes: out, byAccount: by, counts: r.count
     # the sleeve group: every ESG account it might hold, the GSBZ group
     # passed, is decided by its sleeve
     assert [c['gives'] > 0 for c in server] == [True, True, True, False, True, True]
+
+
+def test_the_console_mirrors_groups_of_lines():
+    """Lines (D320): the page reads a group of lines - portfolio choices,
+    entity and custodian pairs, a sleeve on one line - as the server does."""
+    sleeveRepo.describe()
+    named = next(f for f in mandateCodes.families(mandateCodes._library()) if ESG in f['types'])
+    groups = [dict(_group('ESG pairs', '3A7P', types=[ESG], currencies=['GBP', 'USD']),
+                   lines=[{'entities': ['GSBZ'], 'custodians': ['GSBZ']},
+                          {'entities': ['GSBE'], 'custodians': ['GSLU']}]),
+              dict(_group('Mixed', 'X1', types=[MA]),
+                   lines=[{'risks': ['Moderate'], 'currencies': ['EUR']},
+                          {'risks': ['Conservative'], 'currencies': ['GBP']}]),
+              dict(_group('ESG sleeve or GSI', 'S1', types=[ESG]),
+                   lines=[{'sleeves': [named['id']]}, {'entities': ['GSI']}]),
+              _group('Rest', '7L')]
+    got, given, byAccount, library = _mirror(groups)
+    assert got['codes'] == {k: groups[n]['code'] for k, n in given.items()}
+    assert got['byAccount'] == byAccount and byAccount
+    assert got['counts'] == mandateCodes._given(groups, given, byAccount, library)

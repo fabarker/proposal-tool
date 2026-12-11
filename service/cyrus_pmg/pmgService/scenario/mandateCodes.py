@@ -61,6 +61,19 @@ custodian still open would give, where they all give one; otherwise it
 waits for the choice. The file names them in its OfferingEntity and
 Custodian columns, All, blank, or the ones held separated by commas.
 
+A group may also hold ONE OF SEVERAL LINES (D320): what it chooses for
+itself holds for every line, and each line chooses more of its own - its
+currencies, its offering entity and custodian, any of the group's eight - so
+the group holds what its own choices and any one of its lines hold. GBP or
+USD at GSBZ with custodian GSBZ, or at GSBE with custodian GSBZ, is one
+group of two lines. A choice is the group's or its lines', never both; one
+made alike on every line is the group's, a line choosing nothing is refused,
+and a group of one line is that line's choices. The order rules as before,
+a group taken whole: where a line of it names the portfolio's Public Equity
+sleeve, or names none, the group gives the code. The file gives a group of
+lines a row a line, each row the group's choices and its line's, under the
+group's one name and code.
+
 Storage. The ``PMGPTPolicy`` and ``PMGPTPolicyHistory`` tables (policyStore)
 under the kind 'mandateCodes' and the one scope '*', the groups in order. A
 revision from before groups holds each portfolio's code under its key - an
@@ -116,6 +129,13 @@ _WORDS.update(entities='offering entities', custodians='custodians')
 _ALL_WORDS.update({d: 'All ' + _WORDS[d] for d in ACCOUNT_DIMENSIONS})
 #: what a group may name beyond the portfolio, as stored: only when chosen
 EXTRA = (SLEEVES,) + ACCOUNT_DIMENSIONS
+#: a group's lines (D320): each any of its eight, stored only where chosen
+LINES = 'lines'
+LINES_MAX = 50
+FIELDS = GROUP_DIMENSIONS + EXTRA
+_FIELD_WORD = {'types': 'implementation type', 'forms': 'allocation', 'risks': 'risk level',
+               'currencies': 'currency', 'hedgings': 'hedging', SLEEVES: 'Public Equity sleeve',
+               'entities': 'offering entity', 'custodians': 'custodian'}
 #: the groups before the first save: the desk's two codes
 SEED = ({'name': 'PMG ESG', 'code': 'G3', 'types': ['PMG ESG']},
         {'name': 'Everything else', 'code': '7L'})
@@ -310,18 +330,56 @@ def _seeded() -> list:
     return [dict(g, **{d: list(g.get(d) or []) for d in GROUP_DIMENSIONS}) for g in SEED]
 
 
+def clauses(group) -> list:
+    """What *group* holds, a clause a line (D320): its own choices with each
+    line's, or - a group without lines - its own alone."""
+    lines = group.get(LINES)
+    if not lines:
+        return [group]
+    own = {k: v for k, v in group.items() if k != LINES}
+    return [dict(own, **line) for line in lines]
+
+
+def _holdsOne(clause, key) -> bool:
+    parts = key.split('|')
+    return not any(clause.get(d) and parts[at] not in clause[d] for at, d in enumerate(GROUP_DIMENSIONS))
+
+
+def _admitsOne(clause, entity, custodian) -> bool:
+    return ((not clause.get('entities') or entity in clause['entities'])
+            and (not clause.get('custodians') or custodian in clause['custodians']))
+
+
 def holds(group, key) -> bool:
     """Whether *group* holds the portfolio at *key*: each of its five All,
-    or naming the portfolio's."""
-    parts = key.split('|')
-    return not any(group.get(d) and parts[at] not in group[d] for at, d in enumerate(GROUP_DIMENSIONS))
+    or naming the portfolio's - on one of its lines at least (D320)."""
+    return any(_holdsOne(c, key) for c in clauses(group))
 
 
 def admits(group, entity=None, custodian=None) -> bool:
     """Whether *group* holds an account at *entity* and *custodian*: each
-    All, or naming it (D319)."""
-    return ((not group.get('entities') or entity in group['entities'])
-            and (not group.get('custodians') or custodian in group['custodians']))
+    All, or naming it (D319) - on one of its lines at least (D320)."""
+    return any(_admitsOne(c, entity, custodian) for c in clauses(group))
+
+
+def _fitting(group, key, entity, custodian) -> list:
+    """The clauses of *group* that hold the portfolio at *key* for an
+    account at *entity* and *custodian*: one line must hold both (D320)."""
+    return [c for c in clauses(group) if _holdsOne(c, key) and _admitsOne(c, entity, custodian)]
+
+
+def _verdict(fitting, hit) -> str | None:
+    """How a group whose *fitting* clauses hold an account stands to its
+    Public Equity sleeve: 'hit' where a clause naming sleeves names it -
+    *hit* says - 'all' where a clause names none, 'named' where every one
+    names others, None where none holds it."""
+    if not fitting:
+        return None
+    if any(c.get(SLEEVES) and hit(c) for c in fitting):
+        return 'hit'
+    if any(not c.get(SLEEVES) for c in fitting):
+        return 'all'
+    return 'named'
 
 
 def unitLabel(unit) -> str:
@@ -378,21 +436,27 @@ def _named(group, library) -> set:
 
 def _byAccount(group) -> bool:
     """Whether *group* names more than the portfolio: Public Equity sleeves,
-    offering entities or custodians."""
-    return any(group.get(d) for d in EXTRA)
+    offering entities or custodians, for itself or on a line."""
+    return any(c.get(d) for c in clauses(group) for d in EXTRA)
+
+
+def _extrasHolding(groups, key) -> list:
+    """The clauses of every group that hold the portfolio at *key* and name
+    more than the portfolio."""
+    return [c for g in groups for c in clauses(g) if any(c.get(d) for d in EXTRA) and _holdsOne(c, key)]
 
 
 def varies(groups, key) -> bool:
     """Whether the portfolio at *key* takes its code by more than the
     portfolio: some group holding it names its sleeves, entities or
-    custodians."""
-    return any(_byAccount(g) and holds(g, key) for g in groups)
+    custodians - on the line that holds it (D320)."""
+    return bool(_extrasHolding(groups, key))
 
 
 def decided(groups, key) -> bool:
     """Whether the portfolio at *key* takes its code by its Public Equity
     sleeve: some group naming sleeves holds it."""
-    return any(g.get(SLEEVES) and holds(g, key) for g in groups)
+    return any(c.get(SLEEVES) for c in _extrasHolding(groups, key))
 
 
 def _firstFor(groups, key, name, entity, custodian, library):
@@ -401,17 +465,19 @@ def _firstFor(groups, key, name, entity, custodian, library):
     and *custodian*, its code, or None: the first group holding it that
     names that sleeve - unless a group of All sleeves comes first after one
     naming sleeves held it. A group naming other entities or custodians is
-    passed over (D319)."""
+    passed over (D319); a group of lines holds it where one line does
+    (D320)."""
     named = False
     for n, group in enumerate(groups):
-        if not (holds(group, key) and admits(group, entity, custodian)):
+        verdict = _verdict(_fitting(group, key, entity, custodian),
+                           lambda c: name is not None and name in _named(c, library))
+        if verdict is None:
             continue
-        if group.get(SLEEVES):
-            named = True
-            if name is not None and name in _named(group, library):
-                return n
-            continue
-        return None if named else n
+        if verdict == 'hit':
+            return n
+        if verdict == 'all':
+            return None if named else n
+        named = True
     return None
 
 
@@ -441,13 +507,13 @@ def _units(groups, key, library, under) -> dict:
     each offering entity and custodian where a group holding it names some,
     and at each, each Public Equity sleeve offered under its type where a
     group still in play there names some; None where it does not turn on it."""
-    holding = [g for g in groups if holds(g, key)]
-    across = [entities() if any(g.get('entities') for g in holding) else [None],
-              custodians() if any(g.get('custodians') for g in holding) else [None]]
+    holding = [c for g in groups for c in clauses(g) if _holdsOne(c, key)]
+    across = [entities() if any(c.get('entities') for c in holding) else [None],
+              custodians() if any(c.get('custodians') for c in holding) else [None]]
     out = {}
     for entity in across[0]:
         for custodian in across[1]:
-            bySleeve = any(g.get(SLEEVES) and admits(g, entity, custodian) for g in holding)
+            bySleeve = any(c.get(SLEEVES) and _admitsOne(c, entity, custodian) for c in holding)
             for name in (under(key.split('|')[0]) if bySleeve else [None]):
                 out[(name, entity, custodian)] = _firstFor(groups, key, name, entity, custodian, library)
     return out
@@ -460,7 +526,7 @@ def resolveAccounts(groups, library=None) -> dict:
     if not any(_byAccount(g) for g in groups):
         return {}
     if library is None:
-        library = _library() if any(g.get(SLEEVES) for g in groups) else {}
+        library = _library() if namesSleeves(groups) else {}
     memo = {}
 
     def under(variant):
@@ -486,7 +552,7 @@ def _given(groups, given=None, byAccount=None, library=None) -> list:
     code by more than the portfolio - each group gives their code, and how
     many it holds that a group above it takes: [{gives, holds}]."""
     if library is None:
-        library = _library() if any(g.get(SLEEVES) for g in groups) else {}
+        library = _library() if namesSleeves(groups) else {}
     given = resolve(groups) if given is None else given
     byAccount = resolveAccounts(groups, library) if byAccount is None else byAccount
     out = [{'gives': 0, 'holds': 0} for _ in groups]
@@ -505,11 +571,15 @@ def _given(groups, given=None, byAccount=None, library=None) -> list:
         for label in byAccount[key]:
             name, entity, custodian = unitParts(label)
             for n in holding:
-                group = groups[n]
-                if admits(group, entity, custodian) and (
-                        not group.get(SLEEVES) or (name is not None and name in _named(group, library))):
+                if any(not c.get(SLEEVES) or (name is not None and name in _named(c, library))
+                       for c in _fitting(groups[n], key, entity, custodian)):
                     out[n]['holds'] += 1
     return out
+
+
+def namesSleeves(groups) -> bool:
+    """Whether a group, or a line of one, names Public Equity sleeves."""
+    return any(c.get(SLEEVES) for g in groups for c in clauses(g))
 
 
 def _dimWords(dim, values) -> str:
@@ -524,17 +594,40 @@ def _sleeveWords(ids, library=None) -> str:
                      if i in library else 'sleeve {} (removed)'.format(i) for i in ids)
 
 
+def _fieldWords(dim, values, library=None) -> str:
+    return _sleeveWords(values, library) if dim == SLEEVES else _dimWords(dim, values)
+
+
+def lineWords(line, library=None) -> str:
+    """A line as the words show it: 'currency GBP, USD · offering entity
+    GSBZ' (D320)."""
+    return ' · '.join('{} {}'.format(_FIELD_WORD[d], _fieldWords(d, line[d], library)) for d in FIELDS if line.get(d))
+
+
+def _linesWords(lines, library=None) -> str:
+    return 'either ' + ' or '.join('[{}]'.format(lineWords(x, library)) for x in lines) if lines else 'no lines'
+
+
+def _onlineWords(group, online, library=None) -> str:
+    """What a group chooses of the *online* fields - the ones a line of it,
+    before or now, chooses - with its lines: how a change of lines is told."""
+    return ' · '.join(['{} {}'.format(_FIELD_WORD[d], _fieldWords(d, group[d], library))
+                       for d in FIELDS if d in online and group.get(d)] + [_linesWords(group.get(LINES), library)])
+
+
 def groupWords(group, library=None) -> str:
     """A group as a history line shows it: 'PMG ESG · All allocations · ...',
     and the Public Equity sleeves, offering entities and custodians it names,
-    where it names any."""
-    words = ' · '.join(_dimWords(d, group.get(d)) for d in GROUP_DIMENSIONS)
-    if group.get(SLEEVES):
-        words += ' · Public Equity sleeve ' + _sleeveWords(group[SLEEVES], library)
-    if group.get('entities'):
-        words += ' · offering entity ' + _dimWords('entities', group['entities'])
-    if group.get('custodians'):
-        words += ' · custodian ' + _dimWords('custodians', group['custodians'])
+    where it names any, and its lines, where it has them (D320): 'either
+    [currency GBP · custodian GSBZ] or [...]'. One of the five its lines
+    choose is not called All."""
+    online = {d for line in group.get(LINES) or [] for d in line}
+    words = ' · '.join(_dimWords(d, group.get(d)) for d in GROUP_DIMENSIONS if d not in online)
+    for d in EXTRA:
+        if group.get(d):
+            words += ' · {} {}'.format(_FIELD_WORD[d], _fieldWords(d, group[d], library))
+    if group.get(LINES):
+        words += (' · ' if words else '') + _linesWords(group[LINES], library)
     return words
 
 
@@ -555,11 +648,15 @@ def _code(held) -> str:
 def _extras(group, read=False) -> dict:
     """What a group names beyond the portfolio, as stored: each of its
     Public Equity sleeves, offering entities and custodians only where it
-    names some."""
+    names some - and its lines, each only what it chooses (D320)."""
     out = {}
     for d in EXTRA:
         if group.get(d):
             out[d] = [int(v) if d == SLEEVES else str(v) for v in group[d]] if read else list(group[d])
+    if group.get(LINES):
+        out[LINES] = [{d: [int(v) if d == SLEEVES else str(v) for v in line[d]] if read else list(line[d])
+                       for d in FIELDS if line.get(d)}
+                      for line in group[LINES] if isinstance(line, dict)]
     return out
 
 
@@ -632,7 +729,7 @@ _seedTable = None
 
 
 def _table(groups, **stamp) -> dict:
-    library = _library() if any(g.get(SLEEVES) for g in groups) else {}
+    library = _library() if namesSleeves(groups) else {}
     given = resolve(groups)
     byAccount = resolveAccounts(groups, library)
     return dict({'groups': groups, 'codes': _codesOf(groups, given),
@@ -696,14 +793,15 @@ def _answer(groups, key, sleeveId, held, entity, custodian, library) -> tuple:
     """``codeForProposal`` at one offering entity and custodian."""
     named = False
     for group in groups:
-        if not (holds(group, key) and admits(group, entity, custodian)):
+        verdict = _verdict(_fitting(group, key, entity, custodian),
+                           lambda c: held is not None and (sleeveId in c[SLEEVES] or held['name'] in _named(c, library)))
+        if verdict is None:
             continue
-        if group.get(SLEEVES):
-            named = True
-            if held is not None and (sleeveId in group[SLEEVES] or held['name'] in _named(group, library)):
-                return group['code'], None
-            continue
-        return (None, 'sleeve') if named else (group['code'], None)
+        if verdict == 'hit':
+            return group['code'], None
+        if verdict == 'all':
+            return (None, 'sleeve') if named else (group['code'], None)
+        named = True
     return (None, 'sleeve') if named else (None, 'portfolio')
 
 
@@ -722,10 +820,11 @@ def codeForProposal(cellKey, sleeveId=None, table=None, entity=None, custodian=N
     holding = [g for g in table['groups'] if holds(g, cellKey)]
     if not holding:
         return None, 'portfolio'
-    library = _library() if any(g.get(SLEEVES) for g in holding) else {}
+    library = _library() if namesSleeves(holding) else {}
     held = library.get(sleeveId) if sleeveId is not None else None
-    open_ = [[entity] if entity is not None or not any(g.get('entities') for g in holding) else entities(),
-             [custodian] if custodian is not None or not any(g.get('custodians') for g in holding) else custodians()]
+    named = [c for g in holding for c in clauses(g) if _holdsOne(c, cellKey)]
+    open_ = [[entity] if entity is not None or not any(c.get('entities') for c in named) else entities(),
+             [custodian] if custodian is not None or not any(c.get('custodians') for c in named) else custodians()]
     answers = {_answer(holding, cellKey, sleeveId, held, e, c, library) for e in open_[0] for c in open_[1]}
     return answers.pop() if len(answers) == 1 else (None, 'account')
 
@@ -827,6 +926,58 @@ def _idle(groups) -> list:
     return out
 
 
+def _line(raw, n, k, name, opts) -> dict:
+    """One of a group's lines as stored: only what it chooses (D320)."""
+    where = '{}, line {}'.format(name, k + 1)
+    if not isinstance(raw, dict):
+        raise ValidationError('group{}lines'.format(n), '{}: send it as a line.'.format(where))
+    out = {}
+    for dim in FIELDS:
+        field = 'group{}line{}{}'.format(n, k, dim)
+        chosen = _chosenSleeves(raw.get(dim), field, where) if dim == SLEEVES else \
+            _chosen(dim, raw.get(dim), field, where, opts)
+        if chosen:
+            out[dim] = chosen
+    return out
+
+
+def canonical(group) -> dict:
+    """A group with lines as stored (D320): a choice the group's or its
+    lines', never both; a line choosing nothing refused (ValueError); a line
+    repeated kept once; a choice made alike on every line the group's; and a
+    group of one line that line's choices, without lines."""
+    lines = group.get(LINES)
+    if not lines:
+        return dict({d: [] for d in GROUP_DIMENSIONS}, **{k: v for k, v in group.items() if k != LINES})
+    name = group.get('name') or 'The group'
+    kept = []
+    for k, line in enumerate(lines):
+        if not any(line.get(d) for d in FIELDS):
+            raise ValueError('{}, line {} chooses nothing: choose what it holds, or take it off.'.format(name, k + 1))
+        both = [d for d in FIELDS if line.get(d) and group.get(d)]
+        if both:
+            raise ValueError('{}, line {}: the {} {} chosen for the whole group already - choose {} on the '
+                             'group or on its lines, not both.'.format(
+                                 name, k + 1, ' and '.join(_WORDS_SLEEVES if d == SLEEVES else _WORDS[d] for d in both),
+                                 'is' if len(both) == 1 else 'are', 'it' if len(both) == 1 else 'them'))
+        line = {d: list(line[d]) for d in FIELDS if line.get(d)}
+        if line not in kept:
+            kept.append(line)
+    out = {k: v for k, v in group.items() if k != LINES}
+    for d in FIELDS:
+        if all(d in line for line in kept) and all(line[d] == kept[0][d] for line in kept):
+            out[d] = kept[0][d]
+            for line in kept:
+                del line[d]
+    # one line is the group's own choices whole; a line left with nothing
+    # of its own holds all the group holds, so the others add nothing
+    if all(kept):
+        out[LINES] = kept
+    for d in GROUP_DIMENSIONS:
+        out.setdefault(d, [])
+    return out
+
+
 def normalise(body) -> dict:
     """The canonical groups, in order, or a ValidationError naming the box:
     each with a name of its own and a code within their lengths, each of its
@@ -865,7 +1016,17 @@ def normalise(body) -> dict:
             chosen = _chosen(dim, raw.get(dim), 'group{}{}'.format(n, dim), name, opts)
             if chosen:
                 group[dim] = chosen
-        out.append(group)
+        lines = raw.get(LINES)
+        if lines not in (None, ''):
+            if not isinstance(lines, list):
+                raise ValidationError('group{}lines'.format(n), '{}: send its lines as a list.'.format(name))
+            if len(lines) > LINES_MAX:
+                raise ValidationError('group{}lines'.format(n), '{}: keep it to {} lines.'.format(name, LINES_MAX))
+            group[LINES] = [_line(line, n, k, name, opts) for k, line in enumerate(lines)]
+        try:
+            out.append(canonical(group))
+        except ValueError as exc:
+            raise ValidationError('group{}lines'.format(n), str(exc))
     idle = _idle(out)
     if idle:
         raise ValidationError('group{}name'.format(idle[0][0]), idle[0][1])
@@ -1040,15 +1201,43 @@ def readFile(name, content) -> dict:
         if held is not None:
             if before and held['code'] == code:
                 continue
+            if not before and held['code'] == code:
+                # another row of the group: one of its lines (D320)
+                if len(held['lines']) >= LINES_MAX:
+                    problems.append('{}: the group {} has more than {} rows; keep it to {} lines.'.format(
+                        where, label, LINES_MAX, LINES_MAX))
+                    continue
+                held['lines'].append(group)
+                held['rows'].append(n)
+                continue
             problems.append('Rows {} and {} both give {}: codes {} and {}.'.format(
                 held['row'], n, label, held['code'], code) if before else
-                'Rows {} and {} are both the group {}.'.format(held['row'], n, label))
+                'Rows {} and {} are both the group {}, with codes {} and {}: a group gives one code.'.format(
+                    held['row'], n, label, held['code'], code))
             continue
         if len(label) > NAME_MAX:
             problems.append('{}: keep the group name to {} characters.'.format(where, NAME_MAX))
             continue
+        if not before:
+            group = {'name': label, 'code': code, 'row': n, 'rows': [n], 'lines': [group]}
         names[label.lower()] = group
         groups.append(group)
+    if not before:
+        # a group's rows are its lines: what they all choose alike is the
+        # group's own (D320)
+        kept = []
+        for g in groups:
+            lines = [{d: list(line[d]) for d in FIELDS if line.get(d)} for line in g['lines']]
+            if len(lines) == 1:
+                kept.append(canonical(dict({'name': g['name'], 'code': g['code'], 'row': g['row']}, **lines[0])))
+                continue
+            try:
+                made = canonical({'name': g['name'], 'code': g['code'], LINES: lines})
+            except ValueError as exc:
+                problems.append('Rows {}: {}'.format(', '.join(str(r) for r in g['rows']), exc))
+                continue
+            kept.append(dict(made, row=g['row']))
+        groups = kept
     if before:
         # the row naming more wins: it goes first
         groups.sort(key=lambda g: -sum(1 for d in GROUP_DIMENSIONS if g[d]))
@@ -1100,7 +1289,7 @@ def _changes(before, after) -> list:
     group that came, went or changed, their order, and how many portfolios
     take another code."""
     was, now = before['groups'], after['groups']
-    library = _library() if any(g.get(SLEEVES) for g in was + now) else {}
+    library = _library() if namesSleeves(was + now) else {}
     wasBy = {g['name'].lower(): g for g in was}
     nowBy = {g['name'].lower(): g for g in now}
     out = []
@@ -1113,19 +1302,25 @@ def _changes(before, after) -> list:
             out.append('Group {} renamed {}'.format(old['name'], g['name']))
         if old['code'] != g['code']:
             out.append('{}: code {} → {}'.format(g['name'], old['code'] or '—', g['code'] or '—'))
+        # a choice on lines, before or now, is told with the lines (D320)
+        online = {d for x in (old, g) for line in x.get(LINES) or [] for d in line}
         for dim in GROUP_DIMENSIONS:
-            if list(old[dim]) != list(g[dim]):
+            if dim not in online and list(old[dim]) != list(g[dim]):
                 out.append('{}: {} {} → {}'.format(g['name'], _WORDS[dim], _dimWords(dim, old[dim]),
                                                   _dimWords(dim, g[dim])))
-        if list(old.get(SLEEVES) or []) != list(g.get(SLEEVES) or []):
+        if SLEEVES not in online and list(old.get(SLEEVES) or []) != list(g.get(SLEEVES) or []):
             out.append('{}: {} {} → {}'.format(
                 g['name'], _WORDS_SLEEVES,
                 _sleeveWords(old[SLEEVES], library) if old.get(SLEEVES) else 'All ' + _WORDS_SLEEVES,
                 _sleeveWords(g[SLEEVES], library) if g.get(SLEEVES) else 'All ' + _WORDS_SLEEVES))
         for dim in ACCOUNT_DIMENSIONS:
-            if list(old.get(dim) or []) != list(g.get(dim) or []):
+            if dim not in online and list(old.get(dim) or []) != list(g.get(dim) or []):
                 out.append('{}: {} {} → {}'.format(g['name'], _WORDS[dim], _dimWords(dim, old.get(dim)),
                                                   _dimWords(dim, g.get(dim))))
+        if (old.get(LINES) or []) != (g.get(LINES) or []) or any(
+                list(old.get(d) or []) != list(g.get(d) or []) for d in online):
+            out.append('{}: {} → {}'.format(g['name'], _onlineWords(old, online, library),
+                                           _onlineWords(g, online, library)))
     for g in was:
         if g['name'].lower() not in nowBy:
             out.append('Group {} taken off ({} · {})'.format(g['name'], g['code'], groupWords(g, library)))
@@ -1296,9 +1491,24 @@ def revert(revision, note='', user='', base=None) -> dict:
         # a sleeve taken out of the library since is left out; one renamed
         # is the sleeve it was (D318)
         return [live[library[i]['name']] for i in ids or [] if i in library and library[i]['name'] in live]
-    body = {'groups': [dict(g, **{d: [v for v in g.get(d) or [] if v in opts[d]]
-                                  for d in GROUP_DIMENSIONS + ACCOUNT_DIMENSIONS},
-                            **{SLEEVES: stillThere(g.get(SLEEVES))}) for g in body['groups']]}
+    def kept(x):
+        return dict({d: [v for v in x.get(d) or [] if v in opts[d]] for d in GROUP_DIMENSIONS + ACCOUNT_DIMENSIONS},
+                    **{SLEEVES: stillThere(x.get(SLEEVES))})
+
+    def alive(line):
+        # a line that chose only what is gone held nothing, so goes too, and
+        # a group of such lines with it (D320)
+        held = kept(line)
+        return held if all(held[d] for d in FIELDS if line.get(d)) else None
+    groups = []
+    for g in body['groups']:
+        group = dict(g, **kept(g))
+        if g.get(LINES):
+            group[LINES] = [x for x in (alive(line) for line in g[LINES]) if x is not None]
+            if not group[LINES]:
+                continue
+        groups.append(group)
+    body = {'groups': groups}
     return _put(normalise(body), 'reverted', note or 'Restored revision {}'.format(number), user, base)
 
 
@@ -1307,12 +1517,15 @@ def exportRows() -> list:
     row a group, in order."""
     out = [list(COLUMNS)]
     groups = current()['groups']
-    library = _library() if any(g.get(SLEEVES) for g in groups) else {}
+    library = _library() if namesSleeves(groups) else {}
     for g in groups:
-        out.append([g['name'], g['code']] + [', '.join(_label(d, v) if d == 'risks' else v for v in g[d]) or ALL
-                                             for d in GROUP_DIMENSIONS]
-                   + [', '.join(library[i]['name'] for i in g.get(SLEEVES) or [] if i in library) or ALL]
-                   + [', '.join(g.get(d) or []) or ALL for d in ACCOUNT_DIMENSIONS])
+        # a group of lines is a row a line, under its one name and code (D320)
+        for c in clauses(g):
+            out.append([g['name'], g['code']]
+                       + [', '.join(_label(d, v) if d == 'risks' else v for v in c.get(d) or []) or ALL
+                          for d in GROUP_DIMENSIONS]
+                       + [', '.join(library[i]['name'] for i in c.get(SLEEVES) or [] if i in library) or ALL]
+                       + [', '.join(c.get(d) or []) or ALL for d in ACCOUNT_DIMENSIONS])
     return out
 
 
@@ -1362,4 +1575,4 @@ def describe() -> dict:
                 sleevesByType={t: _sleevesUnder(t, library) for t in types()},
                 sleeveCategory=SLEEVE_CATEGORY,
                 seed=_seeded(), gaps=gap, cells=len(cells()), codeMax=CODE_MAX, nameMax=NAME_MAX,
-                groupsMax=GROUPS_MAX, noteMax=NOTE_MAX)
+                groupsMax=GROUPS_MAX, linesMax=LINES_MAX, noteMax=NOTE_MAX)

@@ -1439,6 +1439,18 @@ body.rail-collapsed .rail-admin-btn{width:30px;height:30px}
 .aoc-menu .aoc-all{border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:4px;font-weight:600}
 .aoc-gerr{margin:0}
 .aoc-gerr:empty{display:none}
+/* a group's lines (D320): it holds what one of them holds */
+.aoc-lines{display:grid;gap:6px;border-left:3px solid #C9D6EA;padding:4px 0 4px 10px}
+.aoc-lh{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.aoc-line{display:flex;flex-wrap:wrap;align-items:flex-end;gap:6px 14px;padding:6px 8px;border:1px solid var(--line);
+  border-radius:4px;background:var(--surface-2)}
+.aoc-line.is-bad{border-color:#B42318}
+.aoc-ln{align-self:center;font-size:12px;font-weight:700;color:var(--ink-2);min-width:48px}
+.aoc-line .x{margin-left:auto;align-self:center;font-size:16px;line-height:1;color:var(--ink-3);text-decoration:none;padding:0 2px}
+.aoc-line .x:hover{color:#9B1C1C}
+.aoc-or{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--ink-3);padding-left:4px}
+.aoc-addline{justify-self:start;font-size:12.5px}
+.aoc-dim .cat-chip.by-line{font-style:italic;color:var(--ink-3)}
 .aoc-pick{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px}
 .aoc-seg{display:grid;gap:3px}
 .aoc-seg .pmm-mut{font-size:11px;letter-spacing:.06em;text-transform:uppercase}
