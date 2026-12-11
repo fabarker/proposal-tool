@@ -12321,13 +12321,16 @@ function aocResolved() {
   aoc._memo = { sig: sig, given: given, byAccount: byAccount, counts: counts };
   return aoc._memo;
 }
-function aocCodeAt(key) {
-  var n = aocResolved().given[key];
+/* nothing is resolved while the groups are being edited: only at review,
+   for the grid while it is open, and from the server's own table when
+   nothing is changed. *r* is the table resolved once for the purpose. */
+function aocCodeAt(key, r) {
+  var n = (r || aocResolved()).given[key];
   return n === undefined ? '' : aocTidy(aocGroups()[n].code);
 }
 /* a portfolio that takes its code by its account: {account: code, '' for none} */
-function aocAccountCodesAt(key) {
-  var per = aocResolved().byAccount[key], groups = aocGroups(), out = {};
+function aocAccountCodesAt(key, r) {
+  var per = (r || aocResolved()).byAccount[key], groups = aocGroups(), out = {};
   if (!per) return null;
   Object.keys(per).forEach(function (label) { out[label] = per[label] === -1 ? '' : aocTidy(groups[per[label]].code); });
   return out;
@@ -12345,34 +12348,59 @@ function aocUnitsAcross(a, b) {
   lists[0].forEach(function (n) { lists[1].forEach(function (e) { lists[2].forEach(function (c) { out.push([n, e, c]); }); }); });
   return out;
 }
-function aocCodeAtUnit(units, plain, unit) {
-  if (!units) return plain;
-  var hit = Object.keys(units).filter(function (label) {
-    return aocUnitParts(label).every(function (p, at) { return p === null || p === unit[at]; });
-  })[0];
-  return hit === undefined ? '' : (units[hit] || '');
+/* a portfolio's accounts indexed once: a part the code does not turn on is
+   blank, so an account is found by its own parts or blanks in their place */
+function aocUnitIndex(units) {
+  if (!units) return null;
+  var out = {};
+  Object.keys(units).forEach(function (label) { out[aocUnitParts(label).map(function (p) { return p === null ? '' : p; }).join('|')] = units[label] || ''; });
+  return out;
+}
+function aocCodeAtUnit(index, plain, unit) {
+  if (!index) return plain;
+  for (var m = 0; m < 8; m += 1) {
+    var key = unit.map(function (p, at) { return (m >> at) & 1 || p === null ? '' : p; }).join('|');
+    if (Object.prototype.hasOwnProperty.call(index, key)) return index[key];
+  }
+  return '';
 }
 function aocGaps() {
-  var r = aocResolved(), given = r.given, noCode = 0, noAccount = 0, accounts = {}, groups = {}, order = [];
+  var r = aocResolved(), noCode = [], noAccount = [];
   aocAllCells().forEach(function (k) {
-    var p = k.split('|'), g = p[0] + '|' + p[4] + '|' + p[1], per = r.byAccount[k], missing = 0;
-    if (per) {
-      Object.keys(per).forEach(function (label) { if (per[label] === -1) { missing += 1; accounts[aocUnitWords(label) || 'no Public Equity sleeve'] = true; } });
-      if (!missing) return;
-      noAccount += missing;
-    } else {
-      if (given[k] !== undefined) return;
-      noCode += 1;
-    }
-    if (!groups[g]) { groups[g] = { type: p[0], hedging: p[4], form: p[1], noCode: 0, noAccount: 0 }; order.push(g); }
-    if (per) groups[g].noAccount += missing; else groups[g].noCode += 1;
+    var per = r.byAccount[k];
+    if (per) Object.keys(per).forEach(function (label) { if (per[label] === -1) noAccount.push([k, label]); });
+    else if (r.given[k] === undefined) noCode.push(k);
   });
-  return { noCode: noCode, noAccount: noAccount, accounts: Object.keys(accounts), groups: order.map(function (g) { return groups[g]; }) };
+  return aocGapsOf(noCode, noAccount);
 }
-/* each group's problems, keyed by its place: {name, code, idle}. Mirrors
-   mandateCodes.normalise */
-function aocProblems() {
-  var groups = aocGroups(), d = aoc.data, out = {}, names = {}, counts = aocResolved().counts;
+/* the gaps as the console tells them, from the portfolios without a code
+   and the accounts without one ([cell, label]): the server's own when
+   nothing is changed */
+function aocGapsOf(noCode, noAccount) {
+  var accounts = {}, groups = {}, order = [];
+  var at = function (k, what) {
+    var p = k.split('|'), g = p[0] + '|' + p[4] + '|' + p[1];
+    if (!groups[g]) { groups[g] = { type: p[0], hedging: p[4], form: p[1], noCode: 0, noAccount: 0 }; order.push(g); }
+    groups[g][what] += 1;
+  };
+  noCode.forEach(function (k) { at(k, 'noCode'); });
+  noAccount.forEach(function (x) { accounts[aocUnitWords(x[1]) || 'no Public Equity sleeve'] = true; at(x[0], 'noAccount'); });
+  var rank = {};
+  aocAllCells().forEach(function (k, n) { var p = k.split('|'), g = p[0] + '|' + p[4] + '|' + p[1]; if (rank[g] === undefined) rank[g] = n; });
+  order.sort(function (a, b) { return rank[a] - rank[b]; });
+  return { noCode: noCode.length, noAccount: noAccount.length, accounts: Object.keys(accounts), groups: order.map(function (g) { return groups[g]; }) };
+}
+function aocSavedGaps() {
+  var g = aoc.data.gaps || {};
+  return aocGapsOf(g.noCode || [], (g.noAccountCode || []).map(function (x) {
+    return [x.cell, [x.sleeve || '', x.entity || '', x.custodian || ''].join('|')];
+  }));
+}
+/* each group's problems, keyed by its place: {name, code, lines, idle}.
+   Mirrors mandateCodes.normalise. A group that gives nothing (*idle*) is
+   found only *atReview*: nothing is resolved while the groups are edited */
+function aocProblems(atReview) {
+  var groups = aocGroups(), d = aoc.data, out = {}, names = {}, counts = atReview ? aocResolved().counts : null;
   groups.forEach(function (g, n) {
     var p = {}, name = aocTidy(g.name), code = aocTidy(g.code);
     if (!name) p.name = 'Give the group a name.';
@@ -12389,7 +12417,7 @@ function aocProblems() {
     }
     if (!code) p.code = 'Give the group its mandate code.';
     else if (code.length > (d.codeMax || 40)) p.code = 'Keep the code to ' + (d.codeMax || 40) + ' characters.';
-    if (!counts[n].gives) {
+    if (counts && !counts[n].gives) {
       if (!counts[n].holds) p.idle = 'It holds no portfolio on offer: choose again, or take it off.';
       else {
         var above = groups.slice(0, n).filter(function (h) {
@@ -12438,7 +12466,7 @@ function aocOnlineWords(g, on) {
 }
 /* what confirming would move, in the words the history uses. Mirrors
    mandateCodes._changes */
-function aocChangeList() {
+function aocChangeList(atReview) {
   if (!aoc.draft || !aoc.data) return [];
   var was = aoc.data.groups, now = aoc.draft.map(function (g) {
     var c = { name: aocTidy(g.name), code: aocTidy(g.code) };
@@ -12471,18 +12499,20 @@ function aocChangeList() {
   if (shared.join('|') !== order.join('|')) {
     out.push('Group order: ' + was.map(function (g) { return g.name; }).join(', then ') + ' → ' + now.map(function (g) { return g.name; }).join(', then '));
   }
-  var moved = 0, saved = aoc.data.byAccount || {};
+  if (!atReview) return out;
+  var moved = 0, saved = aoc.data.byAccount || {}, r = aocResolved();
   aocAllCells().forEach(function (k) {
-    var now = aocAccountCodesAt(k), was = saved[k];
-    if (!now && !was) { if ((aoc.data.codes[k] || '') !== aocCodeAt(k)) moved += 1; return; }
+    var now = aocAccountCodesAt(k, r), was = saved[k], code = aocCodeAt(k, r);
+    if (!now && !was) { if ((aoc.data.codes[k] || '') !== code) moved += 1; return; }
+    var a = aocUnitIndex(was), b = aocUnitIndex(now);
     aocUnitsAcross(was, now).forEach(function (u) {
-      if (aocCodeAtUnit(was, aoc.data.codes[k] || '', u) !== aocCodeAtUnit(now, aocCodeAt(k), u)) moved += 1;
+      if (aocCodeAtUnit(a, aoc.data.codes[k] || '', u) !== aocCodeAtUnit(b, code, u)) moved += 1;
     });
   });
   if (moved) out.push(moved + ' portfolio' + (moved === 1 ? ' takes' : 's take') + ' another code');
   return out;
 }
-function aocDirty() { return !!aoc.draft && JSON.stringify(aocCopy(aoc.draft)) !== JSON.stringify(aocCopy(aoc.data.groups)) && aocChangeList().length > 0; }
+function aocDirty() { return !!aoc.draft && JSON.stringify(aocCopy(aoc.draft)) !== JSON.stringify(aocCopy(aoc.data.groups)) && aocChangeList(false).length > 0; }
 
 /* one of a group's five: a chip naming what it holds, opening a list to
    choose from - All, or any of them */
@@ -12522,11 +12552,19 @@ function aocDimHtml(g, loc, dim) {
     + '</span>';
 }
 function aocGroupHtml(g, i, count, probs) {
-  var counts = aocResolved().counts[i] || { gives: 0, holds: 0 }, p = probs[i] || {}, held = aoc.confirming || aoc.saving;
-  var saved = aoc.data.groups.filter(function (x) { return x.name.toLowerCase() === aocTidy(g.name).toLowerCase(); })[0];
+  var p = probs[i] || {}, held = aoc.confirming || aoc.saving;
+  var savedAt = -1;
+  aoc.data.groups.forEach(function (x, n) { if (savedAt === -1 && x.name.toLowerCase() === aocTidy(g.name).toLowerCase()) savedAt = n; });
+  var saved = savedAt === -1 ? null : aoc.data.groups[savedAt];
   var changed = !saved || JSON.stringify(aocCopy([saved])) !== JSON.stringify(aocCopy([Object.assign({}, g, { name: aocTidy(g.name), code: aocTidy(g.code) })]));
   var label = esc(aocTidy(g.name) || 'group ' + (i + 1));
-  var taken = counts.holds - counts.gives;
+  /* the counts: worked out at review; the server's while nothing is changed;
+     a group not changed keeps its saved counts meanwhile, one changed waits
+     for the review */
+  var counts = aoc.confirming ? aocResolved().counts[i] : !aoc.draft ? (aoc.data.given || [])[i]
+    : !changed ? (aoc.data.given || [])[savedAt] : null;
+  var asSaved = !aoc.confirming && !!aoc.draft && !!counts;
+  var taken = counts ? counts.holds - counts.gives : 0;
   return '<div class="aoc-grp' + (aoc.draft && changed ? ' is-chg' : '') + (p.idle ? ' is-idle' : '') + '" data-aocrow="' + i + '" role="listitem">'
     + '<span class="repo-mv"><span class="repo-grip" draggable="' + (held ? 'false' : 'true') + '" data-aocgrip="' + i + '" title="Drag to move" aria-hidden="true">⋮⋮</span>'
     + '<button type="button" class="repo-mb" data-aoc="move" data-aocarg="' + i + '|-1"' + (i && !held ? '' : ' disabled') + ' aria-label="Move ' + label + ' up">↑</button>'
@@ -12537,8 +12575,10 @@ function aocGroupHtml(g, i, count, probs) {
     + ' value="' + esc(g.name) + '"' + (p.name ? ' aria-invalid="true"' : '') + (held ? ' disabled' : '') + '></label>'
     + '<label class="aoc-f aoc-fc"><span>Mandate code</span><input type="text" id="aocCode-' + i + '" data-aoccode="' + i + '" autocomplete="off" spellcheck="false" maxlength="' + (aoc.data.codeMax || 40) + '"'
     + ' value="' + esc(g.code) + '"' + (p.code ? ' aria-invalid="true"' : '') + (held ? ' disabled' : '') + '></label>'
-    + '<span class="aoc-gives' + (p.idle ? ' none' : '') + '">' + (counts.gives
-        ? '<span>Gives <b>' + counts.gives + '</b> portfolio' + (counts.gives === 1 ? ' its' : 's their') + ' code</span>'
+    + '<span class="aoc-gives' + (p.idle ? ' none' : '') + (counts ? '' : ' wait') + '">' + (!counts
+        ? '<span>Counted when you review the changes</span>'
+        : counts.gives
+        ? '<span>Gives <b>' + counts.gives + '</b> portfolio' + (counts.gives === 1 ? ' its' : 's their') + ' code' + (asSaved ? ' <small>as saved</small>' : '') + '</span>'
           + (taken ? '<small>' + taken + ' more it holds take' + (taken === 1 ? 's' : '') + ' a code from a group above</small>' : '')
         : '<span>Gives no portfolio its code</span>') + '</span>'
     + '<button type="button" class="cat-link x" data-aoc="remove" data-aocarg="' + i + '"' + (held ? ' disabled' : '') + ' aria-label="Take off ' + label + '" title="Take it off">×</button>'
@@ -12571,7 +12611,8 @@ function aocLinesHtml(g, i, p, label, held) {
     + (held || lines.length >= (aoc.data.linesMax || 50) ? ' disabled' : '') + '>+ Add a line</button></div>';
 }
 function aocGapsHtml() {
-  var g = aocGaps();
+  if (aoc.draft && !aoc.confirming) return '<div id="aocGaps"><p class="pmm-mut">Portfolios left without a code are found when you review the changes.</p></div>';
+  var g = aoc.confirming ? aocGaps() : aocSavedGaps();
   if (!g.noCode && !g.noAccount) return '<div id="aocGaps"><p class="pmm-mut">Every portfolio on offer has a code.</p></div>';
   return '<div id="aocGaps" class="pmm-gaps aoc-gaps"><p>'
     + (g.noCode ? '<b>' + g.noCode + ' portfolio' + (g.noCode === 1 ? '' : 's') + ' on offer '
@@ -12593,8 +12634,19 @@ function aocGapsHtml() {
 }
 function aocSaveHtml() {
   if (!aocDirty()) return '<div id="aocSave"></div>';
-  var probs = aocProblems(), bad = Object.keys(probs).length, list = aocChangeList(), n = list.length;
-  if (aoc.confirming && !bad) {
+  var probs = aocProblems(aoc.confirming), bad = Object.keys(probs).length, list = aocChangeList(aoc.confirming), n = list.length;
+  /* the review: one resolve, and a group that would give nothing stops it */
+  if (aoc.confirming && bad) {
+    var groups = aocGroups();
+    return '<div id="aocSave" class="pmm-save is-confirm" role="region" aria-label="Review the changes">'
+      + '<p><b>Put right the group' + (bad === 1 ? '' : 's') + ' marked red before confirming.</b></p>'
+      + '<ul class="rev-changes">' + Object.keys(probs).map(function (n2) {
+          var x = probs[n2];
+          return '<li class="pmm-bad">' + esc((aocTidy(groups[n2].name) || 'Group ' + (+n2 + 1)) + ': ' + [x.name, x.code, x.lines, x.idle].filter(Boolean).join(' ')) + '</li>';
+        }).join('') + '</ul>'
+      + '<div class="ent-save"><button type="button" class="btn" data-aoc="unreview"' + (aoc.saving ? ' disabled' : '') + '>Keep editing</button></div></div>';
+  }
+  if (aoc.confirming) {
     return '<div id="aocSave" class="pmm-save is-confirm" role="region" aria-label="Confirm the changes">'
       + '<p><b>Confirm ' + n + ' change' + (n === 1 ? '' : 's') + ' to the mandate codes.</b> '
       + 'An account opening request names the codes as they stand from the moment they are confirmed.</p>'
@@ -12683,7 +12735,7 @@ function aocSegHtml(label, what, values, current, words) {
 /* each portfolio's code as the groups stand, a type and a hedging policy
    at a time: read only, its group named on hover */
 function aocBlockHtml(type, f) {
-  var ccys = aoc.data.currencies, groups = aocGroups(), given = aocResolved().given;
+  var ccys = aoc.data.currencies, groups = aocGroups(), res = aocResolved(), given = res.given;
   return '<div class="pmm-blk aoc-blk"><h4>' + esc(f.label)
     + (f.form === 'Custom' ? ' <small class="pmm-mut">custom portfolios, by risk profile</small>' : '') + '</h4>'
     + '<table class="pmm-g aoc-g"><thead><tr><th scope="col">Risk</th>'
@@ -12694,7 +12746,7 @@ function aocBlockHtml(type, f) {
           var key = aocKey(type, f.form, r.risk, c, aoc.hedging), n = given[key];
           /* by its Public Equity sleeve, offering entity or custodian (D318,
              D319): each code it can take */
-          var per = aocAccountCodesAt(key);
+          var per = aocAccountCodesAt(key, res);
           if (per) {
             var names = Object.keys(per), codes = [], missing = names.filter(function (x) { return !per[x]; }).length;
             names.forEach(function (x) { if (per[x] && codes.indexOf(per[x]) === -1) codes.push(per[x]); });
@@ -12713,7 +12765,7 @@ function mandateCodesViewHtml(subs) {
   if (!aoc.data) {
     return '<div class="repo-b ent-b pmm-b aoc-b">' + subs + '<p class="repo-loading">' + (aoc.error ? esc(aoc.error) : 'Loading the mandate codes…') + '</p></div>';
   }
-  var d = aoc.data, groups = aocGroups(), probs = aocProblems(), held = aoc.confirming || aoc.saving;
+  var d = aoc.data, groups = aocGroups(), probs = aocProblems(aoc.confirming), held = aoc.confirming || aoc.saving;
   var t = d.layout.filter(function (x) { return x.type === aoc.type; })[0] || d.layout[0];
   var status = (d.revision
     ? 'Revision ' + d.revision + (d.updatedBy ? ' · saved by ' + esc(d.updatedBy) : '') + (d.updatedAt ? ' ' + esc(shortDate(d.updatedAt)) : '')
@@ -12756,7 +12808,7 @@ function mandateCodesViewHtml(subs) {
 /* a typed name or code changes the draft, its group's message and the save
    bar - never the list under the caret */
 function aocRefreshParts(i) {
-  var probs = aocProblems(), p = probs[i] || {};
+  var probs = aocProblems(false), p = probs[i] || {};
   var err = document.getElementById('aocGErr-' + i);
   if (err) err.textContent = [p.name, p.code, p.lines, p.idle].filter(Boolean).join(' ');
   ['aocName-' + i, 'aocCode-' + i].forEach(function (id, k) {

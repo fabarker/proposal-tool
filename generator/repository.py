@@ -1428,6 +1428,8 @@ body.rail-collapsed .rail-admin-btn{width:30px;height:30px}
 .aoc-gives b{font-family:var(--f-num)}
 .aoc-gives small{font-size:11.5px;color:var(--ink-3)}
 .aoc-gives.none{color:#9B1C1C;font-weight:600}
+.aoc-gives.wait{color:var(--ink-3);font-style:italic}
+.aoc-gives small{font-style:normal}
 .aoc-gt .x{margin-left:auto;align-self:center;font-size:18px;line-height:1;color:var(--ink-3);text-decoration:none;padding:0 2px}
 .aoc-gt .x:hover{color:#9B1C1C}
 .aoc-dims{display:flex;flex-wrap:wrap;gap:6px 14px}

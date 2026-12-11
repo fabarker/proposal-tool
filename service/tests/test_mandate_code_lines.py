@@ -195,3 +195,41 @@ def test_the_account_form_waits_for_the_pair_and_then_fills_the_code(store):
     assert waiting['waiting'] and waiting['byAccount']['GSBZ|GSBZ']['code'] == '3A7P'
     assert waiting['byAccount']['GSBE|GSLU']['code'] == '3A7P' and waiting['byAccount']['GSBE|GSBZ']['code'] == '7L'
     assert accountRequests.mandateCode(entry, _cell('GBP'), 'GSBZ', 'GSBZ') == {'code': '3A7P', 'problem': ''}
+
+
+# ---------------------------------------------------------- the console ---
+
+def test_the_console_finds_an_accounts_code_by_index_as_the_server_does(store):
+    """D321: the change count at review looks each account up in an index of
+    the portfolio's accounts, not by searching them; it finds the code the
+    server's ``_codeAt`` does, accounts keyed by part or by blank alike."""
+    import json
+    import os
+    import shutil
+    import subprocess
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node not available')
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'generator', 'js', 'repository.js')
+    with open(path, encoding='utf-8') as fh:
+        source = fh.read()
+
+    def fn(name):
+        start = source.index('function ' + name + '(')
+        return source[start:source.index('\n}\n', start)] + '\n}\n'
+    named = next(f for f in mandateCodes.families() if ESG in f['types'])
+    was = [_group('ESG pairs', '3A7P', types=[ESG], lines=PAIRS), _group('Rest', '7L')]
+    now = [_group('ESG sleeve or GSI', 'S1', types=[ESG], lines=[{'sleeves': [named['id']]}, {'entities': ['GSI']}]),
+           _group('Rest', '7L')]
+    a = mandateCodes._accountCodesOf(was, mandateCodes.resolveAccounts(was))
+    b = mandateCodes._accountCodesOf(now, mandateCodes.resolveAccounts(now))
+    cases = [(c, list(u)) for c in sorted(set(a) | set(b))[:40] for u in mandateCodes._unitsAcross(a.get(c), b.get(c))]
+    script = (fn('aocUnitParts') + fn('aocUnitIndex') + fn('aocCodeAtUnit')
+              + 'var a = %s, b = %s, cases = %s;\n' % (json.dumps(a), json.dumps(b), json.dumps(cases))
+              + 'process.stdout.write(JSON.stringify(cases.map(function (x) { return ['
+                'aocCodeAtUnit(aocUnitIndex(a[x[0]]), "plain", x[1]), aocCodeAtUnit(aocUnitIndex(b[x[0]]), "plain", x[1])]; })));')
+    got = json.loads(subprocess.run([node], input=script, capture_output=True, text=True, check=True).stdout)
+    assert cases and len(got) == len(cases)
+    for (cell, unit), pair in zip(cases, got):
+        want = [mandateCodes._codeAt(side.get(cell), 'plain', tuple(unit)) or '' for side in (a, b)]
+        assert pair == want, (cell, unit)
