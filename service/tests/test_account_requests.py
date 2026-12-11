@@ -283,7 +283,7 @@ def test_the_options_ride_the_schema():
     assert o['yesNo'] == ['Yes', 'No']
     assert o['custodyPlatforms'] == ['GSI', 'GSLU', 'GSCO', 'GSBZ', 'External COD']
     assert o['externalCustody'] == 'External COD'
-    assert o['offeringEntities'] == ['GSI', 'GSBE', 'GSCO', 'GSBZ']
+    assert o['offeringEntities'] == ['GSI', 'GSBE', 'GSBZ']
     assert o['phasingTimelines'] == (['Immediate (No Phasing/Phasing Outside PMG)', '1 month']
                                      + ['%d months' % n for n in range(2, 13)])
     assert o['phasingNote'].startswith('Timeline for the mandate to be fully invested')

@@ -68,7 +68,7 @@ def test_where_every_choice_still_open_gives_one_code_it_is_given_at_once(store)
     variant = cell.split('|')[0]
     # two groups that give the same code whichever entity: no wait
     _save(_group('At GSI', 'X1', types=[variant], entities=['GSI']),
-          _group('Elsewhere', 'X1', types=[variant], entities=['GSBE', 'GSCO', 'GSBZ']), _group('Rest', '7L'))
+          _group('Elsewhere', 'X1', types=[variant], entities=['GSBE', 'GSBZ']), _group('Rest', '7L'))
     assert mandateCodes.codeForProposal(cell) == ('X1', None)
     # no group holds it at any entity: no code, whatever is chosen
     _save(_group('At GSI', 'X1', types=[variant], entities=['GSI']),
@@ -235,3 +235,44 @@ process.stdout.write(JSON.stringify(out));
     # a problem of the row's own (its benchmark) stands; the code's own goes first
     assert got == [['', 'no benchmark', True], ['E1', 'no benchmark', False], ['', 'no benchmark', True],
                    ['', 'none', False], ['', 'no benchmark', True]]
+
+
+# ------------------------------------------------ GSCO no longer on offer ---
+
+def test_gsco_is_no_longer_an_offering_entity(store):
+    """D322: GSCO is not an offering entity - not on the form, not a choice a
+    request or a mandate code group may make - though it is still a custody
+    platform."""
+    assert 'GSCO' not in accountRequests.OFFERING_ENTITIES and 'GSCO' not in mandateCodes.entities()
+    assert 'GSCO' in accountRequests.CUSTODY_PLATFORMS
+    with pytest.raises(ValidationError) as exc:
+        accountRequests.validate(_payload('PMG-0000000000AA', offeringEntity='GSCO'))
+    assert exc.value.field == 'offeringEntity'
+    with pytest.raises(ValidationError, match="'GSCO' is not one of the offering entities on offer"):
+        _save(_group('At GSCO', 'C1', entities=['GSCO']), _group('Rest', '7L'))
+
+
+def test_groups_saved_naming_gsco_are_read_without_it(store):
+    """A group or line saved naming GSCO before D322: GSCO is left out of it;
+    one that named only GSCO held no account a request can open now, so it
+    goes; the history keeps them as they were."""
+    cell = mandateCodes.cells()[0]
+    variant = cell.split('|')[0]
+    mandateCodes._put({'groups': [
+        _group('Only GSCO', 'C1', types=[variant], entities=['GSCO']),
+        _group('GSCO or GSBE', 'C2', types=[variant], entities=['GSCO', 'GSBE']),
+        dict(_group('Lines', 'C3', types=[variant]), lines=[{'entities': ['GSCO'], 'custodians': ['GSI']},
+                                                            {'entities': ['GSI'], 'custodians': ['GSLU']},
+                                                            {'entities': ['GSBZ'], 'custodians': ['GSBZ']}]),
+        _group('Rest', '7L')]}, 'updated', '', 'alice', None)
+    groups = mandateCodes.current()['groups']
+    assert [g['name'] for g in groups] == ['GSCO or GSBE', 'Lines', 'Rest']
+    assert groups[0]['entities'] == ['GSBE']
+    assert groups[1]['lines'] == [{'entities': ['GSI'], 'custodians': ['GSLU']}, {'entities': ['GSBZ'], 'custodians': ['GSBZ']}]
+    assert mandateCodes.codeForProposal(cell, entity='GSBE', custodian='GSI') == ('C2', None)
+    assert mandateCodes.codeForProposal(cell, entity='GSI', custodian='GSI') == ('7L', None)
+    assert all('GSCO' not in row[-2] for row in mandateCodes.exportRows()[1:])
+    assert any('GSCO' in c for c in mandateCodes.history()[0]['changes'])
+    # saved again from the console, the groups as read are kept
+    mandateCodes.save({'groups': groups}, user='alice', base=mandateCodes.current()['revision'])
+    assert [g['name'] for g in mandateCodes.current()['groups']] == ['GSCO or GSBE', 'Lines', 'Rest']

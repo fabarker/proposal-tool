@@ -80,8 +80,10 @@ ACCOUNT_TYPES = ['Individual/Joint', 'Trust', 'PIV', 'Insurance Wrapper', 'Priva
 MIFID_CLASSES = ['Retail', 'Professional']
 YES_NO = ['Yes', 'No']
 CUSTODY_PLATFORMS = ['GSI', 'GSLU', 'GSCO', 'GSBZ', 'External COD']
-#: the entity the mandate is offered by (D202)
-OFFERING_ENTITIES = ['GSI', 'GSBE', 'GSCO', 'GSBZ']
+#: the entity the mandate is offered by (D202); GSCO is no longer one (D322):
+#: a request made at it before is kept as it was, and one made now chooses
+#: from these
+OFFERING_ENTITIES = ['GSI', 'GSBE', 'GSBZ']
 #: how soon the mandate is to be fully invested (D202)
 PHASING_TIMELINES = (['Immediate (No Phasing/Phasing Outside PMG)', '1 month']
                      + ['{} months'.format(n) for n in range(2, 13)])

@@ -728,6 +728,45 @@ _cache = None            # (the library's stamp, the table as read)
 _seedTable = None
 
 
+def onOffer(groups) -> list:
+    """The groups in force, read against the offering entities and
+    custodians a request may choose now (D322): one no longer on offer is
+    left out of a group or line naming it; a line, or a group, that named
+    only ones no longer on offer held no account a request can open, so it
+    goes; the history keeps them as they were."""
+    opts = options()
+
+    def trim(x):
+        out = dict(x)
+        for d in ACCOUNT_DIMENSIONS:
+            if not x.get(d):
+                continue
+            kept = [v for v in opts[d] if v in x[d]]
+            if not kept:
+                return None
+            if len(kept) == len(opts[d]):
+                del out[d]
+            else:
+                out[d] = kept
+        return out
+    kept = []
+    for g in groups:
+        group = trim(g)
+        if group is None:
+            continue
+        if g.get(LINES):
+            group[LINES] = [x for x in (trim(line) for line in g[LINES]) if x is not None]
+            if not group[LINES]:
+                continue
+            try:
+                group = canonical(group)
+            except ValueError:
+                # a line left choosing nothing holds all the group does
+                group = canonical(dict(group, **{LINES: []}))
+        kept.append(group)
+    return kept
+
+
 def _table(groups, **stamp) -> dict:
     library = _library() if namesSleeves(groups) else {}
     given = resolve(groups)
@@ -753,7 +792,7 @@ def _stored():
             try:
                 row = _row(session)
                 if row is not None:
-                    found = _table(_parse(row['body'])['groups'], revision=row['revision'],
+                    found = _table(onOffer(_parse(row['body'])['groups']), revision=row['revision'],
                                    updatedBy=row['updatedBy'], updatedAt=row['updatedAt'])
             except Exception:                  # noqa: BLE001 - an older file: nothing yet
                 found = None

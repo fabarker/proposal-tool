@@ -138,11 +138,11 @@ def test_a_line_choosing_nothing_or_what_the_group_chose_is_refused(store):
 def test_the_history_tells_a_change_of_lines(store):
     _save(_group('ESG pairs', '3A7P', types=[ESG], currencies=['GBP', 'USD'], lines=PAIRS), _group('Rest', '7L'))
     _save(_group('ESG pairs', '3A7P', types=[ESG], currencies=['GBP', 'USD'],
-                 lines=PAIRS + [{'entities': ['GSCO'], 'custodians': ['GSCO']}]), _group('Rest', '7L'))
+                 lines=PAIRS + [{'entities': ['GSI'], 'custodians': ['GSCO']}]), _group('Rest', '7L'))
     changes = mandateCodes.history()[0]['changes']
     assert ('ESG pairs: either [offering entity GSBZ · custodian GSBZ] or [offering entity GSBE · custodian GSLU] → '
             'either [offering entity GSBZ · custodian GSBZ] or [offering entity GSBE · custodian GSLU] or '
-            '[offering entity GSCO · custodian GSCO]') in changes
+            '[offering entity GSI · custodian GSCO]') in changes
     added = mandateCodes.history()[1]['changes'][0]
     assert added.startswith('Group ESG pairs added: 3A7P · PMG ESG · All allocations') and 'either [' in added
     # restored, the lines come back
