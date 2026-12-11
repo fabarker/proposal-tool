@@ -1,11 +1,15 @@
 {
-  "from": "7af95dd",
-  "to": "7755817",
+  "from": "7755817",
+  "to": "7ab0c27",
   "write": [
+    "db/createProposalToolTables.py",
+    "models/ptModels.py",
     "package/accountRequests.py",
-    "package/mandateCodes.py"
+    "package/dbUpgrades.py",
+    "package/proposalRegister.py",
+    "page/static/js/core.js"
   ],
   "delete": [],
   "routerBlock": false,
-  "bytes": 52051
+  "bytes": 54662
 }
