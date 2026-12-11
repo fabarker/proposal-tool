@@ -1,14 +1,12 @@
 {
-  "from": "416ef76",
-  "to": "deb269a",
+  "from": "deb269a",
+  "to": "bc9bd90",
   "write": [
-    "package/accountRequests.py",
     "package/mandateCodes.py",
     "page/static/css/proposalTool.css",
-    "page/static/js/core.js",
     "page/static/js/repository.js"
   ],
   "delete": [],
   "routerBlock": false,
-  "bytes": 64341
+  "bytes": 62694
 }
